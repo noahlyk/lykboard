@@ -16,6 +16,7 @@ use steno_common::calib::{
     ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, Kept, MIN_SPAN, NO_SWITCH_BOTTOM_MV, NO_SWITCH_MARGIN,
     NO_SWITCH_REST_MV, NOISY_REST_P2P, Phase,
 };
+use steno_common::crack;
 use steno_common::dry::{detail as dry_detail, mode as dry_mode};
 use steno_common::extras::WasdMode;
 use steno_common::hid::VENDOR_REPORT_LEN;
@@ -32,9 +33,12 @@ use steno_common::protocol_keymap as km;
 use steno_common::protocol_keymap::cmd as ev;
 use steno_common::settings::{TRAVEL_FULL, TRAVEL_MM100};
 use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
-use steno_common::strokecfg::DepthStrokeCfg;
+use steno_common::strokecfg::{DepthStrokeCfg, PARAMS_LEN as STROKE_PARAMS_LEN};
 use steno_common::usb_ids;
 use steno_hands::capture::{StenoMap, bit};
+
+/// Crack assist levels as a board had them set (TK PW HR FR PB LG TS DZ AO EU num), for the stroke answers.
+const CRACK_SET: crack::Levels = [42, 60, 40, 0, 0, 0, 60, 40, 43, 40, 60];
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -176,6 +180,14 @@ fn constants() -> Value {
         "socd_modes": SocdMode::ALL.iter().map(|m| m.name()).collect::<Vec<_>>(),
         "wasd_modes": [WasdMode::Digital.name(), WasdMode::Analog.name()],
         "num_slots": NUM_SLOTS,
+        // `GetStroke`: the parameter bytes after the slot, and the crack assist levels in them (`strokecfg`, `crack`)
+        "stroke_params_len": STROKE_PARAMS_LEN,
+        "crack": {
+            "names": crack::NAMES,
+            "at": 2,
+            "min": crack::MIN_PERCENT,
+            "max": crack::MAX_PERCENT,
+        },
         "plover": {
             "usage_page": plover::USAGE_PAGE,
             "usage": plover::USAGE,
@@ -769,9 +781,10 @@ fn sessions() -> Value {
         },
     )];
 
-    // The page reads the steno slot's Plover HID mode with one request.
+    // The page reads the steno slot's Plover HID mode and crack assist levels with one request.
     let mut cfg = DepthStrokeCfg::OFF;
     cfg.plover = PloverMode::Machine;
+    cfg.crack = CRACK_SET;
     let plover_read = vec![step(
         Request::GetStroke { slot: 2 },
         &Response::Stroke { slot: 2, cfg },
@@ -1075,22 +1088,35 @@ fn vectors() -> Value {
         "bytes": checked(cmd::GET_EXTRAS, &Response::Extras { slot: 2, mode: WasdMode::Analog, wasd: [4, 5, 6, 7], tap_hold: 0x0102 }),
         "expect": { "type": "extras", "slot": 2, "mode": 1, "wasd": [4, 5, 6, 7], "tap_hold": 0x0102 },
     }));
-    // the steno slot's stroke settings, Plover HID mode in parameter byte 1
-    for (name, enabled, mode) in [
-        ("stroke_off", false, PloverMode::Off),
-        ("stroke_depth_on_mirror", true, PloverMode::Mirror),
-        ("stroke_machine", false, PloverMode::Machine),
+    // the steno slot's stroke settings, Plover HID mode in parameter byte 1, crack assist levels in bytes 2..13
+    let mut edges = crack::OFF;
+    edges[0] = crack::MIN_PERCENT;
+    edges[crack::PAIRS - 1] = crack::MAX_PERCENT;
+    for (name, enabled, mode, levels) in [
+        ("stroke_off", false, PloverMode::Off, crack::OFF),
+        (
+            "stroke_depth_on_mirror",
+            true,
+            PloverMode::Mirror,
+            crack::OFF,
+        ),
+        ("stroke_machine", false, PloverMode::Machine, crack::OFF),
+        // levels set with crack assist (as read from a board), and the lowest and highest level
+        ("stroke_crack_levels", false, PloverMode::Off, CRACK_SET),
+        ("stroke_crack_edges", true, PloverMode::Mirror, edges),
     ] {
         let mut cfg = DepthStrokeCfg::OFF;
         cfg.enabled = enabled;
         cfg.plover = mode;
+        cfg.crack = levels;
         answers.push(json!({
             "name": name, "request": cmd::GET_STROKE,
             "bytes": checked(cmd::GET_STROKE, &Response::Stroke { slot: 2, cfg }),
-            "expect": { "type": "stroke", "slot": 2, "enabled": enabled, "plover": mode as u8 },
+            "expect": { "type": "stroke", "slot": 2, "enabled": enabled, "plover": mode as u8, "crack": levels },
         }));
     }
-    // a mode that does not exist, and a reserved parameter byte: the decoder refuses the answer
+    // a mode that does not exist, a flag that does not, a crack level out of range, and a reserved parameter byte:
+    // the decoder refuses the answer
     let good = Response::Stroke {
         slot: 2,
         cfg: DepthStrokeCfg::OFF,
@@ -1098,7 +1124,15 @@ fn vectors() -> Value {
     .encode();
     for (name, at, v) in [
         ("stroke_bad_mode", 4usize, 3u8),
-        ("stroke_reserved_byte", 5, 1),
+        ("stroke_bad_flag", 3, 2),
+        ("stroke_crack_below_min", 5, crack::MIN_PERCENT - 1),
+        (
+            "stroke_crack_above_max",
+            4 + crack::PAIRS,
+            crack::MAX_PERCENT + 1,
+        ),
+        ("stroke_reserved_byte", 5 + crack::PAIRS, 1),
+        ("stroke_reserved_last", 2 + STROKE_PARAMS_LEN, 1),
     ] {
         let mut b = good;
         b[at] = v;

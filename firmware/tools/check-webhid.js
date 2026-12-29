@@ -120,8 +120,25 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
   await test('plover: the steno slot\'s mode is read with one request, as the Rust session says', async () => {
     const m = mockBoard(golden.sessions.plover_read);
     const board = new lib.Board(m.t, { timeoutMs: 300 });
-    assert.deepStrictEqual(await board.plover(), { slot: 2, enabled: false, mode: 'machine' });
+    assert.deepStrictEqual(await board.plover(), { slot: 2, enabled: false, mode: 'machine', crack: [42, 60, 40, 0, 0, 0, 60, 40, 43, 40, 60] });
     assert.ok(m.done());
+  });
+  // ---- crack assist (protocol: GetStroke parameter bytes 2..13): the levels a board has set read back, and in words
+  await test('crack: the pairs are the Rust ones and the levels sit between the Plover mode and the reserved bytes', () => {
+    assert.deepStrictEqual(K.crack.names, ['TK', 'PW', 'HR', 'FR', 'PB', 'LG', 'TS', 'DZ', 'AO', 'EU', 'num']);
+    assert.ok(K.crack.at === 2 && K.crack.at + K.crack.names.length < K.stroke_params_len);
+    assert.ok(golden.vectors.answers.some((a) => a.expect && a.expect.type === 'stroke' && a.expect.crack.some((l) => l)), 'a golden stroke answer with levels set');
+  });
+  await test('crack: a stroke answer with levels set decodes (the live board\'s bytes)', () => {
+    const live = unhex('4d000200002a3c280000003c282b283c' + '00'.repeat(K.report_len - 16));
+    assert.deepStrictEqual(lib.decode(K.cmd.GET_STROKE, live), { type: 'stroke', slot: 2, enabled: false, plover: 0, crack: [42, 60, 40, 0, 0, 0, 60, 40, 43, 40, 60] });
+  });
+  await test('crack: the levels in words', () => {
+    assert.strictEqual(lib.crackText(new Array(K.crack.names.length).fill(0)), 'off');
+    assert.strictEqual(lib.crackText(null), 'off');
+    assert.strictEqual(lib.crackText([42, 60, 40, 0, 0, 0, 60, 40, 43, 40, 60]),
+      'TK 42 %, PW 60 %, HR 40 %, TS 60 %, DZ 40 %, AO 43 %, EU 40 %, num 60 % of the short key\'s actuation, the other pairs off');
+    assert.strictEqual(lib.crackText(new Array(K.crack.names.length).fill(50)).endsWith('num 50 % of the short key\'s actuation'), true);
   });
   await test('plover: an older firmware that refuses the request reads as no support, not an error', async () => {
     const t = { send: async () => { const b = new Uint8Array(K.report_len); b[0] = K.cmd.GET_STROKE; b[1] = K.status_names.indexOf('UnknownCommand'); t.cb(b); }, onReport: (cb) => { t.cb = cb; } };
@@ -1029,6 +1046,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
         case K.cmd.SET_KEY_MODES: return a('ack_set_key_modes');
         case K.cmd.GET_PROFILE: { const r = a('profile_keys'); r[2] = b[1]; r[3] = b[2]; return r; }
         case K.cmd.GET_EXTRAS: { const r = a('extras'); r[2] = b[1]; return r; }
+        case K.cmd.GET_STROKE: { const r = a('stroke_crack_levels'); r[2] = b[1]; return r; }
         default: { const r = new Uint8Array(K.report_len); r[0] = b[0]; r[1] = K.status_names.indexOf('UnknownCommand'); return r; }
       }
     };
@@ -1180,6 +1198,11 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.strictEqual(ids.wipeall.textContent, 'Wipe all keys');
     assert.strictEqual(confirms, 0, 'wipe opened a dialog');
     doc._l.keydown.forEach((f) => f({ key: 'Escape' })); await settle(60);
+    // the settings show the steno slot's crack assist levels (read only), as the board answers them
+    const setting = (name) => { const c = ids.settings.children; for (let n = 0; n + 1 < c.length; n += 2) if (c[n].textContent === name) return c[n + 1].textContent; return null; };
+    assert.strictEqual(setting('crack assist (steno)'), lib.crackText(golden.vectors.answers.find((x) => x.name === 'stroke_crack_levels').expect.crack));
+    assert.ok(/^TK 42 %/.test(setting('crack assist (steno)')), String(setting('crack assist (steno)')));
+    assert.strictEqual(setting('Plover HID'), 'off');
     // unplug, replug
     d1.opened = false; hidL.disconnect.forEach((f) => f({ device: d1 })); await settle(100);
     assert.ok(/^not connected/.test(ids.state.textContent), ids.state.textContent);

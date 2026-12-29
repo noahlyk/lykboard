@@ -180,11 +180,16 @@ function makeLib(K) {
       case C.GET_SOCD:
         return { type: 'socd', slot: b[2], pair: b[3], key_a: b[4], key_b: b[5], mode: b[6], hysteresis: u16(b, 8) };
       case C.GET_STROKE: {
-        // parameter bytes 3..18: [0] flags (bit 0 depth strokes), [1] Plover HID mode, the rest reserved zeros
-        if (b[3] & ~1) return null;
-        if (b[4] >= K.plover.modes.length) return null;
-        for (let i = 5; i < 19; i++) if (b[i] !== 0) return null;
-        return { type: 'stroke', slot: b[2], enabled: (b[3] & 1) !== 0, plover: b[4] };
+        // K.stroke_params_len parameter bytes from byte 3 (DepthStrokeCfg::decode_params): [0] flags (bit 0 depth
+        // strokes), [1] Plover HID mode, then one crack assist level per pair (0 off, else K.crack.min..max), the rest
+        // reserved zeros
+        const p = 3, at = p + K.crack.at, end = at + K.crack.names.length;
+        if (b[p] & ~1) return null;
+        if (b[p + 1] >= K.plover.modes.length) return null;
+        const crack = Array.from(b.slice(at, end));
+        if (crack.some((l) => l !== 0 && (l < K.crack.min || l > K.crack.max))) return null;
+        for (let i = end; i < p + K.stroke_params_len; i++) if (b[i] !== 0) return null;
+        return { type: 'stroke', slot: b[2], enabled: (b[p] & 1) !== 0, plover: b[p + 1], crack };
       }
       case C.GET_EXTRAS:
         return { type: 'extras', slot: b[2], mode: b[3], wasd: [b[4], b[5], b[6], b[7]], tap_hold: u16(b, 8) };
@@ -288,12 +293,12 @@ function makeLib(K) {
       }
       return { keys, median };
     }
-    // The steno slot's depth-stroke flag and Plover HID mode (`modes[plover]`), or null when the firmware does not know
-    // the request (older firmware answers a refusal).
+    // The steno slot's depth-stroke flag, Plover HID mode (`modes[plover]`) and crack assist levels (one per
+    // K.crack.names pair, 0 off), or null when the firmware does not know the request (older firmware answers a refusal).
     async plover() {
       const slot = K.slot_names.indexOf('steno');
       const a = await this.call(enc.getStroke(slot));
-      if (a.type === 'stroke') return { slot, enabled: a.enabled, mode: K.plover.modes[a.plover] };
+      if (a.type === 'stroke') return { slot, enabled: a.enabled, mode: K.plover.modes[a.plover], crack: a.crack };
       if (a.type === 'ack') return null;
       throw new Error('unexpected answer ' + a.type);
     }
@@ -338,6 +343,13 @@ function makeLib(K) {
       }
       return { info: pi, keys };
     }
+  }
+
+  // ---- the steno slot's crack assist levels in words: 'off', or the pairs that have a level ("TK 42 %, ...")
+  function crackText(levels) {
+    if (!levels || levels.every((l) => l === 0)) return 'off';
+    return levels.map((l, i) => (l ? K.crack.names[i] + ' ' + l + ' %' : null)).filter(Boolean).join(', ') +
+      ' of the short key\'s actuation' + (levels.includes(0) ? ', the other pairs off' : '');
   }
 
   // ---- what to say about one key's calibration (`format_status` in the CLI)
@@ -1016,7 +1028,7 @@ function makeLib(K) {
     manualDisconnect() { this.manualOff = true; this.dev = null; }
   }
 
-  return { enc, decode, isEvent, statusName, Board, learnState, learnWords, learnRows, learnSummary, travelNow, travelMm100, mmText, noiseMm, springMm, wipe, wipeTargets, wipeSwitched, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, deliberateKey, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
+  return { enc, decode, isEvent, statusName, Board, crackText, learnState, learnWords, learnRows, learnSummary, travelNow, travelMm100, mmText, noiseMm, springMm, wipe, wipeTargets, wipeSwitched, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, deliberateKey, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };
