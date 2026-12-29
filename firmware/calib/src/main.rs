@@ -61,6 +61,7 @@ mod radio_swd;
 mod radio_update;
 mod ronlite;
 mod stroke;
+mod typetest;
 
 use std::fmt::Write as _;
 use std::io::{BufRead, Write as _};
@@ -124,6 +125,8 @@ commands:
   radio ...    wireless board and dongle: status, pair, mode, hosts, host, pair-slot, forget-slot, forget, battery-leds (below)
   stream       print the live depth stream (analog data for a host program)
                [--every N] [--seconds S] [--csv] [--deadband N --heartbeat MS: activity filter]
+  typetest ... characters lost between the typer and the screen: THE BOARD TYPES a test text, every layer counted;
+               `typetest watch` only counts what the board types on its own (below)
 
 The board must run the lykboard app firmware (USB 1209:0001). On Linux the hidraw node needs a udev rule,
 see firmware/tools/50-lykboard.rules.";
@@ -186,6 +189,7 @@ enum Command {
     Knobs(knobs::Cmd),
     Config(config::Cmd),
     Radio(radio::Cmd),
+    TypeTest(typetest::Cmd),
     Stream {
         every: u16,
         millis: u32,
@@ -267,6 +271,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     }
     if args.first().map(String::as_str) == Some("radio") {
         return radio::parse(&args[1..]).map(Command::Radio);
+    }
+    if args.first().map(String::as_str) == Some("typetest") {
+        return typetest::parse(&args[1..]).map(Command::TypeTest);
     }
     if args.first().map(String::as_str) == Some("config") {
         return config::parse(&args[1..]).map(Command::Config);
@@ -1767,7 +1774,8 @@ fn calibrate(b: &Board) -> Result<(), String> {
 fn run(cmd_: Command) -> Result<(), String> {
     if cmd_ == Command::Help {
         println!(
-            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
+            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
+            typetest::USAGE,
             radio::USAGE,
             profiles::USAGE,
             stroke::USAGE,
@@ -1817,8 +1825,16 @@ fn run(cmd_: Command) -> Result<(), String> {
         );
         return Ok(());
     }
+    // `typetest watch` only reads the keyboard's own nodes
+    if let Command::TypeTest(cmd) = &cmd_
+        && let Some(done) = typetest::run_watch(cmd)
+    {
+        print!("{}", done?);
+        return Ok(());
+    }
     let b = Board::open()?;
     match cmd_ {
+        Command::TypeTest(cmd) => print!("{}", typetest::run(&b, &cmd)?),
         Command::Practice {
             dict,
             cycles,
