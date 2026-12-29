@@ -1294,10 +1294,12 @@ async fn scan_task(
             {
                 let slot = s.profiles.engine.active_slot();
                 if rig.update(s, &mut knobs, any_down, slot == steno::STENO_SLOT, ms) {
-                    // the cable was plugged or unplugged: start over as the other keyboard
+                    // the cable was plugged or unplugged: start over as the other keyboard (on the cell the rail
+                    // may be gated off right now: switched on first, or the bootloader reads a press)
                     lykboard_board::wireless::keep(slot as u8);
-                    lykboard_board::boot_request::note_stop(steno_common::diag::StopReason::CABLE);
-                    cortex_m::peripheral::SCB::sys_reset();
+                    lykboard_board::wireless::reset_with_sensors_on(
+                        steno_common::diag::StopReason::CABLE,
+                    );
                 }
             }
             // for the dry hold-off: a finger on a key, or a tap still to come from one

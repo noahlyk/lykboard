@@ -483,6 +483,31 @@ fn show(light: Light, on: &mut bool) {
 #[cfg(feature = "led-stb")]
 const fn show(_: Light, _: &mut bool) {}
 
+/// The sensor rail on this long before `reset_with_sensors_on` resets.
+const RESET_RAIL_MS: u32 = 30;
+
+/// The sensor rail on and settled, any DFU request and crash count dropped, `why` recorded (`StopReason`), then the
+/// reset. Never returns.
+///
+/// For the switch back in, and the app starting over for a cable change.
+///
+/// Every bootloader reads R1C1 straight after the reset, and the one on the first board (0.1.0+gec4a8c9) reads it
+/// once, about 1 ms in. A reset lets SENS_OFF float: R714 (1 M) alone then pulls Q703's gate down against C704
+/// (4.7 nF), so a rail that was off comes up over about 10 ms, and the reading caught the ramp or what was left of the
+/// rail after a short off: a low reading, which for R1C1 (rest above bottom) counts as a press. The board stayed in
+/// the bootloader (2026-12-29, a switch cycle of about 1 s on USB). With the rail driven on here and given time to
+/// settle, the gate is already low when the pin lets go and R714 keeps it there, so any bootloader reads the key as
+/// it is. The mux selects are low already (channel 0, as their pull-downs hold them through the reset).
+pub fn reset_with_sensors_on(why: u8) -> ! {
+    output(pins::SENSORS_OFF, false, false);
+    crate::watchdog::pet();
+    crate::delay_us(RESET_RAIL_MS * 1000, hclk_hz());
+    crate::boot_request::clear();
+    crate::watchdog::healthy();
+    crate::boot_request::note_stop(why);
+    cortex_m::peripheral::SCB::sys_reset()
+}
+
 /// Switched off while the supply stays up. Never returns.
 ///
 /// With USB 5 V the board cannot cut its own supply: the charger's output follows USB, and Q701 holds SYSOFF low so
@@ -491,8 +516,9 @@ const fn show(_: Light, _: &mut bool) {}
 /// host sees the keyboard unplugged), sensors and muxes off with the selects low, ADCs off, radio held in reset, brain
 /// off. The chip then waits in Stop mode (every clock but the LSI stopped, a fraction of a milliampere), waking about
 /// once a second for the watchdog, and at once when the switch moves. When the switch reads in again (for
-/// `power::SWITCH_ON_MS` without a break, judged by `power::Switch`) it resets and boots as from power-up; the
-/// power-up check then reads the switch again, so a press out during the restart still ends off.
+/// `power::SWITCH_ON_MS` without a break, judged by `power::Switch`) it switches the sensor rail back on, waits for
+/// it and resets (`reset_with_sensors_on`), and boots as from power-up; the power-up check then reads the switch
+/// again, so a press out during the restart still ends off.
 ///
 /// While USB is in, LED1 (under T3) is a dim charge light: red while the charger's CHG pin says charging, green when
 /// it has stopped (charged). Dark without USB, with no cell fitted (`power::CellWatch` on the cell voltage, read at
@@ -547,8 +573,7 @@ pub fn power_off() -> ! {
             let on = switch_on();
             switch.update(t, on, None, true);
             if switch.is_in() {
-                crate::boot_request::note_stop(steno_common::diag::StopReason::SWITCH);
-                cortex_m::peripheral::SCB::sys_reset();
+                reset_with_sensors_on(steno_common::diag::StopReason::SWITCH);
             }
             if !on {
                 break;
