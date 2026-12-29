@@ -781,3 +781,27 @@ fn a_brain_that_answers_but_never_takes_a_stroke_is_lost_after_the_tries() {
     assert!(!l.alive(t), "out of tries while heard: start again");
     assert!(t < LOST_MS);
 }
+
+#[test]
+fn a_brain_that_stalls_in_the_middle_of_an_answer_leaves_no_key_down() {
+    // The first piece of an answer is typed, then the brain says nothing for 1.5 s (a slow solver reading) before
+    // the rest: every key is up in the meantime, so the host has nothing to repeat
+    let mut t = Typer::new();
+    t.text("hel").unwrap();
+    let mut last = None;
+    let mut ms = 0u32;
+    while ms < 1_500 {
+        if let Some((r, _)) = t.poll_paced(true, ms) {
+            last = Some(r);
+        } else {
+            assert!(t.idle());
+        }
+        ms += 1;
+    }
+    let last = last.expect("typed");
+    assert_eq!(last.usages().count(), 0, "a key left down: {last:?}");
+    assert_eq!(last.0[0], 0, "a modifier left down");
+    t.text("lo").unwrap();
+    let (reports, _) = drain(&mut t);
+    assert_eq!(reports.last().map(|r| r.usages().count()), Some(0));
+}
