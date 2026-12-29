@@ -345,6 +345,16 @@ pub fn set_settings(fp: steno_protocol::dict::Fingerprint) {
     STENO.lock(|s| s.borrow_mut().tagteam.settings = fp);
 }
 
+/// Steno output is on its way: strokes the brain has not answered, or text the typer has not typed. A store save
+/// (`autocal`) waits: its erase stalls the whole F723 for 0.25-0.5 s, and a key the typer pressed would stay down on
+/// the host that long, long enough for the host to repeat it.
+pub fn steno_busy() -> bool {
+    STENO.lock(|s| {
+        let s = s.borrow();
+        !s.typer.idle() || s.link.pending() > 0
+    })
+}
+
 /// A brain update or a ROM-loader recovery runs (`TagTeam::busy`): the board's own store saves wait (`autocal`).
 pub fn brain_update_running() -> bool {
     STENO.lock(|s| s.borrow().tagteam.busy())

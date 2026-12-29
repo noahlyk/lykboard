@@ -118,6 +118,11 @@ pub fn maybe_store(st: &mut store::Store) {
     if crate::steno::brain_update_running() {
         return;
     }
+    // Nor while steno output is on its way (a slow solver stroke can be typed seconds after the last key): a key the
+    // typer pressed would stay down through the erase, and the host would repeat it
+    if crate::steno::steno_busy() {
+        return;
+    }
     let ok = write(st, &cal, &speeds);
     with_shared(|s| {
         let a = &mut s.autocal;
