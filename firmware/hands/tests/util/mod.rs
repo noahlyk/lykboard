@@ -179,11 +179,13 @@ impl Board {
             ms: self.ms,
         };
         let cfg = self.svc.engine.slot(STENO).map(|p| p.stroke);
+        let actuation: [u16; NUM_KEYS] = core::array::from_fn(|i| self.svc.engine.actuation(i));
         let depths = cfg.as_ref().map(|cfg| Depths {
             depth: self.svc.engine.scaled(),
             cfg,
             refs: &self.refs,
             now_us: self.ms * 1000,
+            actuation: &actuation,
         });
         let s = self.keys.scan_layers(
             &mut self.link,

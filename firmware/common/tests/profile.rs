@@ -648,8 +648,8 @@ fn resign_vec(b: &mut [u8]) {
 }
 
 #[test]
-fn the_page_version_is_6_and_a_version_6_page_keeps_slot_3() {
-    assert_eq!(PAGE_VERSION, 6);
+fn the_page_version_is_7_and_a_current_page_keeps_slot_3() {
+    assert_eq!(PAGE_VERSION, 7);
     let mut set = custom_set();
     set.slots[RAW_SLOT]
         .set_all_keys(
@@ -662,12 +662,12 @@ fn the_page_version_is_6_and_a_version_6_page_keeps_slot_3() {
         )
         .unwrap();
     let page = set.serialize();
-    assert_eq!(u16::from_le_bytes([page[4], page[5]]), 6);
+    assert_eq!(u16::from_le_bytes([page[4], page[5]]), 7);
     assert_eq!(ProfileSet::deserialize(&page), Ok(set), "tuned raw is kept");
 }
 
 /// A version 5 page (before Plover HID) loads with every slot's mode off and slot 3 kept; a page of the current
-/// version keeps the mode; the next save writes version 6.
+/// version keeps the mode; the next save writes the current version.
 #[test]
 fn a_version_5_page_loads_with_plover_off_and_a_version_6_page_keeps_the_mode() {
     use steno_common::plover::Mode;
@@ -682,7 +682,7 @@ fn a_version_5_page_loads_with_plover_off_and_a_version_6_page_keeps_the_mode() 
     assert!(loaded.slots.iter().all(|s| s.stroke.plover == Mode::Off));
     assert_eq!(
         u16::from_le_bytes([loaded.serialize()[4], loaded.serialize()[5]]),
-        6
+        PAGE_VERSION
     );
     // version 5 never had a mode: a nonzero byte there is no version 5 page
     let at = HEADER_LEN + 2 * SLOT_LEN + SLOT_LEN_V2 + 1;
@@ -704,6 +704,24 @@ fn a_version_5_page_loads_with_plover_off_and_a_version_6_page_keeps_the_mode() 
     bad[at] = 3;
     resign_vec(&mut bad);
     assert_eq!(ProfileSet::deserialize(&bad), Err(PageError::BadContent(2)));
+}
+
+/// A version 6 page (before crack assist) loads with every level off; a current page keeps them per slot.
+#[test]
+fn a_version_6_page_loads_with_crack_assist_off_and_the_current_one_keeps_it() {
+    let mut set = custom_set();
+    set.slots[2].stroke.plover = steno_common::plover::Mode::Mirror;
+    let mut v6 = set.serialize().to_vec();
+    v6[4..6].copy_from_slice(&PAGE_VERSION_V6.to_le_bytes());
+    resign_vec(&mut v6);
+    assert_eq!(ProfileSet::deserialize(&v6), Ok(set.clone()));
+    set.slots[2].stroke.crack[1] = 60;
+    let page = set.serialize();
+    assert_eq!(ProfileSet::deserialize(&page), Ok(set));
+    let mut odd = page.to_vec();
+    odd[4..6].copy_from_slice(&PAGE_VERSION_V6.to_le_bytes());
+    resign_vec(&mut odd);
+    assert_eq!(ProfileSet::deserialize(&odd), Err(PageError::BadContent(2)));
 }
 
 #[test]

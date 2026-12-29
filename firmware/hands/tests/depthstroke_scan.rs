@@ -97,6 +97,7 @@ fn run_pair(
             cfg,
             refs: &DEFAULT_REFS,
             now_us: ms * 1000,
+            actuation: &[600; NUM_KEYS],
         };
         out_b.push(b.scan_depth(&mut lb, steno_profile, false, keys, Some(d), ms));
         assert!(!b.depth_stroke().busy() || (steno_profile && alive && cfg.enabled));
@@ -148,6 +149,7 @@ fn step(
         cfg,
         refs: &DEFAULT_REFS,
         now_us: ms * 1000,
+        actuation: &[600; NUM_KEYS],
     };
     sk.scan_depth(link, steno, false, keys, Some(d), ms)
 }

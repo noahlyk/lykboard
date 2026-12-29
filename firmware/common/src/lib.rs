@@ -34,6 +34,7 @@ pub mod blanking;
 pub mod bootkey;
 pub mod calib;
 pub mod clocks;
+pub mod crack;
 pub mod crash;
 pub mod crc;
 pub mod debug;

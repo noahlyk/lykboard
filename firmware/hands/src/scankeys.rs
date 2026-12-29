@@ -23,9 +23,11 @@
 //! reported the same way. Reports stop (one all-zero report) when the slot is left or the mode goes off.
 
 use crate::capture::{Capture, StenoMap};
+use crate::crack::Crack;
 use crate::depthstroke::DepthStroke;
 use crate::link::HandsLink;
 use crate::mode::{Mode, ModeSwitch};
+use steno_common::crack::is_off;
 use steno_common::keymap::Action;
 use steno_common::keymap::Keyboard;
 use steno_common::keymaps::Keymap;
@@ -126,6 +128,8 @@ pub struct Depths<'a> {
     /// The measured reference frame of every key (`steno_common::refs`).
     pub refs: &'a Refs,
     pub now_us: u32,
+    /// Every key's actuation: the crack assist levels are shares of it.
+    pub actuation: &'a [u16; NUM_KEYS],
 }
 
 pub struct ScanKeys {
@@ -133,6 +137,8 @@ pub struct ScanKeys {
     capture: Capture,
     /// Depth-aware stroke detection (`depthstroke`), used when the profile enables it
     depth: DepthStroke,
+    /// Keys one finger only got part way down (`crack`), used with the fixed thresholds
+    crack: Crack,
     /// The steno keys' state last scan
     down: [bool; NUM_KEYS],
     /// Keys down since calibration ran
@@ -171,6 +177,7 @@ impl ScanKeys {
             mode: ModeSwitch::new(),
             capture: Capture::new(StenoMap::LYK),
             depth: DepthStroke::new(),
+            crack: Crack::new(),
             down: [false; NUM_KEYS],
             muted: [false; NUM_KEYS],
             layered: [false; NUM_KEYS],
@@ -209,6 +216,7 @@ impl ScanKeys {
     pub fn clear(&mut self) {
         self.capture.clear();
         self.depth.reset_state();
+        self.crack.reset();
         self.down = [false; NUM_KEYS];
         self.esc_down = false;
         self.layered = [false; NUM_KEYS];
@@ -345,7 +353,7 @@ impl ScanKeys {
             mode
         };
         // A key still held after its stroke was committed (depth mode) is a finger on the board too
-        let any_down = keys.contains(&true) || self.depth.busy();
+        let any_down = keys.contains(&true) || self.depth.busy() || self.crack.busy();
         if calibrating {
             self.muted = keys;
             self.clear();
@@ -398,6 +406,11 @@ impl ScanKeys {
             self.capture.clear();
             self.down = [false; NUM_KEYS];
             self.esc_down = false;
+            if self.quiet || !report {
+                self.crack.reset();
+            } else {
+                own = self.assist(depths.as_ref(), own, &hidden, ms);
+            }
             let depths = depths.filter(|d| d.cfg.enabled);
             match (report && !self.quiet, depths) {
                 (true, Some(d)) => {
@@ -442,16 +455,16 @@ impl ScanKeys {
         if leaving || pressed_esc {
             self.capture.discard();
         }
-        let depths = depths.filter(|d| d.cfg.enabled);
-        let Some(depths) = depths else {
+        let Some(depths) = depths.filter(|d| d.cfg.enabled) else {
             self.depth.reset_state();
+            let fingers = self.assist(depths.as_ref(), own, &hidden, ms);
             for (i, d) in keys.iter_mut().enumerate() {
                 if !self.capture.map().is_steno(i) || self.layered[i] {
                     continue;
                 }
-                if *d != self.down[i] {
-                    self.down[i] = *d;
-                    self.edge(link, i, *d, leaving, ms);
+                if fingers[i] != self.down[i] {
+                    self.down[i] = fingers[i];
+                    self.edge(link, i, fingers[i], leaving, ms);
                 }
                 *d = false;
             }
@@ -459,6 +472,7 @@ impl ScanKeys {
             self.plover_after(report, &steno_down);
             return scan;
         };
+        self.crack.reset();
         // Depth mode: the detector's key states stand in for the steno keys. Whatever calibration muted reads as up.
         if leaving || pressed_esc {
             self.depth.reset_state();
@@ -481,6 +495,37 @@ impl ScanKeys {
         let scan = self.finish(link, keys, any_down, ms);
         self.plover_after(report, &steno_down);
         scan
+    }
+
+    /// `down` with the keys crack assist adds (nothing without depths or with every level off). Whatever calibration
+    /// muted, or the layers hide, reads as up.
+    fn assist(
+        &mut self,
+        depths: Option<&Depths<'_>>,
+        down: [bool; NUM_KEYS],
+        hidden: &[bool; NUM_KEYS],
+        ms: u32,
+    ) -> [bool; NUM_KEYS] {
+        let Some(d) = depths.filter(|d| !d.cfg.enabled && !is_off(&d.cfg.crack)) else {
+            self.crack.reset();
+            return down;
+        };
+        let mut depth = *d.depth;
+        for ((x, m), h) in depth.iter_mut().zip(&self.muted).zip(hidden) {
+            if *m || *h {
+                *x = 0;
+            }
+        }
+        let mut out = self
+            .crack
+            .step(&d.cfg.crack, &down, &depth, d.actuation, ms);
+        // only the capture's keys: a pair's key that is no steno key, or a layer's, stays as it was
+        for (i, (o, was)) in out.iter_mut().zip(&down).enumerate() {
+            if !self.capture.map().is_steno(i) || self.layered[i] {
+                *o = *was;
+            }
+        }
+        out
     }
 
     /// The depth-stroke engine's key states for this scan (whatever calibration muted, or the layers hide, reads

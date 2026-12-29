@@ -31,6 +31,7 @@
 pub mod capture;
 pub mod chord;
 pub mod combo;
+pub mod crack;
 pub mod depthstroke;
 pub mod lights;
 pub mod link;

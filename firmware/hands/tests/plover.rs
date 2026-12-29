@@ -342,6 +342,7 @@ fn step(
         cfg,
         refs: &DEFAULT_REFS,
         now_us: ms * 1000,
+        actuation: &[600; NUM_KEYS],
     };
     sk.scan_plover(link, true, false, keys, Some(d), mode, ms);
     sk.take_plover()

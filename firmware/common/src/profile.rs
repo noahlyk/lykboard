@@ -64,7 +64,9 @@ pub const PAGE_MAGIC: u32 = u32::from_le_bytes(*b"STPF");
 ///
 /// 6: same layout; byte 1 of every slot's stroke parameters is the Plover HID mode (`plover::Mode`). Older pages load
 /// with it off (their byte 1 is 0).
-pub const PAGE_VERSION: u16 = 6;
+pub const PAGE_VERSION: u16 = 7;
+/// The last version before crack assist (same layout, stroke parameter bytes 2.. always 0).
+pub const PAGE_VERSION_V6: u16 = 6;
 /// The last version before Plover HID (same layout as 6, byte 1 of the stroke parameters always 0).
 pub const PAGE_VERSION_V5: u16 = 5;
 /// The last version with a `practice` slot 3 (same layout as 5).
@@ -518,6 +520,7 @@ impl ProfileSet {
         }
         if ![
             PAGE_VERSION,
+            PAGE_VERSION_V6,
             PAGE_VERSION_V5,
             PAGE_VERSION_V4,
             PAGE_VERSION_V3,
@@ -569,6 +572,8 @@ impl ProfileSet {
             o += EXTRAS_LEN;
             if version == PAGE_VERSION {
                 slot.stroke = DepthStrokeCfg::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
+            } else if version == PAGE_VERSION_V6 {
+                slot.stroke = DepthStrokeCfg::decode_v6(&b[o..]).ok_or(PageError::BadContent(s))?;
             } else if version == PAGE_VERSION_V5 || version == PAGE_VERSION_V4 {
                 slot.stroke = DepthStrokeCfg::decode_v5(&b[o..]).ok_or(PageError::BadContent(s))?;
             } else if version == PAGE_VERSION_V3 {

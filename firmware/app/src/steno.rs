@@ -108,8 +108,8 @@ pub static OUT: Signal<ThreadModeRawMutex, ()> = Signal::new();
 /// (`steno_hands::scankeys`). `slot` is the active profile, `boot` the boot protocol, `ms` the clock, `quiet` dry
 /// mode (no strokes and no Plover keys, the other keys as ever).
 ///
-/// `stroke`: the calibrated depths, the steno slot's depth-stroke settings and the microsecond clock; they matter only
-/// in the steno profile with the brain alive and the settings enabled (`steno_hands::scankeys`, default off).
+/// `stroke`: the calibrated depths and actuations with the steno slot's stroke settings; they matter only in the steno
+/// profile with depth strokes or crack assist on (`steno_hands::scankeys`, both default off).
 /// `plover`: the steno slot's Plover HID mode (off, mirror, machine).
 #[allow(clippy::too_many_arguments)]
 pub fn filter(
@@ -118,12 +118,7 @@ pub fn filter(
     calibrating: bool,
     quiet: bool,
     down: [bool; NUM_KEYS],
-    stroke: Option<(
-        &[u16; NUM_KEYS],
-        &steno_common::strokecfg::DepthStrokeCfg,
-        &steno_common::refs::Refs,
-        u32,
-    )>,
+    stroke: Option<steno_hands::scankeys::Depths<'_>>,
     plover: steno_common::plover::Mode,
     layers: &mut KeymapLayers<'_>,
     ms: u32,
@@ -132,12 +127,6 @@ pub fn filter(
         let s: &mut Steno = &mut s.borrow_mut();
         s.tagteam.os = s.detector.os();
         s.typer.env = s.tagteam.unicode_env(boot, leds(), ms);
-        let depths = stroke.map(|(depth, cfg, refs, now_us)| steno_hands::scankeys::Depths {
-            depth,
-            cfg,
-            refs,
-            now_us,
-        });
         s.keys.set_quiet(quiet);
         pace_strokes(s);
         // keymux's overlay asks for the steno keys as they change: Plover HID mirrors them
@@ -147,7 +136,7 @@ pub fn filter(
             slot == STENO_SLOT,
             calibrating,
             down,
-            depths,
+            stroke,
             plover,
             layers,
             ms,

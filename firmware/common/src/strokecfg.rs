@@ -15,6 +15,9 @@
 //! - per key, `reach`: the depth (percent of travel) of the shallowest deliberate press of that key, measured from a
 //!   capture (`calib stroke reach-from`); a manual value is a correction of a wrong measurement;
 //!
+//! - per pair of one finger's keys, `crack`: the crack assist level (`crate::crack`; default off). Like `plover` it is
+//!   no depth-stroke setting: it works with the fixed thresholds, and lives in parameter bytes 2..13.
+//!
 //! Nothing else is configurable. Everything else the engine needs comes from the calibration (`refs`: rest and
 //! held-down noise, spring speed) and from a few universal constants in the key's own units, fixed in the firmware
 //! (`steno_hands::depthstroke::Tuning`).
@@ -22,6 +25,7 @@
 //! Depths are thousandths of travel after the dead zones (0 = rest, 1000 = bottom-out). The defaults below are
 //! starting points, UNVERIFIED on hardware, flagged GUESS in the design note.
 
+use crate::crack;
 use crate::keytable::{KEY_IDS, NUM_KEYS};
 pub use crate::plover::Mode as PloverMode;
 
@@ -34,6 +38,9 @@ pub mod flag {
     pub const ENABLED: u8 = 1 << 0;
     pub const ALL: u8 = ENABLED;
 }
+
+/// Where the crack assist levels sit in the parameters.
+const CRACK_AT: core::ops::Range<usize> = 2..2 + crack::PAIRS;
 
 pub const MIN_REACH: u8 = 30;
 pub const MAX_REACH: u8 = 100;
@@ -115,6 +122,8 @@ pub struct DepthStrokeCfg {
     pub reach: [u8; NUM_KEYS],
     /// Plover HID (`plover`): off, mirror or machine. Only the steno slot looks at it.
     pub plover: PloverMode,
+    /// Crack assist level per pair (`crate::crack`), percent of the short key's actuation; 0 is off.
+    pub crack: crack::Levels,
 }
 
 impl DepthStrokeCfg {
@@ -125,6 +134,7 @@ impl DepthStrokeCfg {
             enabled: false,
             reach: default_reach(),
             plover: PloverMode::Off,
+            crack: crack::OFF,
         }
     }
 
@@ -136,6 +146,13 @@ impl DepthStrokeCfg {
             }
             i += 1;
         }
+        let mut i = 0;
+        while i < crack::PAIRS {
+            if !crack::valid(self.crack[i]) {
+                return Err("crack assist must be off or 30..=90 percent");
+            }
+            i += 1;
+        }
         Ok(())
     }
 
@@ -144,19 +161,23 @@ impl DepthStrokeCfg {
         let mut b = [0u8; PARAMS_LEN];
         b[0] = u8::from(self.enabled);
         b[1] = self.plover as u8;
+        b[CRACK_AT].copy_from_slice(&self.crack);
         b
     }
 
     /// Structural decode of the parameters on top of `self` (the reach stays), then `validate`.
     pub fn decode_params(&self, b: &[u8]) -> Option<Self> {
         let b = b.get(..PARAMS_LEN)?;
-        if b[0] & !flag::ALL != 0 || b[2..].iter().any(|&x| x != 0) {
+        if b[0] & !flag::ALL != 0 || b[CRACK_AT.end..].iter().any(|&x| x != 0) {
             return None;
         }
+        let mut levels = crack::OFF;
+        levels.copy_from_slice(&b[CRACK_AT]);
         let c = Self {
             enabled: b[0] & flag::ENABLED != 0,
             reach: self.reach,
             plover: PloverMode::from_u8(b[1])?,
+            crack: levels,
         };
         c.validate().ok()?;
         Some(c)
@@ -178,12 +199,20 @@ impl DepthStrokeCfg {
         base.decode_params(&b[..PARAMS_LEN])
     }
 
+    /// A block of a version 6 page (before crack assist): parameter bytes 2.. must be 0.
+    pub fn decode_v6(b: &[u8]) -> Option<Self> {
+        if b.get(2..PARAMS_LEN)?.iter().any(|&x| x != 0) {
+            return None;
+        }
+        Self::decode(b)
+    }
+
     /// A block of a version 4 or 5 page (before Plover HID): parameter byte 1 must be 0 and the mode is off.
     pub fn decode_v5(b: &[u8]) -> Option<Self> {
         if *b.get(1)? != 0 {
             return None;
         }
-        Self::decode(b)
+        Self::decode_v6(b)
     }
 
     /// A version 3 page's block (it had a dial and a window): only its reach is kept, the feature is off and the
@@ -260,12 +289,33 @@ mod tests {
     }
 
     #[test]
+    fn crack_levels_are_parameter_bytes_two_to_twelve() {
+        let mut c = DepthStrokeCfg::OFF;
+        c.crack[0] = 60;
+        c.crack[10] = 90;
+        let b = c.encode();
+        assert_eq!((b[2], b[12], b[13]), (60, 90, 0));
+        assert_eq!(DepthStrokeCfg::decode(&b), Some(c));
+        assert_eq!(
+            DepthStrokeCfg::decode_v6(&b),
+            None,
+            "a version 6 page had none"
+        );
+        assert_eq!(
+            DepthStrokeCfg::decode_v6(&DepthStrokeCfg::OFF.encode()),
+            Some(DepthStrokeCfg::OFF)
+        );
+    }
+
+    #[test]
     fn decode_refuses_bad_bytes() {
         let good = DepthStrokeCfg::OFF.encode();
         for (at, v) in [
             (0, 2u8),
             (1, 3),
             (2, 1),
+            (2, 91),
+            (13, 1),
             (3, 255),
             (4, 1),
             (15, 1),
