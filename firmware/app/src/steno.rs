@@ -104,6 +104,11 @@ const fn new_steno() -> Steno {
 /// A tag-team report waits in the outbox: the vendor task sends it.
 pub static OUT: Signal<ThreadModeRawMutex, ()> = Signal::new();
 
+/// The scan left something for the brain (a stroke, a chord's first key up): the brain's task clocks it now, not at
+/// its next millisecond tick (half a millisecond sooner on average, on every stroke and on every stroke read ahead).
+#[cfg(feature = "brain")]
+static TO_BRAIN: Signal<ThreadModeRawMutex, ()> = Signal::new();
+
 /// The scan's keys with the steno keys taken out while steno runs, and every key while calibrating
 /// (`steno_hands::scankeys`). `slot` is the active profile, `boot` the boot protocol, `ms` the clock, `quiet` dry
 /// mode (no strokes and no Plover keys, the other keys as ever).
@@ -131,7 +136,9 @@ pub fn filter(
         pace_strokes(s);
         // keymux's overlay asks for the steno keys as they change: Plover HID mirrors them
         s.keys.set_keys_mirror(s.tagteam.keys_mirror(ms));
-        s.keys.scan_layers(
+        #[cfg(feature = "brain")]
+        let due = s.link.wants_transfer(ms);
+        let scan = s.keys.scan_layers(
             &mut s.link,
             slot == STENO_SLOT,
             calibrating,
@@ -140,7 +147,12 @@ pub fn filter(
             plover,
             layers,
             ms,
-        )
+        );
+        #[cfg(feature = "brain")]
+        if !due && s.link.wants_transfer(ms) {
+            TO_BRAIN.signal(());
+        }
+        scan
     })
 }
 
@@ -622,11 +634,16 @@ mod task {
             if !due && !asked {
                 // Idle: wake on the brain's line (let go, then pulled) or after a millisecond (heartbeat, resends,
                 // new strokes)
+                // ... or at once when the scan has a stroke or a first key up for the brain ([`TO_BRAIN`])
+                let tick = select(
+                    super::TO_BRAIN.wait(),
+                    Timer::after(Duration::from_millis(1)),
+                );
                 if link.wants() {
-                    select(link.wait_released(), Timer::after(Duration::from_millis(1))).await;
+                    select(link.wait_released(), tick).await;
                 } else {
                     released = true;
-                    select(link.wait_irq(), Timer::after(Duration::from_millis(1))).await;
+                    select(link.wait_irq(), tick).await;
                 }
                 continue;
             }
