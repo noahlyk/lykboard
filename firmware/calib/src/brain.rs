@@ -310,7 +310,57 @@ pub fn status_text(w: &dyn Wire) -> Result<String, String> {
         out.push_str("brain: not fitted (firmware built without `brain`)\n");
     }
     let _ = writeln!(out, "agreed with keymux: {:#x}", s.agreed);
+    if f(tagteam::status_flags::FITTED) && f(tagteam::status_flags::UP) {
+        out.push_str(&solver_text(w));
+    }
     Ok(out)
+}
+
+/// The solver's timing on the chip (`steno_protocol::dict::SolverStats`, in the free bytes of a dictionary overlay
+/// status the F723 relays): one line, empty when the brain sends none (a firmware before it, or no overlay to ask).
+/// The request carries no time (0), so it changes nothing on the brain.
+fn solver_text(w: &dyn Wire) -> String {
+    use steno_protocol::dict::{Request, SolverStats, solver_flags};
+    let Ok(request) = (Request::Status { id: 0, time: 0 }).encode() else {
+        return String::new();
+    };
+    let Ok(answer) = w.exchange(&request, Duration::from_secs(5)) else {
+        return String::new();
+    };
+    let Some(t) = SolverStats::read(&answer) else {
+        return String::new();
+    };
+    let ns = |v: u16| {
+        if v == 0 {
+            "not measured".to_string()
+        } else {
+            format!("{} ns", u32::from(v) * 10)
+        }
+    };
+    format!(
+        "solver: {}{} strokes read since the brain started: half within {} ms, 95 % within {} ms, 99 % within {} ms, \
+         the longest {} ms; {} read in more than one go. A cache line's fetch: {} from flash, {} where the trie is \
+         ({}){}\n",
+        t.strokes,
+        if t.strokes == u16::MAX { "+" } else { "" },
+        t.p50_ms,
+        t.p95_ms,
+        t.p99_ms,
+        t.max_ms,
+        t.sliced,
+        ns(t.flash_fetch),
+        ns(t.trie_fetch),
+        if t.flags & solver_flags::TRIE_IN_RAM != 0 {
+            "a copy in RAM"
+        } else {
+            "mapped flash"
+        },
+        if t.flags & solver_flags::LEXICON == 0 {
+            "; NO LEXICON: the solver reads nothing (`lexicon push`)"
+        } else {
+            ""
+        }
+    )
 }
 
 /// Before a lexicon push: does the brain say it can write the lexicon partition (cap `LEXICON_UPDATE`: a brain

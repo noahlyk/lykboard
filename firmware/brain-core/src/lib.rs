@@ -12,6 +12,7 @@
 //! - [`store`]: the partitions over the chip, as the updater and the overlay write them.
 //! - [`overlay`]: the dictionary overlay: live edits over the packed dictionary (`docs/board-sync.md`).
 //! - [`session`]: what the brain does with each frame that comes in (the loop of `brain/src/main.rs`).
+//! - [`timing`]: how long solver strokes take on the chip, as percentiles for the status.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -37,6 +38,7 @@ pub mod prompt;
 pub mod session;
 pub mod steno;
 pub mod store;
+pub mod timing;
 pub mod update;
 
 /// Capabilities the brain reports, from what it has loaded.

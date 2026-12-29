@@ -16,7 +16,9 @@
 
 use std::cell::Cell;
 use steno_brain_core::session::{Identity, Session};
-use steno_brain_core::steno::{Brain, SOLVER_BUDGET_US, SOLVER_SLOW_BUDGET_US, Solver};
+use steno_brain_core::steno::{
+    Brain, SOLVER_BUDGET_US, SOLVER_SLICE_US, SOLVER_SLOW_BUDGET_US, Solver,
+};
 use steno_brain_core::update::Flash;
 use steno_common::hid::{NkroReport, key as k};
 use steno_common::keytable::{NUM_KEYS, key_index};
@@ -88,7 +90,8 @@ fn images() -> Option<(&'static [u8], &'static [u8])> {
 enum Clock {
     /// No deadline: every reading in full, as keymux on a PC (the reference)
     None,
-    /// The brain's budgets on the modelled clock, a stroke that runs out read again ([`SOLVER_SLOW_BUDGET_US`])
+    /// The brain's budgets on the modelled clock, a stroke that runs out read on in slices ([`SOLVER_SLICE_US`], up to
+    /// [`SOLVER_SLOW_BUDGET_US`] in all)
     Board,
     /// The brain before the fix: one budget, a reading cut short typed as it is
     OneBudget,
@@ -101,7 +104,7 @@ fn brain(lex: &'static [u8], dict: &'static [u8], clock: Clock) -> Brain<'static
         solver.clock = Some((brain_us as fn() -> u64, SOLVER_BUDGET_US));
     }
     if clock == Clock::Board {
-        solver.slow_budget = Some(SOLVER_SLOW_BUDGET_US);
+        solver.slow_budget = Some(SOLVER_SLICE_US);
     }
     Brain::new(
         PackedDict::open(dict, false).expect("the dictionary opens"),
@@ -317,10 +320,13 @@ fn chord(ids: &[&str]) -> u32 {
 }
 
 #[test]
-fn the_slow_budget_fits_the_f723s_patience() {
+fn a_slice_fits_the_f723s_patience() {
     // The F723 resends a stroke every PATIENT_RESEND_MS to a busy brain, PATIENT_TRIES times, and calls it lost after
-    // PATIENT_LOST_MS: a stroke's two readings must end well inside both
-    let worst_ms = (SOLVER_BUDGET_US + SOLVER_SLOW_BUDGET_US) / 1000;
+    // PATIENT_LOST_MS: the longest the brain is away from the link for the solver (a stroke's first reading, then a
+    // slice at a time) must end well inside both. The whole of a slow stroke may take longer: the link is served
+    // in between
+    let worst_ms = (SOLVER_BUDGET_US + SOLVER_SLICE_US) / 1000;
+    const { assert!(SOLVER_SLOW_BUDGET_US >= 20 * SOLVER_SLICE_US) };
     assert!(worst_ms + 200 < u64::from(PATIENT_RESEND_MS) * u64::from(PATIENT_TRIES));
     assert!(worst_ms + 200 < u64::from(PATIENT_LOST_MS));
 }
@@ -348,12 +354,13 @@ fn city_typed_on_the_board_is_city() {
         eprintln!("skipped: LYK_LEXICON and LYK_DICT not set");
         return;
     };
-    // Before the fix: its 30 ms run out inside the stroke, and the keys are read back as sounds, every time
+    // One budget and no second reading: its 30 ms run out inside the stroke, and the keys are read back as sounds
+    // (every time before the solver kept a walk cut short; now the same run struck again goes on from it)
     let mut old = Board::new(brain(lex, dict, Clock::OneBudget));
     for _ in 0..3 {
         old.strike(&city_keys());
     }
-    assert_eq!(old.screen, "stwih stwih stwih");
+    assert!(old.screen.starts_with("stwih "), "{}", old.screen);
     // Read again with more time once its ack is out: city, every time, and the F723 never lost the brain
     let mut b = Board::new(brain(lex, dict, Clock::Board));
     for _ in 0..3 {

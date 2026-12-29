@@ -52,7 +52,7 @@ use esp_hal::{dma_rx_buffer, dma_tx_buffer};
 use flash::Source;
 use steno_brain_core::diag::LinkStats;
 use steno_brain_core::session::{Identity, Session};
-use steno_brain_core::steno::{Brain, SOLVER_BUDGET_US, SOLVER_SLOW_BUDGET_US, Solver};
+use steno_brain_core::steno::{Brain, SOLVER_BUDGET_US, SOLVER_SLICE_US, Solver};
 use steno_protocol::link::FRAME_LEN;
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -60,16 +60,62 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// The firmware version, stamped by `build.rs` like the F723's (`x+g<hash>[.dirty]`; `STENO_FW_VERSION` wins).
 const VERSION: &str = env!("STENO_FW_VERSION");
 
-
-/// The virtual range's 320 pages (20 MB, `flash.rs`), shared out (`docs/solver-bench.md`, "Page window"): the
-/// lexicon's hottest sections mapped whole in 14 MB (the trie's nodes, 10.4 MB, and the hottest tables after them,
-/// 10 sections: `steno_solver::pin_plan`, 98.5 % of its reads), the rest of it through a window of 64 pages (4 MB,
-/// 44 page misses a stroke at beam 32); the dictionary
-/// through 32 pages (2 MB of 8 MB, 1.2 page misses a lookup). Either is mapped whole instead when its image
-/// fits its pages.
+/// The virtual range's 320 pages (20 MB, `flash.rs`), shared out (`docs/solver-bench.md`): the lexicon's sections
+/// the solver reads most that are not copied into RAM ([`LEXICON_RAM`]) mapped whole in 14 MB, the rest of it (the
+/// name lane, the context tables) through a window of 64 pages (4 MB); the dictionary through 32 pages (2 MB of
+/// 8 MB, 1.2 page misses a lookup). Either is mapped whole instead when its image fits its pages.
 const LEXICON_PIN: u32 = 14 << 20;
 const LEXICON_SLOTS: usize = 64;
 const DICT_SLOTS: usize = 32;
+
+/// How much of the lexicon is copied into RAM at start, hottest sections first (`steno_solver::pin_plan`): the
+/// trie's node words (3.5 MB) and count blocks (1.2 MB), the edge masks, the word text ends and the known-word table.
+/// They land in the PSRAM (nothing this big fits the 160 KB of internal heap), whose cache lines come over eight
+/// data lines; the flash's come over two or four, and a stroke fetches thousands. The other 2.5 MB of PSRAM stay
+/// heap: the solver's remembered readings and the runs it keeps, about a megabyte each at most.
+const LEXICON_RAM: u32 = 5632 << 10;
+
+/// A section of the lexicon copied into RAM for good (8-aligned, as the solver's tables need).
+fn ram_copy(pages: &dyn steno_pages::Pages, off: u32, len: u32) -> Option<&'static [u8]> {
+    let mut words: alloc::vec::Vec<u64> = alloc::vec::Vec::new();
+    words.try_reserve_exact((len as usize).div_ceil(8)).ok()?;
+    words.resize((len as usize).div_ceil(8), 0);
+    let words: &'static mut [u64] = alloc::vec::Vec::leak(words);
+    // SAFETY: the words' own bytes (at least `len` of them), leaked, so they live for the rest of the program;
+    // any byte pattern is a valid u8
+    let bytes =
+        unsafe { core::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), len as usize) };
+    for (i, chunk) in bytes.chunks_mut(4096).enumerate() {
+        pages.read(off + i as u32 * 4096, chunk);
+    }
+    Some(bytes)
+}
+
+/// What fetching a cache line costs, in units of 10 ns: `PROBES` reads spread evenly over `bytes` (megabytes: each
+/// read is a line the 64 KB data cache does not hold), timed with the cycle counter. For the status
+/// (`lykboard-calib brain status`): the lexicon mapped from flash against its copy in RAM.
+fn fetch_cost(bytes: &[u8]) -> u16 {
+    const PROBES: u32 = 4096;
+    if bytes.len() < 1 << 20 {
+        return 0;
+    }
+    // A stride that is odd in cache lines, so the reads walk the whole range without repeating a line
+    let stride = (bytes.len() / PROBES as usize) | 32;
+    let mut sum = 0u32;
+    let start = esp_hal::xtensa_lx::timer::get_cycle_count();
+    let mut at = 0usize;
+    for _ in 0..PROBES {
+        sum = sum.wrapping_add(u32::from(bytes[at]));
+        at += stride;
+        if at >= bytes.len() {
+            at -= bytes.len();
+        }
+    }
+    let cycles = esp_hal::xtensa_lx::timer::get_cycle_count().wrapping_sub(start);
+    core::hint::black_box(sum);
+    // 240 MHz: a cycle is 4.17 ns, so cycles * 10 / 24 is units of 10 ns... per probe
+    u16::try_from(u64::from(cycles) * 10 / 24 / u64::from(PROBES)).unwrap_or(u16::MAX)
+}
 
 fn now_us() -> u64 {
     Instant::now().as_micros()
@@ -105,22 +151,53 @@ async fn main(_spawner: Spawner) {
         Source::Whole(image) => steno_engine::dict::PackedDict::open(image, false).ok(),
         Source::Paged(window) => steno_engine::dict::PackedDict::open_pages(window, false).ok(),
     });
+    // A cache line's fetch from flash and where the trie is read, and where that is (for the status)
+    let mut probe = (0u16, 0u16, 0u8);
     let model = lexicon_src.and_then(|src| match src {
         Source::Whole(image) => steno_solver::Model::open_whole(image, false).ok(),
         Source::Paged(window) => {
-            // The hot sections mapped whole (read as slices), the rest through the window
-            let pinned: alloc::vec::Vec<(u32, &'static [u8])> =
-                steno_solver::pin_plan(window, LEXICON_PIN)
-                    .into_iter()
-                    .filter_map(|(off, len)| {
-                        store
-                            .map_range(steno_protocol::link::Part::Lexicon, off, len)
-                            .map(|bytes| (off, bytes))
-                    })
-                    .collect();
+            // Hottest first: into RAM while it fits, then mapped whole while that fits, the rest through the window
+            let (mut ram_left, mut pin_left) = (LEXICON_RAM, LEXICON_PIN);
+            let mut pinned: alloc::vec::Vec<(u32, &'static [u8])> = alloc::vec::Vec::new();
+            let (mut in_ram, mut mapped) = (0u32, 0u32);
+            for (i, (off, len)) in steno_solver::pin_plan(window, u32::MAX)
+                .into_iter()
+                .enumerate()
+            {
+                let span = ((off + len).div_ceil(steno_pages::PAGE) - off / steno_pages::PAGE)
+                    * steno_pages::PAGE;
+                if len <= ram_left
+                    && let Some(bytes) = ram_copy(window, off, len)
+                {
+                    ram_left -= len;
+                    in_ram += 1;
+                    // The first is the trie's node words: what a line of them costs to fetch
+                    if i == 0 {
+                        probe.1 = fetch_cost(bytes);
+                        probe.2 |= steno_protocol::dict::solver_flags::TRIE_IN_RAM;
+                    }
+                    pinned.push((off, bytes));
+                } else if span <= pin_left
+                    && let Some(bytes) =
+                        store.map_range(steno_protocol::link::Part::Lexicon, off, len)
+                {
+                    pin_left -= span;
+                    mapped += 1;
+                    if probe.0 == 0 {
+                        probe.0 = fetch_cost(bytes);
+                    }
+                    if i == 0 {
+                        probe.1 = probe.0;
+                    }
+                    pinned.push((off, bytes));
+                }
+            }
             log::info!(
-                "lexicon: {} sections mapped whole, the rest through {LEXICON_SLOTS} pages",
-                pinned.len()
+                "lexicon: {in_ram} sections in RAM ({} KB), {mapped} mapped whole, the rest through \
+                 {LEXICON_SLOTS} pages; a line's fetch {} ns from flash, {} ns where the trie is",
+                (LEXICON_RAM - ram_left) >> 10,
+                u32::from(probe.0) * 10,
+                u32::from(probe.1) * 10
             );
             steno_solver::Model::open_pages_pinned(window, &pinned, false).ok()
         }
@@ -137,10 +214,10 @@ async fn main(_spawner: Spawner) {
         .map_or(0, steno_engine::dict::PackedDict::version);
     log::info!("dictionary {have_dict}, solver {have_solver}");
     let mut solver = Solver::new(model);
-    // A stroke's first reading has keymux's 30 ms; one that runs out is read again with up to 1.5 s once its ack
-    // is out (`Session::work` below): lyk's solver at beam 512 takes tens to hundreds of ms a stroke on this core
+    // A stroke's first reading has keymux's 30 ms; one that runs out is read on in slices of 25 ms between the
+    // link's transfers (`Session::work` below), the solver going on where the slice before stopped
     solver.clock = Some((now_us, SOLVER_BUDGET_US));
-    solver.slow_budget = Some(SOLVER_SLOW_BUDGET_US);
+    solver.slow_budget = Some(SOLVER_SLICE_US);
     // Without a dictionary the brain still answers: an empty one types every stroke as its keys
     let dict = dict.unwrap_or_else(|| {
         let image = alloc::boxed::Box::leak(
@@ -166,6 +243,12 @@ async fn main(_spawner: Spawner) {
     );
     let have_overlay = overlay.present();
     let mut brain = Brain::with_overlay(dict, overlay, solver);
+    // The solver's timing for the status: strokes by how long their answer took, and the fetch costs measured above
+    brain.stopwatch = Some(now_us);
+    if have_solver {
+        probe.2 |= steno_protocol::dict::solver_flags::LEXICON;
+    }
+    brain.probe = probe;
     let mut session = Session::new();
 
     log::info!("engine ready");
@@ -255,8 +338,8 @@ async fn main(_spawner: Spawner) {
             beat(&mut stats, irq_out.is_set_low());
             let now = now_ms();
             session.service(&mut store.data, &identity, now);
-            // A stroke the solver needs long for, read now that the frame with its ack (and the busy flag) is armed:
-            // the F723 has the ack while the brain reads, and waits patiently for the answer
+            // A stroke the solver needs long for: one slice of it now that a frame (with its ack and the busy flag)
+            // is armed, then back to the link; the F723 has the ack while the brain reads, and waits patiently
             if brain.reading_slow() {
                 session.work(&mut brain, now);
                 session.held_up(now_ms().wrapping_sub(now), &identity, now_ms());

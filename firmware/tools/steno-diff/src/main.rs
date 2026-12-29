@@ -65,7 +65,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use std::time::Instant;
 use steno_brain_core::link::BrainLink;
-use steno_brain_core::steno::{Brain, SOLVER_BUDGET_US, SOLVER_SLOW_BUDGET_US, Solver};
+use steno_brain_core::steno::{
+    Brain, SOLVER_BUDGET_US, SOLVER_SLICE_US, SOLVER_SLOW_BUDGET_US, Solver,
+};
 use steno_engine::dict::{META, PackedDict};
 use steno_engine::layout::{Layout, UNDO_STROKE};
 use steno_engine::translate::OutputOp as BOp;
@@ -354,7 +356,7 @@ impl Diff<'_> {
             let mut solver = Solver::new(Some(model));
             solver.clock = Some((sim::brain_us as fn() -> u64, SOLVER_BUDGET_US));
             if std::env::var("NO_SLOW").is_err() {
-                solver.slow_budget = Some(SOLVER_SLOW_BUDGET_US);
+                solver.slow_budget = Some(SOLVER_SLICE_US);
             }
             if std::env::var("NO_MEMO").is_ok() {
                 solver.forget_readings();
@@ -487,8 +489,10 @@ impl Diff<'_> {
                     };
                     board.seq = board.seq.wrapping_add(1);
                     self.brain.stroke(&mut board.link, board.seq, bits, 0, 0);
-                    // `Session::work`: a stroke that ran out of time is read again, its ack out
-                    self.brain.read_slow(&mut board.link, 0);
+                    // `Session::work`: a stroke that ran out of time is read on in slices, its ack out
+                    while self.brain.reading_slow() {
+                        self.brain.read_slow(&mut board.link, 0);
+                    }
                     board.drain()
                 }
             };
@@ -628,7 +632,7 @@ fn main() {
         solver.clock = Some((board_us as fn() -> u64, SOLVER_BUDGET_US));
         // `NO_SLOW=1`: the brain before 2026-12-28, one budget and a reading cut short typed as it is
         if std::env::var("NO_SLOW").is_err() {
-            solver.slow_budget = Some(SOLVER_SLOW_BUDGET_US);
+            solver.slow_budget = Some(SOLVER_SLICE_US);
         }
         println!(
             "board path: the keys, Brain::stroke and the link; the brain's budgets ({} / {} ms) on this machine's time x{}",

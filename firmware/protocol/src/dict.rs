@@ -413,6 +413,81 @@ pub const fn head(r: &[u8; REPORT_LEN]) -> (u8, u8, u8) {
     (r[1], r[2], r[3])
 }
 
+/// The solver's timing on the brain since it started, in the bytes of a DictStatus answer the overlay's own fields
+/// leave free (46 to 63): the F723 relays that answer whole, so the numbers reach the host without a new message.
+/// A brain that does not send them leaves the bytes 0 ([`SolverStats::read`] is then `None`).
+///
+/// `[46]` 1 (this layout) `[47..49]` strokes the solver read `[49..51]` `[51..53]` `[53..55]` their time from the
+/// stroke's frame to its answer queued, ms, at the median, 95 % and 99 % (the upper edge of the time's bucket)
+/// `[55..57]` the longest `[57..59]` strokes read in more than one go ([`solver_flags`] has the rest) `[59..61]`
+/// `[61..63]` a cache line fetched from the mapped lexicon in flash, and from the trie where the solver reads it,
+/// in units of 10 ns (measured once at start; 0: not measured) `[63]` [`solver_flags`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct SolverStats {
+    pub strokes: u16,
+    pub p50_ms: u16,
+    pub p95_ms: u16,
+    pub p99_ms: u16,
+    pub max_ms: u16,
+    pub sliced: u16,
+    pub flash_fetch: u16,
+    pub trie_fetch: u16,
+    pub flags: u8,
+}
+
+/// Bits of [`SolverStats::flags`].
+pub mod solver_flags {
+    /// The trie is read from RAM (a copy made at start), not from mapped flash.
+    pub const TRIE_IN_RAM: u8 = 1 << 0;
+    /// The solver has a lexicon.
+    pub const LEXICON: u8 = 1 << 1;
+}
+
+impl SolverStats {
+    const AT: usize = 46;
+    const LAYOUT: u8 = 1;
+
+    /// Put the numbers in a DictStatus answer's free bytes.
+    pub fn write(&self, r: &mut [u8; REPORT_LEN]) {
+        r[Self::AT] = Self::LAYOUT;
+        for (i, v) in [
+            self.strokes,
+            self.p50_ms,
+            self.p95_ms,
+            self.p99_ms,
+            self.max_ms,
+            self.sliced,
+            self.flash_fetch,
+            self.trie_fetch,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            r[Self::AT + 1 + 2 * i..Self::AT + 3 + 2 * i].copy_from_slice(&v.to_le_bytes());
+        }
+        r[Self::AT + 17] = self.flags;
+    }
+
+    /// The numbers of a DictStatus answer, `None` when the brain sent none.
+    pub const fn read(r: &[u8; REPORT_LEN]) -> Option<Self> {
+        if r[0] != cmd::DICT_STATUS || r[Self::AT] != Self::LAYOUT {
+            return None;
+        }
+        let at = Self::AT + 1;
+        Some(Self {
+            strokes: u16_at(r, at),
+            p50_ms: u16_at(r, at + 2),
+            p95_ms: u16_at(r, at + 4),
+            p99_ms: u16_at(r, at + 6),
+            max_ms: u16_at(r, at + 8),
+            sliced: u16_at(r, at + 10),
+            flash_fetch: u16_at(r, at + 12),
+            trie_fetch: u16_at(r, at + 14),
+            flags: r[Self::AT + 17],
+        })
+    }
+}
+
 /// The fields of a DictStatus answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Status {
@@ -701,6 +776,32 @@ impl HandoffStroke {
 #[allow(clippy::many_single_char_names)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solver_stats_ride_in_a_status_answers_free_bytes() {
+        let status = Status {
+            seq: 7,
+            board_high: 0xFFFF_FFFF,
+            ..Status::default()
+        };
+        let mut r = status.encode(3);
+        assert_eq!(SolverStats::read(&r), None);
+        let timing = SolverStats {
+            strokes: 1234,
+            p50_ms: 8,
+            p95_ms: 40,
+            p99_ms: 100,
+            max_ms: 310,
+            sliced: 17,
+            flash_fetch: 195,
+            trie_fetch: 80,
+            flags: solver_flags::TRIE_IN_RAM | solver_flags::LEXICON,
+        };
+        timing.write(&mut r);
+        assert_eq!(SolverStats::read(&r), Some(timing));
+        // The overlay's own fields are untouched
+        assert_eq!(Status::decode(&r).unwrap(), status);
+    }
 
     #[test]
     fn items_round_trip_and_are_checked() {

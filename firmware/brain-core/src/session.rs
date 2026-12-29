@@ -16,8 +16,8 @@
 //!   ends.
 //! - **A stroke the solver needs long for is answered after its ack.** Its first reading has
 //!   [`crate::steno::SOLVER_BUDGET_US`]; one that runs out is taken back untyped ([`Brain::reading_slow`]), every frame
-//!   says the brain is busy (`flags::BUSY`: the F723 waits patiently) and the glue reads it again with
-//!   [`crate::steno::SOLVER_SLOW_BUDGET_US`] in [`Session::work`], once the frame with the stroke's ack is armed.
+//!   says the brain is busy (`flags::BUSY`: the F723 waits patiently) and the glue reads it on in slices of
+//!   [`crate::steno::SOLVER_SLICE_US`] in [`Session::work`], between transfers: the link is served after every slice.
 //! - **Dictionary overlay requests** (tag-team 0x88-0x8C, relayed whole) are answered at once from the overlay
 //!   ([`crate::overlay`]); a change is read by the next stroke. They work during an update too (other flash).
 //! - **The restart after a committed update waits** until that ack (and everything else queued) has been delivered,

@@ -13,16 +13,18 @@
 //! keymux's reading given for that run); else the brain's own is typed. Strokes after it wait behind it, in order.
 //!
 //! **Time** (no keymux to ask): a stroke's first reading has [`SOLVER_BUDGET_US`], keymux's 30 ms. One that runs out
-//! of it (most solver strokes on the ESP32-S3, where lyk's solver takes tens to hundreds of milliseconds a stroke) is
-//! taken back untyped, the engine as it was before it, and read again with [`SOLVER_SLOW_BUDGET_US`] by
-//! [`Brain::read_slow`], which the glue calls once the frame acknowledging the stroke is armed (`Session::work`;
-//! the F723 is told to wait, `flags::BUSY`). Strokes and keys after it wait behind it, in order. A reading cut short
-//! types what was read and the rest of the keys read back as sounds (`STWI` as "stwih" for *city*): keymux, whose
-//! plugin answers in a few milliseconds on a PC, never does.
+//! of it is taken back untyped, the engine as it was before it, and read on in slices of [`SOLVER_SLICE_US`] by
+//! [`Brain::read_slow`], which the glue calls between its link's transfers (`Session::work`; the F723 is told to
+//! wait, `flags::BUSY`): the solver keeps the walk a slice cut short and goes on from it (`steno_solver`'s
+//! `Partial`), so no slice's work is lost and the brain's loop is never away from the link for longer than a slice,
+//! however long the stroke takes. Strokes and keys after it wait behind it, in order. Only after
+//! [`SOLVER_SLOW_BUDGET_US`] in all is a reading typed cut short: what was read and the rest of the keys read back as
+//! sounds (`STWI` as "stwih" for *city*), which keymux, whose plugin answers in a few milliseconds on a PC, never does.
 
 use crate::link::{BrainLink, Out};
 use crate::overlay::{Layered, Overlay, Region};
 use crate::prompt::{Kind, Next, Prompt, SHOWN, Stage, Struck};
+use crate::timing::Timing;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -33,7 +35,7 @@ use steno_engine::formatter::Options;
 use steno_engine::layout::{Layout, NUMBER};
 use steno_engine::translate::{Dictionary, History, OutputOp, Reader, Translator};
 use steno_protocol::link::{CommandKind, keys, repeat};
-use steno_solver::{Deadline, Model, Paged, Scratch};
+use steno_solver::{Model, Paged, Scratch};
 
 /// lyk's join key in keymux's stroke bits.
 pub const JOIN: u32 = 1 << 23;
@@ -45,18 +47,26 @@ pub const OFFLOAD_WAIT_MS: u32 = 30;
 /// `plugin_deadline_ms`. A stroke read in time is answered as fast as ever, and the F723 never waits for it.
 pub const SOLVER_BUDGET_US: u64 = 30_000;
 
-/// How long the second reading of a stroke whose first ran out of time may take, in microseconds
-/// ([`Brain::read_slow`]): its ack goes out first and the F723 is told to wait (`flags::BUSY`). lyk's solver at beam 512
-/// takes tens to hundreds of milliseconds a stroke on the ESP32-S3 (a desktop core's 0.5 ms mean, 8 ms p99, times
-/// 50-70), and a reading cut short types the stroke's keys read back as sounds (`STWI` as "stwih" for *city*), which
-/// keymux never does. Below the F723's patience with a busy brain (`steno_hands::link::PATIENT_RESEND_MS` times
-/// `PATIENT_TRIES`, 2 s).
-pub const SOLVER_SLOW_BUDGET_US: u64 = 1_500_000;
+/// How long a stroke whose first reading ran out of time may be read on for in all, in microseconds
+/// ([`Brain::read_slow`], in slices of [`SOLVER_SLICE_US`]), every question of it counted. Past it the reading is typed
+/// cut short: the stroke's keys read back as sounds (`STWI` as "stwih" for *city*), which keymux never does, so it is
+/// long. The F723's patience does not bound it: the link is served after every slice (its ack is out, every frame
+/// says `flags::BUSY`), so the brain is never silent for longer than a slice.
+pub const SOLVER_SLOW_BUDGET_US: u64 = 4_000_000;
 
-/// Runs whose readings the solver remembers (`Scratch::remember_readings`): a megabyte or two of PSRAM at most. A word
+/// How long one go at a stroke that is read again may take, in microseconds ([`Brain::read_slow`]): the longest the
+/// brain's loop is away from its link for the solver. The solver goes on where the go before stopped, so a short
+/// slice costs only the stroke's dictionary lookups again (a millisecond or two).
+pub const SOLVER_SLICE_US: u64 = 25_000;
+
+/// How many slices a stroke gets before its reading is typed cut short: [`SOLVER_SLOW_BUDGET_US`] of them.
+pub const SOLVER_SLICES: u32 = (SOLVER_SLOW_BUDGET_US / SOLVER_SLICE_US) as u32;
+
+/// Runs whose readings the solver remembers (`Scratch::remember_readings`): about a megabyte of PSRAM at most (the
+/// trie's copy has most of the rest, `brain/src/main.rs`). A word
 /// struck again, or the same stroke asked about after other text, is answered from them in microseconds instead of
 /// tens to hundreds of milliseconds, with the same answer.
-pub const MEMO_RUNS: usize = 8192;
+pub const MEMO_RUNS: usize = 4096;
 
 /// A run the solver was asked to read: what an offload question carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,8 +88,9 @@ pub struct Solver<'a> {
     scratch: RefCell<Scratch>,
     /// The hard deadline per question (`None`: none): a clock and how long a question may take in its unit
     pub clock: Option<(fn() -> u64, u64)>,
-    /// How long a question of a stroke's second reading may take, in the clock's unit ([`Brain::read_slow`];
-    /// `None`: a stroke whose reading ran out of time is typed with what was read, never read again)
+    /// How long a question of one slice of a stroke read again may take, in the clock's unit ([`Brain::read_slow`],
+    /// [`SOLVER_SLICE_US`] on the brain; `None`: a stroke whose reading ran out of time is typed with what was read,
+    /// never read again)
     pub slow_budget: Option<u64>,
     /// The questions now are a second reading's
     slow: core::cell::Cell<bool>,
@@ -103,6 +114,8 @@ impl<'a> Solver<'a> {
         let mut scratch = model
             .as_ref()
             .map_or_else(Scratch::new_empty, Model::scratch);
+        // The beam's lists first, while the allocator's first region (the brain's internal RAM) is free
+        scratch.reserve();
         // A run asked again (a word struck again, a stroke after other text) is answered at once
         scratch.remember_readings(MEMO_RUNS);
         Self {
@@ -222,16 +235,15 @@ impl Reader for Solver<'_> {
         let outline = Layout::lyk().render_strokes(strokes);
         let answer = model.and_then(|model| {
             let mut sc = self.scratch.borrow_mut();
-            sc.set_deadline(self.clock.map(|(now, budget)| {
+            // The budget starts at the solver's first look at the clock: a question answered from remembered
+            // readings takes none
+            sc.set_budget(self.clock.map(|(now, budget)| {
                 let budget = if self.slow.get() {
                     self.slow_budget.unwrap_or(budget)
                 } else {
                     budget
                 };
-                Deadline {
-                    now,
-                    until: now().saturating_add(budget),
-                }
+                (now, budget)
             }));
             self.asked.set(self.asked.get() + 1);
             let answer = model.answer_in(&mut sc, &outline, before, lane);
@@ -281,12 +293,16 @@ enum Held {
     Keys(String),
 }
 
-/// A stroke read again with more time ([`Brain::read_slow`]).
+/// A stroke read again in slices ([`Brain::read_slow`]).
 #[derive(Clone, Copy, Debug)]
 struct Slow {
     seq: u16,
     bits: u32,
     repeat: u8,
+    /// Slices it has had
+    slices: u32,
+    /// When its frame came, on the stopwatch ([`Brain::stopwatch`])
+    began: Option<u64>,
 }
 
 /// The engine on the brain.
@@ -315,6 +331,14 @@ pub struct Brain<'a> {
     save: Option<(Vec<u32>, String)>,
     /// A word the lookup window searches for in [`Self::read_slow`], and the stroke that asked
     search: Option<(u16, String)>,
+    /// A clock for [`Self::timing`] (microseconds; `None`: nothing is timed). Not the solver's deadline clock: the
+    /// host's models charge time for every look at that one.
+    pub stopwatch: Option<fn() -> u64>,
+    /// How long the strokes the solver read took, from their frame to their answer queued
+    pub timing: Timing,
+    /// A cache line's fetch from flash and from where the trie is read, in 10 ns, and the trie's place and the
+    /// lexicon's presence (`steno_protocol::dict::solver_flags`): measured and set by the glue, for the status
+    pub probe: (u16, u16, u8),
 }
 
 impl<'a> Brain<'a> {
@@ -349,6 +373,9 @@ impl<'a> Brain<'a> {
             held: VecDeque::new(),
             read_again: 0,
             read_again_late: 0,
+            stopwatch: None,
+            timing: Timing::new(),
+            probe: (0, 0, 0),
             offloaded: 0,
             keymux_won: 0,
             offload_late: 0,
@@ -379,7 +406,37 @@ impl<'a> Brain<'a> {
     ) -> [u8; steno_protocol::tagteam::REPORT_LEN] {
         let dict = self.engine.translator.dictionary();
         let main = (!dict.main.is_empty()).then_some(&dict.main);
-        dict.overlay_mut().request(region, main, report, now_ms)
+        let mut answer = dict.overlay_mut().request(region, main, report, now_ms);
+        // A status answer carries the solver's timing in the bytes the overlay leaves free
+        if answer[0] == steno_protocol::tagteam::cmd::DICT_STATUS
+            && steno_protocol::dict::head(&answer).0 == 0
+        {
+            self.solver_stats().write(&mut answer);
+        }
+        answer
+    }
+
+    /// The solver's timing since the start, for the status.
+    pub fn solver_stats(&self) -> steno_protocol::dict::SolverStats {
+        let ms = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
+        steno_protocol::dict::SolverStats {
+            strokes: ms(self.timing.count()),
+            p50_ms: ms(self.timing.percentile(50)),
+            p95_ms: ms(self.timing.percentile(95)),
+            p99_ms: ms(self.timing.percentile(99)),
+            max_ms: ms(self.timing.max_ms()),
+            sliced: ms(self.read_again),
+            flash_fetch: self.probe.0,
+            trie_fetch: self.probe.1,
+            flags: self.probe.2,
+        }
+    }
+
+    /// A solver stroke's answer is queued: how long it took since `began`.
+    fn timed(&mut self, began: Option<u64>) {
+        if let (Some(now), Some(began)) = (self.stopwatch, began) {
+            self.timing.record(now().saturating_sub(began));
+        }
     }
 
     /// An entry made on the board itself (origin board, the brain's time estimate), for keymux to pull back: the
@@ -655,9 +712,12 @@ impl<'a> Brain<'a> {
             .collect()
     }
 
-    /// Read the stroke whose first reading ran out of time again, the solver given [`Solver::slow_budget`], and queue
-    /// what it types, then what waited behind it. The glue calls it once the stroke's ack is on its way
-    /// (`Session::work`), so the F723 is not left waiting for it. False with nothing to read.
+    /// Read on at the stroke whose first reading ran out of time: one slice ([`Solver::slow_budget`]) of the solver's
+    /// work, which goes on where the slice before stopped. When the stroke is read, queue what it types, then what
+    /// waited behind it; else it is taken back again and waits for its next slice, up to [`SOLVER_SLICES`] of them
+    /// (the last one's reading is typed as it is). The glue calls it between its link's transfers
+    /// (`Session::work`), so the F723 is never left without an answer for longer than a slice. False with nothing
+    /// to read.
     pub fn read_slow(&mut self, link: &mut BrainLink, now_ms: u32) -> bool {
         if let Some((seq, word)) = self.search.take() {
             let outlines = self.outlines_of(&word);
@@ -668,21 +728,31 @@ impl<'a> Brain<'a> {
             self.release_held(link, now_ms);
             return true;
         }
-        let Some(slow) = self.slow.take() else {
+        let Some(mut slow) = self.slow.take() else {
             return false;
         };
+        slow.slices += 1;
+        let rewind = (slow.slices < SOLVER_SLICES).then(|| self.engine.snapshot());
         let reader = self.engine.translator.reader();
         let _ = reader.take_question();
-        reader.begin_stroke(false);
+        reader.begin_stroke(rewind.is_some());
         reader.set_slow(true);
         let ops = self.translate(slow.bits, slow.repeat);
         let reader = self.engine.translator.reader();
         reader.set_slow(false);
         let _ = reader.take_question();
+        if reader.ran_out()
+            && let Some(rewind) = rewind
+        {
+            self.engine.restore(rewind);
+            self.slow = Some(slow);
+            return true;
+        }
         self.read_again += 1;
         if reader.ran_out() {
             self.read_again_late += 1;
         }
+        self.timed(slow.began);
         Self::queue_ops(link, slow.seq, ops);
         self.release_held(link, now_ms);
         true
@@ -721,7 +791,9 @@ impl<'a> Brain<'a> {
         let reader = self.engine.translator.reader();
         let rewind = (!self.offload && erase.is_empty() && reader.reads_again())
             .then(|| self.engine.snapshot());
+        let began = self.stopwatch.map(|now| now());
         let reader = self.engine.translator.reader();
+        let asked = reader.asked.get();
         let _ = reader.take_question();
         reader.begin_stroke(rewind.is_some());
         let ops = self.translate(bits, repeat);
@@ -730,8 +802,18 @@ impl<'a> Brain<'a> {
         {
             self.engine.restore(rewind);
             let _ = self.engine.translator.reader().take_question();
-            self.slow = Some(Slow { seq, bits, repeat });
+            self.slow = Some(Slow {
+                seq,
+                bits,
+                repeat,
+                slices: 0,
+                began,
+            });
             return;
+        }
+        // A stroke the solver read: how long its answer took
+        if self.engine.translator.reader().asked.get() != asked {
+            self.timed(began);
         }
         let question = self.engine.translator.reader().take_question();
         let mut ops = ops;
