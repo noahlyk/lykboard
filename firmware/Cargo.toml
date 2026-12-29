@@ -49,3 +49,9 @@ incremental = false
 
 [profile.dev]
 opt-level = 1      # embassy is unusably slow and large at opt-level 0
+
+# The host tools built as the brain is (`brain/Cargo.toml`: opt-level 3): what `brain-bench` times the solver with
+# (`cargo run --profile brain -p steno-brain-tools --bin brain-bench`, docs/solver-bench.md). In target/brain.
+[profile.brain]
+inherits = "release"
+opt-level = 3

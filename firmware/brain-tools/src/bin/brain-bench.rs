@@ -38,6 +38,13 @@
 //! comes: the time from a chord's first key up, when the keyboard chip tells the brain of it, to its last. The
 //! times are then from the stroke's coming, as ever.
 //!
+//! `typing digest`: one number for everything the stream types (the reference pass): two builds of the solver that
+//! print the same one for the same arguments type the same. The model's pass also prints the longest stretches of
+//! a go in which the solver's clock is not looked at (a deadline cannot end a go inside one).
+//!
+//! Build it as the brain is built, `cargo run --profile brain -p steno-brain-tools --bin brain-bench` (opt-level 3;
+//! the workspace's release profile is `s`).
+//!
 //! Prints counts and times only, never an outline or a word.
 
 #![allow(
@@ -173,7 +180,33 @@ fn stopwatch() -> u64 {
 /// The solver's deadline clock: the same, and a look at it is counted.
 fn solver_clock() -> u64 {
     bump(CHECKS, 1);
-    stopwatch()
+    let now = stopwatch();
+    stretch(now, usize::from(LOOKED.0.replace(true)));
+    now
+}
+
+/// The stretches of a go the solver's clock is not looked at in, the longest of each kind since they were last
+/// taken, in the model's microseconds: from the go's start to its first look, between two looks, and from the last
+/// look to the go's end (a go no look was taken in is all of the last kind). A deadline cannot end a go inside one.
+static STRETCH: Shared<[Cell<u64>; 3]> = Shared([const { Cell::new(0) }; 3]);
+static LOOKED: Shared<Cell<bool>> = Shared(Cell::new(false));
+static LOOK_AT: Shared<Cell<u64>> = Shared(Cell::new(0));
+
+fn stretch(now: u64, kind: usize) {
+    let cell = &STRETCH.0[kind];
+    cell.set(cell.get().max(now.saturating_sub(LOOK_AT.0.get())));
+    LOOK_AT.0.set(now);
+}
+
+/// A go begins.
+fn go_begins() {
+    LOOKED.0.set(false);
+    LOOK_AT.0.set(stopwatch());
+}
+
+/// A go is over.
+fn go_ends() {
+    stretch(stopwatch(), 2);
 }
 
 /// The page windows' reads and remaps, as the brain's glue hands them to its status.
@@ -587,6 +620,8 @@ struct Cost {
     ns: f64,
     /// The longest single go, ns
     longest_go: f64,
+    /// The longest stretches of a go without a look at the solver's clock, ns ([`STRETCH`])
+    stretches: [f64; 3],
     counts: Snap,
     digest: u64,
 }
@@ -607,20 +642,30 @@ fn pass(
             let from = clock();
             brain.read_ahead(bits);
             while brain.reading_slow() && clock() - from < ahead {
+                go_begins();
                 brain.read_slow(&mut link, 0);
+                go_ends();
             }
+        }
+        for s in &STRETCH.0 {
+            s.set(0);
         }
         let asked = brain.engine.translator.reader().asked.get();
         let (c0, t0) = (snap(), clock());
+        go_begins();
         brain.stroke(&mut link, i as u16, bits, 0, 0);
+        go_ends();
         let mut longest = clock() - t0;
         let mut goes = 1;
         while brain.reading_slow() {
             let t = clock();
+            go_begins();
             brain.read_slow(&mut link, 0);
+            go_ends();
             longest = longest.max(clock() - t);
             goes += 1;
         }
+        let stretches = [0, 1, 2].map(|k| STRETCH.0[k].get() as f64 * 1000.0);
         let ns = clock() - t0;
         let counts = snap().since(c0);
         let questions = brain.engine.translator.reader().asked.get() - asked;
@@ -634,6 +679,7 @@ fn pass(
             questions,
             ns,
             longest_go: longest,
+            stretches,
             counts,
             digest: hasher.finish(),
         });
@@ -756,6 +802,13 @@ fn main() {
     let host_clock = || start.elapsed().as_nanos() as f64;
     let reference = pass(&mut fast_brain(), &strokes, &host_clock, 0.0);
     let host = pass(&mut fast_brain(), &strokes, &host_clock, 0.0);
+    // What the whole stream typed, as one number: the same stream through another build of the solver must give the
+    // same one (`docs/solver-bench.md`)
+    let mut typed = std::collections::hash_map::DefaultHasher::new();
+    for c in &reference {
+        c.digest.hash(&mut typed);
+    }
+    println!("typing digest {:016x}", typed.finish());
     let solver_strokes = reference.iter().filter(|c| c.solver).count();
     println!(
         "the solver was asked on {solver_strokes} strokes ({:.2} questions each)",
@@ -889,6 +942,10 @@ fn main() {
         ms,
     );
     line("longest single go, ms", of(&|c| c.longest_go), ms);
+    // Where a go passes its budget: the clock is looked at between two steps of the beam, and nowhere else
+    line("  no look: start to first, ms", of(&|c| c.stretches[0]), ms);
+    line("  no look: between two, ms", of(&|c| c.stretches[1]), ms);
+    line("  no look: last to end, ms", of(&|c| c.stretches[2]), ms);
     let int = |v: f64| format!("{v:.0}");
     line("goes at the stroke", of(&|c| f64::from(c.goes)), int);
     line("questions", of(&|c| f64::from(c.questions)), int);
