@@ -198,6 +198,8 @@ pub struct TagTeam {
     closing: bool,
     /// The last brain update or ROM loader request ([`TagTeam::flashing`])
     flash_asked: Option<u32>,
+    /// The PC's levels keymux sent last ([`cmd::HOST_LEVELS`]) and when, until the LEDs take them
+    host_levels: Option<(tt::HostLevels, u32)>,
 }
 
 const fn short(command: u8, st: u8) -> [u8; REPORT_LEN] {
@@ -250,7 +252,13 @@ impl TagTeam {
             },
             closing: false,
             flash_asked: None,
+            host_levels: None,
         }
+    }
+
+    /// The PC's levels keymux sent since the last call, and when they came (for the knob meters).
+    pub const fn take_host_levels(&mut self) -> Option<(tt::HostLevels, u32)> {
+        self.host_levels.take()
     }
 
     /// keymux was heard (any vendor request, its heartbeat 0x62).
@@ -270,7 +278,8 @@ impl TagTeam {
             | caps::PROFILE_EVENTS
             | caps::UNICODE
             | caps::BOARD_KEYMAP
-            | caps::SETTINGS_SYNC;
+            | caps::SETTINGS_SYNC
+            | caps::HOST_LEVELS;
         if self.fitted {
             c |= caps::BRAIN_UPDATE
                 | caps::ROM_LOADER
@@ -584,6 +593,13 @@ impl TagTeam {
             cmd::DICT_STATUS..=cmd::DICT_CLEAR => self.dict_request(link, r, alive, now_ms),
             cmd::SETTINGS_FINGERPRINT => Some(self.settings.encode(r[1])),
             cmd::HOST_KEYS => Some(short(cmd::HOST_KEYS, Self::host_keys(link, r, alive))),
+            cmd::HOST_LEVELS => Some(short(
+                cmd::HOST_LEVELS,
+                tt::HostLevels::decode(r).map_or(status::BAD_ARGUMENT, |l| {
+                    self.host_levels = Some((l, now_ms));
+                    status::OK
+                }),
+            )),
             cmd::UNICODE | cmd::STENO_COMMAND | cmd::HANDOFF_STROKE | cmd::STROKE_ECHO => {
                 Some(short(r[0], status::BAD_ARGUMENT))
             }

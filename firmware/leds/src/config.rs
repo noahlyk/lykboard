@@ -150,17 +150,52 @@ impl LedConfig {
     /// One step up or down, clamped to [`Self::MIN_BRIGHTNESS`] ..= [`Self::MAX_BRIGHTNESS`] (never wraps; a value
     /// outside comes into it).
     pub const fn step_brightness(&mut self, up: bool) {
-        let b = if up {
-            self.brightness.saturating_add(Self::BRIGHTNESS_STEP)
+        self.step_brightness_to(up, Self::MAX_BRIGHTNESS);
+    }
+
+    /// [`Self::step_brightness`] in a range that ends at `top` (the brightest the current cap allows for the look, see
+    /// [`Self::nudge_brightness_to`]).
+    pub const fn step_brightness_to(&mut self, up: bool, top: u8) {
+        self.move_brightness(
+            if up {
+                Self::BRIGHTNESS_STEP as i32
+            } else {
+                -(Self::BRIGHTNESS_STEP as i32)
+            },
+            top,
+        );
+    }
+
+    /// `delta` brightness steps up or down in the range [`Self::MIN_BRIGHTNESS`] ..= `top` (`top` is held inside
+    /// the full range). Up never goes past `top`, and from above it (the look changed to a brighter one, whose cap
+    /// rules lower) up changes nothing; down starts from `top`, so its first step is seen at once.
+    const fn move_brightness(&mut self, delta: i32, top: u8) {
+        let top = if top > Self::MAX_BRIGHTNESS {
+            Self::MAX_BRIGHTNESS as i32
+        } else if top < Self::MIN_BRIGHTNESS {
+            Self::MIN_BRIGHTNESS as i32
         } else {
-            self.brightness.saturating_sub(Self::BRIGHTNESS_STEP)
+            top as i32
         };
-        self.brightness = if b > Self::MAX_BRIGHTNESS {
-            Self::MAX_BRIGHTNESS
-        } else if b < Self::MIN_BRIGHTNESS {
-            Self::MIN_BRIGHTNESS
+        let b = self.brightness as i32;
+        let b = if delta > 0 {
+            if b >= top {
+                b
+            } else {
+                let n = b.saturating_add(delta);
+                if n > top { top } else { n }
+            }
+        } else if delta < 0 {
+            (if b > top { top } else { b }).saturating_add(delta)
         } else {
             b
+        };
+        self.brightness = if b < Self::MIN_BRIGHTNESS as i32 {
+            Self::MIN_BRIGHTNESS
+        } else if b > Self::MAX_BRIGHTNESS as i32 {
+            Self::MAX_BRIGHTNESS
+        } else {
+            b as u8
         };
     }
 
@@ -171,16 +206,14 @@ impl LedConfig {
 
     /// `steps` knob steps up (positive) or down, clamped to the range (never wraps).
     pub const fn nudge_brightness(&mut self, steps: i32) {
-        let b =
-            (self.brightness as i32).saturating_add(steps.saturating_mul(Self::KNOB_STEP as i32));
-        let top = Self::MAX_BRIGHTNESS as i32;
-        self.brightness = if b < Self::MIN_BRIGHTNESS as i32 {
-            Self::MIN_BRIGHTNESS
-        } else if b > top {
-            Self::MAX_BRIGHTNESS
-        } else {
-            b as u8
-        };
+        self.nudge_brightness_to(steps, Self::MAX_BRIGHTNESS);
+    }
+
+    /// `steps` knob steps in a range that ends at `top`, the brightest setting the current cap allows for the look on
+    /// the board (`engine::Engine::top`): above it the cap would scale every frame back to the same light, so the
+    /// knob's travel ends there instead of going on with nothing to see.
+    pub const fn nudge_brightness_to(&mut self, steps: i32, top: u8) {
+        self.move_brightness(steps.saturating_mul(Self::KNOB_STEP as i32), top);
     }
 
     /// The settings with the brightness and the cap inside their limits ([`Self::MIN_BRIGHTNESS`],

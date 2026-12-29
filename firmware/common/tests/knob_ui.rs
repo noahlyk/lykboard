@@ -24,7 +24,6 @@ use steno_leds::engine::{Alert, FLASH_COLOUR, FLASH_PERIOD_MS, Usb};
 use steno_leds::gamma::scale_lit16;
 use steno_leds::knob_ui::*;
 use steno_leds::power;
-use steno_leds::steno_look::PALETTE;
 
 const MIN: u8 = LedConfig::MIN_BRIGHTNESS;
 const MAX: u8 = LedConfig::MAX_BRIGHTNESS;
@@ -187,58 +186,262 @@ fn the_meter_fill_is_exact() {
     assert_eq!(meter_fill(u32::from(MIN + MAX) << 7), 13 * KEY_FULL / 2);
 }
 
-/// Through the service: the row shows the brightness's place in the range in the slot's colour, the rest of the row
-/// dark, at the bottom, at the top and between.
+/// `got` is `want`'s colour (its channels in the same ratios, within rounding), at any brightness.
+fn same_hue(got: Rgb16, want: Rgb16) -> bool {
+    let (gm, wm) = (f64::from(got.max()), f64::from(want.max()));
+    gm > 0.0
+        && got
+            .channels()
+            .into_iter()
+            .zip(want.channels())
+            .all(|(g, w)| (f64::from(g) / gm - f64::from(w) / wm).abs() < 0.03 + 256.0 / gm)
+}
+
+/// Keys of the meter row lit in `f`.
+fn lit_keys(f: &Frame16) -> Vec<bool> {
+    METER_ROW
+        .iter()
+        .map(|&l| f.0[usize::from(l)] != Rgb16::BLACK)
+        .collect()
+}
+
+/// Through the service: the row shows the brightness's place between the bottom and the top the cap allows, in the
+/// LED knob's colour, the rest of the row dark.
 #[test]
 fn the_meter_follows_the_brightness() {
-    for b in [MIN, MIN + 4, 66, 108, 148, 188, MAX] {
+    for b in [MIN, MIN + 4, 40, 52, 60, 68, 76] {
         let mut r = Rig::new(b, Mode::Dark);
         r.s.nudge(0);
         let f = r.run(160);
-        let fill = meter_fill(u32::from(b) << 8);
+        let top = r.s.engine.top;
+        assert!(b <= top, "{b} {top}");
+        let fill = meter_fill_to(u32::from(b) << 8, top);
         let level = u16::from(b.max(UI_MIN_BRIGHTNESS)) << 8;
-        let colour = r.s.cfg.colors[usize::from(r.s.kb.slot)];
-        // the cap scales the whole frame down (in the status in 256ths)
-        let limit = u32::from(r.s.status().limit);
+        let colour = MeterKnob::Led.colour();
         for (n, &l) in METER_ROW.iter().enumerate() {
             let want = dimmed(scale_lit16(colour, level), meter_part(n, fill));
             let got = f.0[usize::from(l)];
+            // the bar may be scaled into what the cap leaves it, never brighter
             assert!(got.max() <= want.max(), "{b} key {n}");
-            let want_capped = u32::from(want.max()) * limit / 256;
-            assert!(
-                u32::from(got.max()) + 256 >= want_capped * 98 / 100,
-                "{b} key {n}: {got:?} {want:?}"
-            );
+            assert_eq!(got == Rgb16::BLACK, want == Rgb16::BLACK, "{b} key {n}");
+            if want.max() >= 4 * 256 {
+                assert!(same_hue(got, want), "{b} key {n}: {got:?} {want:?}");
+            }
         }
     }
-    // the partial key moves with every knob step
+    // held up from the bottom: the bar grows key by key and is full where the knob stops
     let mut r = Rig::new(MIN, Mode::Dark);
-    let mut last = 0u64;
-    loop {
+    let mut last = 0;
+    for _ in 0..200 {
         r.s.nudge(1);
-        let f = r.run(400);
-        let sum: u64 = METER_ROW
-            .iter()
-            .map(|&l| u64::from(f.0[usize::from(l)].max()))
-            .sum();
-        // (at the current cap the bar stands still within its rounding, or dims a little: the cap takes the whole
-        // board down as the rest of it brightens with the step)
-        let capped = r.s.status().limit < 256;
-        assert!(
-            sum > last || (capped && sum * 10 >= last * 9),
-            "at {}: {sum} {last}",
-            r.s.cfg.brightness
+        let f = r.run(48);
+        let lit = lit_keys(&f).iter().filter(|&&l| l).count();
+        assert!(lit >= last, "at {}: {lit} {last}", r.s.cfg.brightness);
+        last = lit;
+    }
+    assert_eq!(r.s.cfg.brightness, r.s.engine.top);
+    assert_eq!(last, METER_KEYS);
+}
+
+/// The owner's knob stopped brightening well before its end: the current cap (76 mA of its 120 to the chips alone)
+/// scaled every frame above some level back to the same light. Now the knob ends there: up to the top every step is
+/// brighter and uncapped, above it the cap would rule, and the knob does not go there.
+#[test]
+fn the_led_knob_ends_where_the_cap_starts() {
+    // solid typing blue: the cap rules well under the old top
+    let top = {
+        let mut r = Rig::new(MAX, Mode::Solid);
+        r.run(100);
+        r.s.engine.top
+    };
+    assert!(top > MIN + 20 && top < MAX - 20, "{top}");
+    let mut last = 0;
+    for b in (MIN..=top).step_by(4) {
+        let mut r = Rig::new(b, Mode::Solid);
+        let f = r.run(100);
+        assert_eq!(r.s.status().limit, 256, "{b}: uncapped up to the top");
+        // (the dimmest steps hold a lit key at one count: `gamma::scale_lit16`'s floor)
+        let v = f.0[other()].max();
+        assert!(v > last || v == 256, "{b}: {v} {last}");
+        last = v;
+        assert_eq!(
+            r.s.engine.top, top,
+            "{b}: the top does not depend on where the knob is"
         );
-        last = sum;
-        if r.s.cfg.brightness == MAX {
-            break;
+    }
+    let mut r = Rig::new(top + 8, Mode::Solid);
+    r.run(100);
+    assert!(r.s.status().limit < 256, "above the top the cap rules");
+    // the knob, held up, stops at the top with the meter full and the frame under the cap
+    let mut r = Rig::new(MIN, Mode::Solid);
+    r.s.knob_held([900, 0]);
+    for _ in 0..100 {
+        r.s.nudge(2);
+        r.run(32);
+    }
+    let f = r.run(300);
+    assert_eq!(r.s.cfg.brightness, top);
+    assert!(lit_keys(&f).iter().all(|&l| l), "full at the top");
+    assert!(
+        r.s.status().limit >= 250,
+        "the meter fits beside the look: {}",
+        r.s.status().limit
+    );
+    assert!(r.blink(1000).0 > 2, "pushing past the top blinks T3");
+    // down from a setting above the top (a brighter look came): the first step is seen at once
+    let mut r = Rig::new(MAX, Mode::Solid);
+    r.run(100);
+    r.s.nudge(-1);
+    assert_eq!(r.s.cfg.brightness, top - LedConfig::KNOB_STEP);
+    r.s.cfg.brightness = MAX;
+    r.s.nudge(1);
+    assert_eq!(
+        r.s.cfg.brightness, MAX,
+        "up from above the top changes nothing"
+    );
+    // a dark look has no top under the old one
+    let mut r = Rig::new(MIN, Mode::Dark);
+    r.run(100);
+    assert_eq!(r.s.engine.top, MAX);
+}
+
+/// The owner: one colour per knob, whatever the profile, mode or steno look.
+#[test]
+fn each_knob_has_its_own_meter_colour_in_every_slot_and_mode() {
+    let colours = [
+        MeterKnob::Led,
+        MeterKnob::Volume,
+        MeterKnob::Mic,
+        MeterKnob::Display,
+    ]
+    .map(MeterKnob::colour);
+    for (a, ca) in colours.iter().enumerate() {
+        for cb in &colours[a + 1..] {
+            assert_ne!(ca, cb);
         }
+    }
+    for knob in [
+        MeterKnob::Led,
+        MeterKnob::Volume,
+        MeterKnob::Mic,
+        MeterKnob::Display,
+    ] {
+        for slot in 0..4u8 {
+            for mode in [Mode::Solid, Mode::Reactive, Mode::Dark, Mode::Aurora] {
+                let mut r = Rig::new(60, mode);
+                r.s.kb.slot = slot;
+                r.run(100);
+                let level = HostLevel {
+                    permille: 1000,
+                    muted: false,
+                };
+                r.s.host_levels([Some(level); 3], r.now);
+                match knob.host_index() {
+                    None => r.s.nudge(0),
+                    Some(i) => r.s.host_knobs(1 << i),
+                }
+                let f = r.frame();
+                let want = scale_lit16(knob.colour(), 96 << 8);
+                assert_ne!(f.0[usize::from(METER_ROW[0])], Rgb16::BLACK);
+                for n in [0, 6, 12] {
+                    let got = f.0[usize::from(METER_ROW[n])];
+                    assert!(
+                        got == Rgb16::BLACK || same_hue(got, want),
+                        "{knob:?} slot {slot} {mode:?} key {n}: {got:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The PC's knobs: the bar is the level keymux sent, in that knob's colour; muted, a dim bar.
+#[test]
+fn the_pc_knobs_show_the_level_keymux_sent() {
+    let mut r = Rig::new(60, Mode::Dark);
+    let vol = MeterKnob::Volume.host_index().unwrap();
+    let mut levels = [None; 3];
+    levels[vol] = Some(HostLevel {
+        permille: 500,
+        muted: false,
+    });
+    r.s.host_levels(levels, r.now);
+    r.s.host_knobs(1 << vol);
+    let f = r.frame();
+    // 13 x 50 % = 6.5: six full, the seventh at half, six dark
+    let lit = lit_keys(&f);
+    assert_eq!(lit, (0..13).map(|n| n <= 6).collect::<Vec<_>>());
+    let full = f.0[usize::from(METER_ROW[0])];
+    let half = f.0[usize::from(METER_ROW[6])];
+    assert!(half.max() < full.max() && half.max() > 0);
+    // the volume goes up while the key is held: the bar follows
+    levels[vol] = Some(HostLevel {
+        permille: 1000,
+        muted: false,
+    });
+    r.s.host_levels(levels, r.now);
+    r.s.host_knobs(1 << vol);
+    let f = r.frame();
+    assert!(lit_keys(&f).iter().all(|&l| l));
+    // muted: the same bar, dim
+    levels[vol] = Some(HostLevel {
+        permille: 1000,
+        muted: true,
+    });
+    r.s.host_levels(levels, r.now);
+    r.s.host_knobs(1 << vol);
+    let muted = r.frame();
+    for &l in &METER_ROW {
+        let (m, f) = (muted.0[usize::from(l)], f.0[usize::from(l)]);
+        assert!(m.max() > 0 && m.max() * 2 < f.max(), "{m:?} {f:?}");
+    }
+    // it holds, then fades like the LED meter
+    r.run(METER_HOLD_MS + METER_FADE_MS + 100);
+    assert!(lit_keys(&r.frame()).iter().all(|&l| !l));
+    // the LED meter keeps its own: a knob's meter never wears another's colour
+    r.s.nudge(0);
+    let f = r.frame();
+    assert!(same_hue(
+        f.0[usize::from(METER_ROW[0])],
+        scale_lit16(MeterKnob::Led.colour(), 96 << 8)
+    ));
+}
+
+/// Without keymux (no level, or none for 3 s) a PC knob shows no meter: never a guessed level.
+#[test]
+fn no_meter_for_the_pc_knobs_without_keymux() {
+    let base = Rig::new(60, Mode::Solid).frame();
+    for knob in [MeterKnob::Volume, MeterKnob::Mic, MeterKnob::Display] {
+        let i = knob.host_index().unwrap();
+        let mut r = Rig::new(60, Mode::Solid);
+        r.s.host_knobs(1 << i);
+        assert_eq!(r.frame(), base, "{knob:?}: never heard");
+        // another knob's level is not this one's
+        let mut levels = [Some(HostLevel {
+            permille: 700,
+            muted: false,
+        }); 3];
+        levels[i] = None;
+        r.s.host_levels(levels, r.now);
+        r.s.host_knobs(1 << i);
+        assert_eq!(r.frame(), base, "{knob:?}: not sent");
+        // a stale level: keymux stopped sending
+        levels[i] = Some(HostLevel {
+            permille: 700,
+            muted: false,
+        });
+        r.s.host_levels(levels, r.now);
+        r.run(HOST_FRESH_MS + 100);
+        r.s.host_knobs(1 << i);
+        assert_eq!(r.frame(), base, "{knob:?}: stale");
+        // and the PC's knobs light nothing that is off
+        assert!(!r.s.editing());
     }
 }
 
 #[test]
 fn the_meter_overrides_only_its_row_holds_then_fades() {
-    let mut r = Rig::new(100, Mode::Solid);
+    let mut r = Rig::new(60, Mode::Solid);
     let before = r.run(100);
     r.s.nudge(1);
     let on = r.run(160);
@@ -270,7 +473,7 @@ fn the_meter_overrides_only_its_row_holds_then_fades() {
     );
     // fading: between the bar and the normal look
     let normal_later = {
-        let mut n = Rig::new(104, Mode::Solid);
+        let mut n = Rig::new(64, Mode::Solid);
         n.run(100)
     };
     let mid = r.run(300);
@@ -304,26 +507,6 @@ fn the_brightness_keys_show_the_meter_too() {
 }
 
 #[test]
-fn the_meter_wears_the_steno_palette_in_the_steno_slot() {
-    let mut r = Rig::new(MAX, Mode::Dark);
-    r.s.kb.slot = steno_leds::steno_look::STENO_SLOT;
-    r.s.nudge(0);
-    let f = r.run(200);
-    let limit = u32::from(r.s.status().limit);
-    for (n, c) in [(0, PALETTE[0]), (6, PALETTE[1]), (12, PALETTE[2])] {
-        let want = scale_lit16(c, u16::from(MAX) << 8);
-        let got = f.0[usize::from(METER_ROW[n])];
-        for (got, want) in got.channels().into_iter().zip(want.channels()) {
-            let want = u32::from(want) * limit / 256;
-            assert!(
-                u32::from(got).abs_diff(want) <= want / 50 + 256,
-                "{n}: {got} {want}"
-            );
-        }
-    }
-}
-
-#[test]
 fn t3_blinks_only_when_pushing_past_an_end() {
     let still = |b: u8, held: [u16; 2]| {
         let mut r = Rig::new(b, Mode::Dark);
@@ -331,15 +514,17 @@ fn t3_blinks_only_when_pushing_past_an_end() {
         r.blink(2000)
     };
     // in the middle of the range, and pushing away from an end: T3 is not touched
+    // (60: under the top the cap allows for the solid look an edit shows in dark mode)
     for (b, held) in [
-        (100, [900, 0]),
-        (100, [0, 900]),
+        (60, [900, 0]),
+        (60, [0, 900]),
         (MIN, [900, 0]),
         (MAX, [0, 900]),
         (MIN, [0, 0]),
     ] {
-        assert_eq!(still(b, held).0, 0, "{b} {held:?}: steady");
+        assert!(still(b, held).0 <= 1, "{b} {held:?}: steady");
     }
+    // (an edit's first frame may move T3 once, as the meter's room catches up with the look: no blink)
     for (b, held) in [(MIN, [0, 900]), (MAX, [900, 0])] {
         let (changes, lo, hi) = still(b, held);
         assert!(
@@ -424,6 +609,41 @@ fn the_knobs_report_the_held_led_keys() {
     );
 }
 
+/// The PC's knobs held, for their meters: the volume pair (the microphone with Shift, as its tuning) and the display
+/// brightness pair; the LED and scroll pairs are not among them.
+#[test]
+fn the_knobs_report_the_held_pc_knobs() {
+    let mut knobs = Knobs::new();
+    let engine = KeyEngine::new(ProfileSet::defaults());
+    let settings = KnobSettings::DEFAULT;
+    let bit = |k: MeterKnob| 1u8 << k.host_index().unwrap();
+    let step = |knobs: &mut Knobs, code: u8, shift: bool, now: u32| {
+        let mut input = KnobInput::IDLE;
+        input.hold(code, 1, 400);
+        knobs.step(&input, &engine, &settings, shift, now).meter
+    };
+    assert_eq!(
+        step(&mut knobs, codes::VOL_DOWN, false, 10),
+        bit(MeterKnob::Volume)
+    );
+    assert_eq!(
+        step(&mut knobs, codes::VOL_UP, true, 11),
+        bit(MeterKnob::Mic)
+    );
+    assert_eq!(
+        step(&mut knobs, codes::BRI_UP, false, 12),
+        bit(MeterKnob::Display)
+    );
+    assert_eq!(step(&mut knobs, codes::LED_UP, false, 13), 0);
+    assert_eq!(step(&mut knobs, codes::SCROLL_UP, false, 14), 0);
+    assert_eq!(
+        knobs
+            .step(&KnobInput::IDLE, &engine, &settings, false, 15)
+            .meter,
+        0
+    );
+}
+
 /// An update of the board: T3 alternates magenta and black at 4 Hz over the knob's blink, for as long as it lasts.
 #[test]
 fn t3_blinks_magenta_while_the_board_is_updated() {
@@ -476,16 +696,19 @@ fn plain(brightness: u8, mode: Mode) -> Rgb16 {
     Rig::new(brightness, mode).frame().0[other()]
 }
 
-/// The first frame of an edit, and the frames at the end of it.
-fn edit_shows_then_returns(r: &mut Rig, brightness: u8) {
+/// The first frame of an edit, and the frames at the end of it. Returns the edited brightness: a step down from the
+/// setting, or from the top the cap allows when the setting is above it.
+fn edit_shows_then_returns(r: &mut Rig, brightness: u8) -> u8 {
     let dark = |r: &mut Rig| r.frame().0[other()] == Rgb16::BLACK;
     assert!(dark(r));
+    let edited = brightness.min(r.s.engine.top) - LedConfig::KNOB_STEP;
     r.s.knob_held([0, 600]);
     r.s.nudge(-1);
     // at once (past the supply's start), at the edited value: no fade in
     r.run(64);
-    assert_eq!(r.s.cfg.brightness, brightness - LedConfig::KNOB_STEP);
-    let got = r.run(400);
+    assert_eq!(r.s.cfg.brightness, edited);
+    // (a step from above the top glides further)
+    let got = r.run(800);
     // the true level, or (the lit meter taking the frame over the current cap) that level scaled by the cap
     let want = plain(r.s.cfg.brightness, Mode::Solid);
     let limit = u32::from(r.s.status().limit);
@@ -507,6 +730,7 @@ fn edit_shows_then_returns(r: &mut Rig, brightness: u8) {
     assert!(!dark(r), "still in the tail");
     r.run(METER_FADE_MS + 1000);
     assert!(dark(r));
+    edited
 }
 
 #[test]
@@ -514,11 +738,11 @@ fn an_edit_with_the_leds_off_shows_and_returns_to_off() {
     let mut r = Rig::new(100, Mode::Solid);
     r.s.on_key(led::TOGGLE);
     r.run(2000);
-    edit_shows_then_returns(&mut r, 100);
+    let edited = edit_shows_then_returns(&mut r, 100);
     assert!(!r.s.cfg.enabled && !r.s.begin(r.now + DT).power);
     // the edited value is what comes on next
     r.s.on_key(led::TOGGLE);
-    assert_eq!(r.run(1500).0[other()], plain(96, Mode::Solid));
+    assert_eq!(r.run(1500).0[other()], plain(edited, Mode::Solid));
 }
 
 #[test]

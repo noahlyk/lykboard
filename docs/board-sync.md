@@ -33,6 +33,7 @@ the board answers with its own. A job runs only when both sides set its bit.
 | 11 | `STROKE_ECHO` | the firmware drives a brain: it reports what each stroke typed (`0x8F`, below) |
 | 12 | `KEYS_MIRROR` | the firmware drives a brain: the steno keys are mirrored on Plover HID for keymux's overlay (below) |
 | 13 | `HOST_KEYS` | the firmware drives a brain: keymux tells it when its history forgets or distrusts what is on screen (`0x90`, below) |
+| 14 | `HOST_LEVELS` | always: keymux sends the PC's volume, microphone and display brightness for the knob meters (`0x91`, below) |
 
 **The caps are not fixed for a connection.** `STENO_ON_BOARD`, `DICT_OVERLAY` and `SOLVER_OFFLOAD` follow the brain,
 which is up seconds after the board and can reset on its own. keymux sends the hello again every second while
@@ -346,6 +347,19 @@ button goes down. The board's brain keeps a history of its own, so with `HOST_KE
 | code | name | host to board | answer |
 |---|---|---|---|
 | 0x90 | HostKeys | `[1]` length `[2..]` UTF-8 in the SPI link's `keys` language: `\u{c}` the caret may have moved (focus), `\u{e}` the screen may not be what was typed (a click); characters and `\u{8}` (backspace) are kept in the history as typed by hand | `[1]` status (`NO_BRAIN` while the brain is not up) |
+
+### The PC's levels: keymux to the board
+
+The board's volume, microphone (volume with Shift) and display brightness knobs send key presses; the PC changes the
+level. With `HOST_LEVELS` agreed keymux tells the board the levels, and the board shows the knob's meter on row R5 from
+them (`firmware/docs/leds.md`, brightness knob):
+
+| code | name | host to board | answer |
+|---|---|---|---|
+| 0x91 | HostLevels | `[1]` known (bit 0 volume, 1 microphone, 2 display brightness) `[2]` muted (bit 0 volume, 1 microphone) `[3..5]` volume `[5..7]` microphone `[7..9]` display brightness, 0-1000 permille, little endian (over 1000 is full) | `[1]` status (`BAD_ARGUMENT` for a bit past 2) |
+
+keymux sends it when a level changes and again every second. The board shows a level for 3 s after it came, so
+without keymux (or with a level keymux cannot read) that knob shows no meter.
 
 The board passes it to the brain in order with its strokes, as its own hand typing. Without keymux the board cannot
 know about a focus change on the PC, as a Plover machine cannot: its own arrows, shortcuts and mouse buttons still

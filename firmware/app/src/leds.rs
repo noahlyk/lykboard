@@ -164,6 +164,17 @@ pub fn knob_held(held: [u16; 2]) {
     }
 }
 
+/// The PC's knobs held this scan, bits of `knob_ui::MeterKnob::host_index` (scan task adds, the LED task takes them).
+static HOST_KNOBS: AtomicU8 = AtomicU8::new(0);
+
+/// `knob::KnobOut::meter` of this scan (scan task): kept until the LED task's tick, so a tap between two ticks counts.
+#[inline]
+pub fn knob_meter(held: u8) {
+    if held != 0 {
+        HOST_KNOBS.fetch_or(held, Ordering::Relaxed);
+    }
+}
+
 /// An LED key went down (scan task).
 pub fn key(code: u8) {
     if code < 8 {
@@ -368,6 +379,8 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         // keys, alerts
         let codes = LED_KEYS.swap(0, Ordering::Relaxed);
         let knob_steps = KNOB_STEPS.swap(0, Ordering::Relaxed);
+        let host_knobs = HOST_KNOBS.swap(0, Ordering::Relaxed);
+        let host_levels = super::steno::host_levels();
         let alert = ALERT.swap(0, Ordering::Relaxed);
         let now = super::now_ms();
         SVC.lock(|s| {
@@ -383,6 +396,10 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
             }
             let held = KNOB_HELD.load(Ordering::Relaxed);
             s.knob_held([held as u16, (held >> 16) as u16]);
+            if let Some((levels, at)) = host_levels {
+                s.host_levels(levels, at);
+            }
+            s.host_knobs(host_knobs);
             match alert & 0xFF {
                 1 => s.raise(Alert::Error, ERROR_MS),
                 2 => s.raise(Alert::Dfu, DFU_MS),

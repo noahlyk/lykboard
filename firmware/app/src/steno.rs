@@ -361,6 +361,20 @@ pub fn brain_update_running() -> bool {
 }
 
 /// The brain is being updated or recovered (`TagTeam::flashing`): T3 blinks magenta.
+/// The PC's levels keymux sent since the last call (tag-team `HOST_LEVELS`) and when they came, for the knob meters
+/// (`knob_ui::MeterKnob::host_index` order).
+pub fn host_levels() -> Option<(
+    [Option<steno_leds::knob_ui::HostLevel>; steno_leds::knob_ui::HOST_KNOBS],
+    u32,
+)> {
+    let (l, at) = STENO.lock(|s| s.borrow_mut().tagteam.take_host_levels())?;
+    Some((
+        l.levels
+            .map(|v| v.map(|(permille, muted)| steno_leds::knob_ui::HostLevel { permille, muted })),
+        at,
+    ))
+}
+
 pub fn brain_flashing(now_ms: u32) -> bool {
     STENO.lock(|s| s.borrow().tagteam.flashing(now_ms))
 }

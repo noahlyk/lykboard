@@ -61,6 +61,10 @@ pub mod cmd {
     /// characters typed on another keyboard). Answer `[0x90, status]` (`NO_BRAIN` while the brain is not up: nothing
     /// to keep in step).
     pub const HOST_KEYS: u8 = 0x90;
+    /// Host to board ([`super::caps::HOST_LEVELS`] agreed): the PC's volume, microphone and display brightness as keymux
+    /// reads them, for the board's knob meters ([`super::HostLevels`]). Sent when one changes and again every second;
+    /// the board shows a level for 3 s after it came. Answer `[0x91, status]`.
+    pub const HOST_LEVELS: u8 = 0x91;
     /// The range this module owns.
     pub const FIRST: u8 = 0x80;
     pub const LAST: u8 = 0xBF;
@@ -161,6 +165,48 @@ pub mod caps {
     /// keyboard: [`super::cmd::HOST_KEYS`]), as it tells its own steno history, so the board's brain does not go by text
     /// that is not before the caret any more (a suffix or `*` backspacing in the wrong place).
     pub const HOST_KEYS: u32 = 1 << 13;
+    /// keymux sends the PC's levels for the knob meters ([`super::cmd::HOST_LEVELS`]). The board offers it always.
+    pub const HOST_LEVELS: u32 = 1 << 14;
+}
+
+/// The PC's levels (0x91, host to board): `[1]` which are known (bit 0 volume, 1 microphone, 2 display brightness)
+/// `[2]` which are muted (bit 0 volume, 1 microphone) `[3..5]` volume `[5..7]` microphone `[7..9]` display
+/// brightness, each 0-1000 permille, little endian (more than 1000, a volume over 100 %, is shown full).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HostLevels {
+    /// Volume, microphone, display brightness: permille and muted, `None` where the PC has none or keymux cannot read
+    /// it.
+    pub levels: [Option<(u16, bool)>; 3],
+}
+
+impl HostLevels {
+    pub fn encode(&self) -> [u8; REPORT_LEN] {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::HOST_LEVELS;
+        for (i, l) in self.levels.iter().enumerate() {
+            if let Some((permille, muted)) = *l {
+                r[1] |= 1 << i;
+                r[2] |= u8::from(muted) << i;
+                r[3 + 2 * i..5 + 2 * i].copy_from_slice(&permille.to_le_bytes());
+            }
+        }
+        r
+    }
+
+    /// `None` for another command or a bit set past the three levels.
+    pub fn decode(r: &[u8; REPORT_LEN]) -> Option<Self> {
+        if r[0] != cmd::HOST_LEVELS || r[1] & !0b111 != 0 {
+            return None;
+        }
+        let mut levels = [None; 3];
+        for (i, l) in levels.iter_mut().enumerate() {
+            if r[1] & (1 << i) != 0 {
+                let permille = u16::from_le_bytes([r[3 + 2 * i], r[4 + 2 * i]]);
+                *l = Some((permille, r[2] & (1 << i) != 0));
+            }
+        }
+        Some(Self { levels })
+    }
 }
 
 /// Text bytes one [`StrokeEcho`] carries.

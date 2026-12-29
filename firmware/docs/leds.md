@@ -223,12 +223,27 @@ The range is 24 to 192 (`LedConfig::MIN_BRIGHTNESS`, `MAX_BRIGHTNESS`): no brigh
 and `leds off` are. At 24 a full channel is 1.4 counts (dithered as 1.5): dim, plainly lit. A lower value from a host
 or a config is raised to 24; a stored page with brightness 0 (older firmware) loads switched off.
 
-- **Meter:** R5C1 to R5C13 (left to right) show where the brightness is in the range (24 = 0 %, 192 = 100 %). Keys
+- **The top is where the cap starts.** The knob and `led:up` stop at the brightest setting the current cap allows for
+  the look on the board now (`Engine::top`, from the look's colours at full brightness: `power::top_level`), at most
+  192: above it the cap only scales every frame back to the same light. With the 120 mA cap, 76 mA of which the 76
+  chips take dark, the resting looks of the gaming, typing and steno profiles stay under it up to 192; raw's white
+  ends at 130; solid typing blue at 84. A setting above the top (a brighter look came) stays as it is: up does
+  nothing, the first step down goes from the top. Typing still adds key glow above the resting look; the cap scales
+  those frames as before. (Until 2026-12-28 the meter's own 13 keys took the frame over the cap from about 136 while
+  the knob was turned, so the board stopped brightening there.)
+- **Meter:** R5C1 to R5C13 (left to right) show where the brightness is between 24 (0 %) and that top (100 %). Keys
   left of the fill point are full, keys right of it dark, the one it falls in at the fractional part, perceptually
-  (74 %: nine keys full, the tenth at 62 %, three dark), dithered. It is drawn in the profile's colour (steno look:
-  amber, blue, purple in thirds) at brightness 96 at least, under the current cap. It stays 1 s after the last change,
-  then fades over 0.4 s.
-- **At an end:** while a knob key is held against the limit it pushes into, T3 blinks: about 0.7 s a blink down to
+  (74 %: nine keys full, the tenth at 62 %, three dark), dithered. Each knob has its own colour, whatever the profile,
+  mode or steno look (`knob_ui::METER_COLOURS`): LED brightness warm white `ffb46e`, volume cyan `00c8ff`,
+  microphone (volume with Shift) magenta `ff00aa`, display brightness amber `ff7800`. It is drawn at brightness
+  96 at least, and its keys take at most what the cap leaves over the rest of the look (at least what the look drew
+  on that row), so turning the knob does not scale the board down. It stays 1 s after the last change, then fades
+  over 0.4 s.
+- **The PC's knobs:** with keymux running (tag-team `HOST_LEVELS`, `docs/board-sync.md`), the volume, microphone and
+  display brightness knobs show the PC's level the same way (0-100 %; muted: the bar at a third, dim). keymux sends
+  the levels when one changes and every second; a level older than 3 s is not shown, so without keymux those knobs
+  show no meter (never a guessed level). They light nothing that is off.
+- **At an end:** while an LED knob key is held against the limit it pushes into (the top above, or 24), T3 blinks: about 0.7 s a blink down to
   half for a light press, 0.14 s down to dark for a deep one.
 
 ### Ambient modes: `wave`, `aurora`, `ripple`
@@ -342,7 +357,7 @@ then scales the whole frame in 1/65536 (`power::FULL`).
 1/256 steps of the scale, so the knob's steps and a jump from a host read as one ramp. The knob (Fn+U / Fn+I,
 `knob:leddown` / `ledup`) moves the setting in fine steps of 4 (`LedConfig::KNOB_STEP`: 42 from the bottom to the top): a
 light press is one step, held deep it repeats up to 28 a second (about 1.5 s for the whole sweep; the knob's usual
-depth curve and spin-up, `knob set led ...` tunes it), and it stops at 24 and at 192. The key actions `led:up` /
+depth curve and spin-up, `knob set led ...` tunes it), and it stops at 24 and at the top the cap allows (192 at most). The key actions `led:up` /
 `led:down` still step by 24 (`BRIGHTNESS_STEP`). The glide works in 1/256 steps of the scale and the light follows
 in quarter counts ([dithering](#dithering-finer-than-8-bits)), so the dim end of the sweep changes in about four times
 as many steps as before: holding the knob from 8 to the top, a dim key's largest change in one frame is 20-25 % of its

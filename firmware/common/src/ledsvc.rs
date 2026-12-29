@@ -19,7 +19,7 @@ use steno_leds::config::LedConfig;
 use steno_leds::engine::{
     Alert, Brain, CalState, Engine, Hints, Inputs, Layer, Mask, Plan, RESCUE_BRIGHTNESS, Usb, bit,
 };
-use steno_leds::knob_ui::{KnobUi, METER_KEYS};
+use steno_leds::knob_ui::{HostLevel, KnobUi, METER_KEYS, MeterKnob};
 use steno_leds::power::{self, Load};
 
 /// What the active layers do to the keys' looks.
@@ -283,8 +283,38 @@ impl LedService {
     /// `steps` steps of the LED brightness knob (`knob:ledup` / `leddown`; `LedConfig::KNOB_STEP` each). Editing never
     /// switches the LEDs on or off, rescue light or not: while it runs they show the edited value anyway.
     pub const fn nudge(&mut self, steps: i32) {
-        self.cfg.nudge_brightness(steps);
+        self.cfg.nudge_brightness_to(steps, self.engine.top);
         self.engine.knob_ui.touch();
+    }
+
+    /// The PC's knobs held since the last tick, as bits of `knob_ui::MeterKnob::host_index` (`knob::KnobOut::meter`):
+    /// each shows its meter if keymux told its level.
+    pub const fn host_knobs(&mut self, held: u8) {
+        let mut i = 0;
+        while i < steno_leds::knob_ui::HOST_KNOBS {
+            if held & (1 << i) != 0
+                && let Some(k) = MeterKnob::host(i)
+            {
+                self.engine.knob_ui.host_hold(k);
+            }
+            i += 1;
+        }
+    }
+
+    /// keymux's reading of the PC's levels (tag-team `HOST_LEVELS`), by `knob_ui::MeterKnob::host_index`, at `now`
+    /// (`None`: that level not read on the PC).
+    pub const fn host_levels(
+        &mut self,
+        levels: [Option<HostLevel>; steno_leds::knob_ui::HOST_KNOBS],
+        now: u32,
+    ) {
+        let mut i = 0;
+        while i < levels.len() {
+            if let (Some(l), Some(k)) = (levels[i], MeterKnob::host(i)) {
+                self.engine.knob_ui.host_level(k, l, now);
+            }
+            i += 1;
+        }
     }
 
     /// The LED brightness knob keys held now (`knob::KnobOut::led_held`): they keep the meter up and, at an end of
@@ -319,7 +349,8 @@ impl LedService {
         match code {
             led::TOGGLE => self.cfg.enabled = !self.cfg.enabled,
             led::BRIGHTNESS_UP | led::BRIGHTNESS_DOWN => {
-                self.cfg.step_brightness(code == led::BRIGHTNESS_UP);
+                self.cfg
+                    .step_brightness_to(code == led::BRIGHTNESS_UP, self.engine.top);
                 self.engine.knob_ui.touch();
             }
             led::NEXT_MODE => self.cfg.mode = self.cfg.mode.next(),

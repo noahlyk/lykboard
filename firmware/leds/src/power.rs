@@ -157,8 +157,76 @@ impl Load {
 }
 
 /// The drive current of `units` (1/256 counts), microamps, rounded up.
-const fn drive_ua(units: u32) -> u32 {
+pub const fn drive_ua(units: u32) -> u32 {
     (units as u64 * CHANNEL_UA as u64).div_ceil(255 * 256) as u32
+}
+
+/// The drive current of channels that add up to `units` (1/256 counts), `lit` of them lit, in the brightest
+/// dithered frame at most: the average plus a count per lit channel (what [`factor16`] allows for), microamps.
+pub const fn drive_upper_ua(units: u32, lit: u32) -> u32 {
+    drive_ua(units) + (lit * CHANNEL_UA).div_ceil(255)
+}
+
+/// What a look on the chain asks of the supply, for the LED knob's top and the meter's room: LEDs, the sum of their
+/// channels as drawn (1/256 counts), the lit channels, and the sum of their colours' linear light at full brightness
+/// (`gamma::LINEAR`, 1/2^24 each), which the drive follows at any brightness.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LookLoad {
+    pub leds: u32,
+    pub units: u32,
+    pub lit: u32,
+    pub linear: u64,
+}
+
+impl LookLoad {
+    /// One LED of the look as drawn.
+    pub const fn add(&mut self, c: Rgb16) {
+        self.leds += 1;
+        self.units += c.r as u32 + c.g as u32 + c.b as u32;
+        self.lit += (c.r != 0) as u32 + (c.g != 0) as u32 + (c.b != 0) as u32;
+    }
+
+    /// The colour it was drawn from (before the brightness): what it takes at any brightness.
+    pub const fn add_colour(&mut self, c: crate::color::Rgb) {
+        let l = &crate::gamma::LINEAR;
+        self.linear += l[c.r as usize] as u64 + l[c.g as usize] as u64 + l[c.b as usize] as u64;
+    }
+
+    /// The chips' quiescent current plus [`drive_upper_ua`], microamps: at least what its brightest dithered frame
+    /// takes.
+    pub const fn upper_ua(&self) -> u32 {
+        self.leds * QUIESCENT_UA + drive_upper_ua(self.units, self.lit)
+    }
+}
+
+/// The brightness level (1/256 steps, at most 255 * 256) at which a look reaches `cap_ma` (its brightest dithered
+/// frame): the chips' quiescent current, a count per lit channel, and the drive, which follows the level's linear light
+/// (`gamma::linear_of_level`) times the look's [`LookLoad::linear`]. It does not depend on the level the look was
+/// drawn at. `None`: nothing lit, so no level reaches the cap.
+pub fn top_level(look: LookLoad, cap_ma: u32) -> Option<u16> {
+    if look.linear == 0 {
+        return None;
+    }
+    let cap_ua = cap_ma.min(MAX_TOTAL_MA) * 1000;
+    let margin = (look.lit * CHANNEL_UA).div_ceil(255);
+    let room = u128::from(cap_ua.saturating_sub(look.leds * QUIESCENT_UA + margin));
+    // drive(L) = linear * lin(L) / 2^48 * CHANNEL_UA (each channel's light in 1/2^24, the level's too)
+    let want = (room << 48) / (u128::from(look.linear) * u128::from(CHANNEL_UA));
+    if want >= u128::from(crate::gamma::LINEAR_ONE) {
+        return Some(255 * 256);
+    }
+    let want = want as u32;
+    // the highest level whose light is at most `want` (the light only grows with the level)
+    let (mut lo, mut hi) = (0u32, 255 * 256);
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if crate::gamma::linear_of_level(mid as u16) <= want {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    Some(lo as u16)
 }
 
 /// The load of LEDs `first..last`.

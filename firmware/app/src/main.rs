@@ -1246,6 +1246,7 @@ async fn scan_task(
                 }
             }
             leds::knob_held(knob.led_held);
+            leds::knob_meter(knob.meter);
             // Measurement mode: read-only, after everything above has run; one load and branch when it is off.
             if DEBUG_ON.load(Ordering::Relaxed) {
                 let end = cortex_m::peripheral::DWT::cycle_count();

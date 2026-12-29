@@ -354,6 +354,31 @@ pub mod codes {
     pub const LED_DOWN: u8 = 13;
 }
 
+/// The PC's knobs with a key held (`KnobOut::meter`).
+fn host_meters(input: &KnobInput, shift: bool) -> u8 {
+    use steno_leds::knob_ui::MeterKnob;
+    let held = |code: u8| {
+        find(code).is_some_and(|(pair, _)| input.0[pair].held.iter().any(Option::is_some))
+    };
+    let mut bits = 0;
+    let mut set = |k: MeterKnob| {
+        if let Some(i) = k.host_index() {
+            bits |= 1 << i;
+        }
+    };
+    if held(codes::VOL_UP) {
+        set(if shift {
+            MeterKnob::Mic
+        } else {
+            MeterKnob::Volume
+        });
+    }
+    if held(codes::BRI_UP) {
+        set(MeterKnob::Display);
+    }
+    bits
+}
+
 /// The pair and the end (`UP`, `DOWN`) of a key code.
 pub const fn find(code: u8) -> Option<(usize, usize)> {
     let (k, end) = (code as usize / 2, code as usize % 2);
@@ -499,6 +524,10 @@ pub struct KnobOut {
     /// The deepest held key of each end of the LED brightness pair (`UP`, `DOWN`; scaled depth, 0: none), for the
     /// board's end-of-range blink.
     pub led_held: [u16; 2],
+    /// The PC's knobs with a key held, as bits of `steno_leds::knob_ui::MeterKnob::host_index`: the volume pair (the
+    /// microphone with Shift held, as its tuning) and the display brightness pair, for the board's meter of their
+    /// level.
+    pub meter: u8,
 }
 
 /// A press whose speed is still being read.
@@ -726,6 +755,7 @@ impl Knobs {
         if let Some((pair, _)) = find(codes::LED_UP) {
             out.led_held = input.0[pair].held.map(|h| h.map_or(0, |(_, d)| d.max(1)));
         }
+        out.meter = host_meters(input, shift);
         let hold = tune.map(|t| t.hold);
         self.notches(hold, &mut out, now);
         self.pulse(hold, now);

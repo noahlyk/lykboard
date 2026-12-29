@@ -15,7 +15,7 @@ range 0x80-0x87 and statuses 15-18 ("Protocol 6" below).
 | 0x70-0x7F | events: board to host, unasked (protocol 5) |
 | 0x80-0x87 | steno / tag-team (protocol 6): hello, Unicode, solver offload, brain update, brain status, ROM loader, steno command, Unicode mode |
 | 0x88-0x8E | board sync (tag-team version 3): dictionary overlay, settings fingerprint, stroke handoff; [`docs/board-sync.md`](../../docs/board-sync.md) |
-| 0x8F-0x90 | stroke echo (board to host), host keys (host to board): [`docs/board-sync.md`](../../docs/board-sync.md) |
+| 0x8F-0x91 | stroke echo (board to host), host keys, the PC's levels (host to board): [`docs/board-sync.md`](../../docs/board-sync.md) |
 | 0x91-0xBF | reserved for steno / tag-team; answered `UnknownCommand` |
 | 0xC0-0xC5 | key LEDs: get, set, save, test, defaults, depth view (protocol 6 addition, below; 0xC6-0xCF answered `UnknownCommand`) |
 
@@ -580,6 +580,7 @@ fitted), `NoBrain` (15) to updates and the ROM loader. Without keymux nothing wa
 | 0x8F | StrokeEcho | (board to host, with `STROKE_ECHO` (cap bit 11) agreed; display only) `[1]` bit 0 more pieces, bit 1 key combination `[2..6]` stroke bits `[6..8]` backspaces `[8]` len `[9..]` UTF-8 the stroke typed | none |
 | 0x8E | Stroke | (board to host, during a full dictionary push with `STROKE_HANDOFF` agreed) `[2..6]` stroke bits `[6]` repeat `[7..11]` board ms | none |
 | 0x90 | HostKeys | (host to board, with `HOST_KEYS` (cap bit 13) agreed) `[1]` len `[2..]` UTF-8 in the link's `keys` language: `\u{c}` focus moved, `\u{e}` a mouse click, for the brain's history | `[1]` status |
+| 0x91 | HostLevels | (host to board, with `HOST_LEVELS` (cap bit 14) agreed) `[1]` known bits (volume, microphone, display) `[2]` muted bits `[3..9]` three levels, 0-1000 LE, for the knob meters | `[1]` status |
 
 **Capabilities** (hello `[2..6]`; a job runs only when both sides set its bit): bit 0 `CMD` keys, 1 profile
 events, 2 Unicode, 3 steno on the board (the brain is up with a dictionary: keymux passes the board's keys

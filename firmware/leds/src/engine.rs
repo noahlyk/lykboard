@@ -356,6 +356,18 @@ pub struct Engine {
     pub last_ma: u32,
     /// The worst-case burst of the last frame as it goes out (`power::Counts::burst_nc`), nanocoulombs.
     pub last_burst_nc: u32,
+    /// The brightest setting (`LedConfig::brightness`) the current cap allows for the look on the board, from the last
+    /// plain frame (`LedConfig::MAX_BRIGHTNESS` when the cap does not rule below it): the top of the LED knob.
+    pub top: u8,
+    /// The drive current the meter's keys may take, from the last frame (`knob_ui`): what the cap leaves over the
+    /// rest of the look, at least what the look drew on that row. Microamps.
+    meter_room: Option<u32>,
+    /// The look of this frame before the knob's meter and the update indicator: all of it, and the meter's row.
+    look: power::LookLoad,
+    look_row: power::LookLoad,
+    /// This frame is the look itself (no alert, test, depth view, rescue light, calibration, fade): its top counts.
+    look_plain: bool,
+    row_mask: Mask,
     /// The burst, not the average, set the last frame's scaling.
     pub last_burst_limited: bool,
 }
@@ -433,6 +445,22 @@ impl Engine {
             last_ma: 0,
             last_burst_nc: 0,
             last_burst_limited: false,
+            top: LedConfig::MAX_BRIGHTNESS,
+            meter_room: None,
+            look: power::LookLoad {
+                leds: 0,
+                units: 0,
+                lit: 0,
+                linear: 0,
+            },
+            look_row: power::LookLoad {
+                leds: 0,
+                units: 0,
+                lit: 0,
+                linear: 0,
+            },
+            look_plain: false,
+            row_mask: 0,
         }
     }
 
@@ -574,7 +602,12 @@ impl Engine {
         } else {
             (self.shown, self.level)
         };
-        self.knob_ui.begin(cfg, inp.slot, now, self.shown, level);
+        self.knob_ui
+            .begin(cfg, now, self.shown, level, self.top, self.meter_room);
+        self.look = power::LookLoad::default();
+        self.look_row = power::LookLoad::default();
+        self.row_mask = self.knob_ui.row_mask();
+        self.look_plain = !special && !rescue && level >= 1000;
         let k = |b: u32| (b * level / 1000) as u16;
         self.ctx = Ctx {
             editing,
@@ -656,6 +689,15 @@ impl Engine {
             };
             // gamma and the brightness in one step, the colour as a whole (`gamma::scale_lit`)
             out.0[i] = crate::gamma::scale_lit16(c, if overlay { ctx.k_overlay } else { ctx.k });
+            // the look itself, before the knob's meter: what the knob's top and the meter's room go by
+            self.look.add(out.0[i]);
+            self.look.add_colour(c);
+            if self.row_mask & bit(i) != 0 {
+                self.look_row.add(out.0[i]);
+            }
+            if overlay {
+                self.look_plain = false;
+            }
             // the knob's meter and end blink: over the normal look, under alerts, tests, the depth view and a
             // running calibration
             if !overlay && !matches!(inp.cal, CalState::Running(_)) {
@@ -699,7 +741,37 @@ impl Engine {
         };
         self.last_burst_limited = k_burst < k_avg;
         self.last_limit = k >> 8;
+        self.knob_room(cfg);
         k
+    }
+
+    /// The LED knob's top and the meter's room, from this frame's look (`render16`'s).
+    fn knob_room(&mut self, cfg: &LedConfig) {
+        let cap_ua = u32::from(cfg.cap_ma).min(power::MAX_TOTAL_MA) * 1000;
+        if self.look.leds == 0 {
+            return;
+        }
+        // the meter replaces the look on its row: it may take what the cap leaves over the rest, and at least what the
+        // look drew there
+        let rest = self.look.upper_ua() - self.look_row.upper_ua();
+        let row_drive = self.look_row.upper_ua() - self.look_row.leds * power::QUIESCENT_UA;
+        let room = cap_ua.saturating_sub(rest + self.look_row.leds * power::QUIESCENT_UA);
+        self.meter_room = Some(room.max(row_drive));
+        if !self.look_plain {
+            return;
+        }
+        let top = power::top_level(self.look, u32::from(cfg.cap_ma)).map_or(
+            LedConfig::MAX_BRIGHTNESS,
+            |l| {
+                let t = l >> 8;
+                if t > u16::from(LedConfig::MAX_BRIGHTNESS) {
+                    LedConfig::MAX_BRIGHTNESS
+                } else {
+                    t as u8
+                }
+            },
+        );
+        self.top = top.max(LedConfig::MIN_BRIGHTNESS);
     }
 
     /// The current cap on an 8-bit frame ([`Self::render`]'s). Returns the estimated current in mA after the cap.
