@@ -15,15 +15,17 @@
 //! The image must start 8-aligned (flash pages are; on the host the caller copies it into `u64`s).
 
 use super::{
-    Context, Costs, Lists, MAGIC, Model, Node, PackedNode, Reader, Table, Texts, VERSION, rel,
+    COUNT_BIG, COUNT_BLOCK, Context, Costs, Hot, Lists, MAGIC, Model, Reader, Table, Texts,
+    VERSION, rel,
 };
 use alloc::string::String;
 use alloc::vec::Vec;
 use steno_pages::{Col, Column, Mapped, Paged, Pages, Pool, Store};
 
 pub const FLAT_MAGIC: &[u8; 4] = b"LYKF";
-/// 2: trie nodes in twelve bytes ([`super::PackedNode`]); 1 had sixteen (repack: `steno-lexicon-pack`).
-pub const FLAT_VERSION: u32 = 2;
+/// 3: a trie node is one word ([`super::Hot`]) and a count byte in a block of twelve ([`Model::kids`]), 5.3 bytes
+/// a node; 2 had twelve bytes a node, 1 sixteen (repack: `steno-lexicon-pack`).
+pub const FLAT_VERSION: u32 = 3;
 pub(crate) const HEADER: usize = 64;
 
 /// The sections, in order.
@@ -45,7 +47,8 @@ pub(crate) mod sec {
     pub const SPELL_RANKS: usize = 14;
     pub const SPELL_BUCKETS: usize = 15;
     pub const MORPHEME_PREFIX: usize = 16;
-    pub const NODES: usize = 17;
+    /// The trie's nodes, a [`super::super::Hot`] word each
+    pub const NODE_HOT: usize = 17;
     pub const END_START: usize = 18;
     pub const MASKS: usize = 19;
     pub const ENDS_WORD: usize = 20;
@@ -60,7 +63,11 @@ pub(crate) mod sec {
     pub const CTX_PMI: usize = 29;
     pub const SHOWN: usize = 30;
     pub const NAMES: usize = 31;
-    pub const COUNT: usize = 32;
+    /// The trie's count blocks: four words for twelve nodes
+    pub const NODE_COUNTS: usize = 32;
+    /// Nodes with 255 children or more: (node, children) pairs, sorted
+    pub const NODE_BIG: usize = 33;
+    pub const COUNT: usize = 34;
 }
 
 /// Why an image did not open.
@@ -84,7 +91,8 @@ pub enum FlatError {
 /// 2026-12-05): the trie's nodes about 90,000, the edge masks 41,000, then the word texts and tables, a few hundred
 /// to 3,000 each; the rest less (the context tables are read once per answer, the name lane only after `#`).
 pub const HOT_SECTIONS: [usize; sec::COUNT] = [
-    sec::NODES,
+    sec::NODE_HOT,
+    sec::NODE_COUNTS,
     sec::MASKS,
     sec::WORD_TEXT_ENDS,
     sec::KNOWN_SLOTS,
@@ -115,6 +123,7 @@ pub const HOT_SECTIONS: [usize; sec::COUNT] = [
     sec::MORPHEME_PREFIX,
     sec::SMALL,
     sec::SHOWN,
+    sec::NODE_BIG,
     sec::NAMES,
 ];
 
@@ -463,26 +472,62 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         {
             return Err(FlatError::Corrupt);
         }
-        let nodes: Col<'a, PackedNode> = s.cast(sec::NODES)?;
+        let hot: Col<'a, u32> = s.cast(sec::NODE_HOT)?;
+        let cold: Col<'a, [u32; 4]> = s.cast(sec::NODE_COUNTS)?;
+        let big: Col<'a, u32> = s.cast(sec::NODE_BIG)?;
+        if !big.len().is_multiple_of(2) || big.len() > 1 << 16 {
+            return Err(FlatError::Corrupt);
+        }
+        let big: Vec<(u32, u32)> = (0..big.len() / 2)
+            .map(|i| (big.get(2 * i), big.get(2 * i + 1)))
+            .collect();
         let end_start: Col<'a, u32> = s.cast(sec::END_START)?;
         let masks: Col<'a, u64> = s.cast(sec::MASKS)?;
         let ends_word: Col<'a, u32> = s.cast(sec::ENDS_WORD)?;
         let ends_extra: Col<'a, u8> = s.bytes(sec::ENDS_EXTRA)?;
-        // `nodes` has one past the last node, whose `first` ends the last node's children
-        let n = nodes.len().checked_sub(1).ok_or(FlatError::Corrupt)?;
+        let n = hot.len();
+        // The beam's threshold must stay below a gap's "15 or more" ([`super::Hot`])
         if n == 0
+            || n >= 1 << super::scratch::NODE_BITS
+            || rel() >= 15
+            || masks.is_empty()
+            || masks.len() > 128
+            || cold.len() != n.div_ceil(COUNT_BLOCK)
             || end_start.len() != n + 1
             || ends_word.len() != ends_extra.len()
             || end_start.get(n) as usize != ends_word.len()
-            || (verify
-                && (nodes.iter().map(Node::unpack).any(|node| {
-                    node.first as usize > n || node.class as usize >= masks.len().max(1)
-                }) || !ascending(end_start)
-                    || ends_word.iter().any(|w| w as usize >= words.len())
-                    || stem_nodes.items.iter().any(|node| node as usize >= n)))
         {
             return Err(FlatError::Corrupt);
         }
+        if verify {
+            // Every node's children follow the node before's, and the last node's end the trie
+            let mut first = 1u32;
+            for at in 0..n {
+                if at % COUNT_BLOCK == 0 && cold.get(at / COUNT_BLOCK)[0] != first {
+                    return Err(FlatError::Corrupt);
+                }
+                let block = cold.get(at / COUNT_BLOCK);
+                let k = at % COUNT_BLOCK;
+                let mut count = (block[1 + k / 4] >> (8 * (k % 4))) & 0xFF;
+                if count == COUNT_BIG {
+                    count = big
+                        .binary_search_by_key(&(at as u32), |b| b.0)
+                        .map_or(u32::MAX, |i| big[i].1);
+                }
+                first = first.checked_add(count).ok_or(FlatError::Corrupt)?;
+                if Hot(hot.get(at)).0 as usize & 0x7F >= masks.len() {
+                    return Err(FlatError::Corrupt);
+                }
+            }
+            if first as usize != n
+                || !ascending(end_start)
+                || ends_word.iter().any(|w| w as usize >= words.len())
+                || stem_nodes.items.iter().any(|node| node as usize >= n)
+            {
+                return Err(FlatError::Corrupt);
+            }
+        }
+        let masks: Vec<u64> = masks.iter().collect();
         let ctx_words = texts(s.text(sec::CTX_TEXT, verify)?, s.cast(sec::CTX_TEXT_ENDS)?)?;
         let ctx_shift = u32_at(&head, 32);
         let ctx_slots: Col<'a, u32> = s.cast(sec::CTX_SLOTS)?;
@@ -565,7 +610,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             r_sound,
             er_sound,
         } = small;
-        Ok(Self {
+        let mut model = Self {
             sound_names,
             sound_spelling,
             sound_vowel,
@@ -602,9 +647,13 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             chord_morpheme,
             words,
             word_cost: col::<S, _>(word_cost)?,
-            nodes: col::<S, _>(nodes)?,
+            hot: col::<S, _>(hot)?,
+            cold: col::<S, _>(cold)?,
+            big,
+            root: (0, 0),
             end_start: col::<S, _>(end_start)?,
-            masks: col::<S, _>(masks)?,
+            masks,
+            ctab: Vec::new(),
             ends_word: col::<S, _>(ends_word)?,
             ends_extra: col::<S, _>(ends_extra)?,
             context,
@@ -613,7 +662,10 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             rel: rel(),
             beam: super::BEAM,
             c,
-        })
+        };
+        model.root = model.root_look_gap();
+        model.ctab = model.consonant_tables();
+        Ok(model)
     }
 }
 
@@ -644,46 +696,42 @@ fn shown(b: &[u8]) -> Result<Vec<(String, String)>, FlatError> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{FIRST_BITS, Node};
+    use super::super::{Hot, Node};
 
     #[test]
-    fn a_node_packs_into_twelve_bytes_and_back() {
-        assert_eq!(size_of::<super::PackedNode>(), 12);
-        let nodes = [
-            Node::default(),
-            Node {
-                first: (1 << FIRST_BITS) - 1,
-                lookahead: u32::MAX / 4,
-                class: 0xFF,
-                skip: u16::MAX,
-                letters: 63,
-                flags: 0xFF,
-                below: 7,
-            },
-            Node {
-                first: 868_031,
-                lookahead: 13,
-                class: 53,
-                skip: 9,
-                letters: 0b10_0101,
-                flags: 0x83,
-                below: 5,
-            },
-        ];
-        for n in nodes {
-            assert_eq!(Node::unpack(n.pack().unwrap()), n);
-        }
-        let n = nodes[2];
+    fn a_node_packs_into_its_hot_word() {
+        let n = Node {
+            first: 868_031,
+            lookahead: 13,
+            class: 53,
+            skip: 20,
+            letters: 0b10_0101,
+            flags: 0x83,
+            below: 5,
+        };
+        let hot = Hot(n.hot().unwrap());
+        assert_eq!(
+            (hot.class(), hot.vowel(), hot.below(), hot.letters()),
+            (53, true, 5, 0b10_0101)
+        );
+        assert_eq!((hot.lookahead(), hot.gap(), hot.drop()), (13, 7, 3));
+        assert_eq!(hot.key(), 0x35 | 0x80);
+        // A leaf's skip (nothing to skip into) and any gap of 15 or more read as 15
+        let leaf = Node {
+            skip: u16::MAX,
+            flags: 0x7F,
+            ..n
+        };
+        let hot = Hot(leaf.hot().unwrap());
+        assert_eq!((hot.gap(), hot.drop(), hot.vowel()), (15, 127, false));
         for bad in [
-            Node {
-                first: 1 << FIRST_BITS,
-                ..n
-            },
-            Node { class: 256, ..n },
+            Node { class: 128, ..n },
             Node { letters: 64, ..n },
             Node { below: 8, ..n },
+            Node { lookahead: 16, ..n },
+            Node { skip: 12, ..n },
         ] {
-            assert_eq!(bad.pack(), None);
+            assert_eq!(bad.hot(), None);
         }
     }
 }

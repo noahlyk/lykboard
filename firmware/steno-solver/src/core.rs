@@ -202,6 +202,8 @@ const PREFIX_READINGS: usize = 3;
 /// Positions kept per step, and how far behind the best a position may fall before it is dropped.
 /// 512 over 256: +0.6 points for +1 ms a run (3 ms mean, 8 ms p99); 1024 adds 0.1 for 13 ms more.
 const BEAM: usize = 512;
+/// (Board) A consonant table's byte for "does not match" ([`Model::ctab`]).
+const NO_MATCH: u8 = 0xFF;
 const REL: u32 = 10;
 /// (tuning) the beam threshold, natively overridable while tuning
 const fn rel() -> u32 {
@@ -242,8 +244,8 @@ enum Tok {
 /// (`a e i o u y`, one bit each), and what skipping it costs with, in the top bit, whether it is a
 /// vowel. Children side by side, so stepping a position through them reads one stretch of memory.
 ///
-/// (Board: the flat image holds each node in twelve bytes, [`PackedNode`]; the decoder reads it back into this
-/// struct, [`Node::unpack`], in registers.)
+/// (Board: only the packer builds this struct; the flat image holds what the beam reads of a node in one word,
+/// [`Hot`], and how many children each has in count blocks, [`Model::kids`].)
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub(crate) struct Node {
     first: u32,
@@ -256,52 +258,87 @@ pub(crate) struct Node {
     below: u8,
 }
 
-/// (Board) A [`Node`] as the flat image holds it, three little-endian words (format 2; format 1 had the sixteen
-/// bytes of `Node` itself):
+/// (Board) What the beam reads of a [`Node`], one word in the flat image (format 3; format 2 had twelve bytes a
+/// node, all of them read for every child looked at):
 ///
 /// ```text
-/// word 0  first (bits 0-22: up to 8,388,607 nodes)  below (23-25)  letters (26-31)
-/// word 1  lookahead
-/// word 2  skip (bits 0-15)  flags (16-23)  class (24-31: up to 256 edge masks)
+/// bits 0-6   class (up to 128 edge masks)      bit 7       the edge is a vowel
+/// bits 8-10  below                             bits 11-16  letters
+/// bits 17-20 lookahead (at most 15)            bits 21-24  gap: skip - lookahead, 15 for 15 and more
+/// bits 25-31 drop
 /// ```
-pub(crate) type PackedNode = [u32; 3];
+///
+/// A node's children are the next node's too (`first`): how many it has is in the image's count blocks
+/// ([`Model::kids`]), read once per position stepped, not per child. The gap is all the beam asks of `skip`: whether
+/// skipping into any child stays within the beam's threshold, which is below 15 ([`REL`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Hot(pub u32);
 
-/// (Board) [`PackedNode`]'s field widths.
-pub(crate) const FIRST_BITS: u32 = 23;
-const BELOW_BITS: u32 = 3;
-const LETTERS_BITS: u32 = 6;
+/// (Board) [`Hot`]'s gap for "15 or more".
+const GAP_MAX: u32 = 15;
+/// (Board) Nodes per count block ([`Model::kids`]): the first node's first child, then a byte a node.
+pub(crate) const COUNT_BLOCK: usize = 12;
+/// (Board) A count byte that stands for "look it up" ([`Model::big`]): a node with this many children or more.
+pub(crate) const COUNT_BIG: u32 = 0xFF;
+
+impl Hot {
+    /// The class and the vowel bit: the index of a consonant's table ([`Model::ctab`]).
+    #[inline]
+    const fn key(self) -> usize {
+        (self.0 & 0xFF) as usize
+    }
+    #[inline]
+    const fn class(self) -> usize {
+        (self.0 & 0x7F) as usize
+    }
+    #[inline]
+    const fn vowel(self) -> bool {
+        self.0 & 0x80 != 0
+    }
+    #[inline]
+    const fn below(self) -> u8 {
+        ((self.0 >> 8) & 7) as u8
+    }
+    #[inline]
+    const fn letters(self) -> u8 {
+        ((self.0 >> 11) & 0x3F) as u8
+    }
+    #[inline]
+    const fn lookahead(self) -> u32 {
+        (self.0 >> 17) & 0xF
+    }
+    #[inline]
+    const fn gap(self) -> u8 {
+        ((self.0 >> 21) & 0xF) as u8
+    }
+    #[inline]
+    const fn drop(self) -> u32 {
+        self.0 >> 25
+    }
+}
 
 impl Node {
-    /// (Board) The node back from its twelve bytes.
-    #[inline]
-    pub(crate) const fn unpack(p: PackedNode) -> Self {
-        Self {
-            first: p[0] & ((1 << FIRST_BITS) - 1),
-            below: ((p[0] >> FIRST_BITS) & ((1 << BELOW_BITS) - 1)) as u8,
-            letters: (p[0] >> (FIRST_BITS + BELOW_BITS)) as u8,
-            lookahead: p[1],
-            skip: p[2] as u16,
-            flags: (p[2] >> 16) as u8,
-            class: (p[2] >> 24) as u16,
-        }
-    }
-
-    /// (Board) The node in twelve bytes, `None` when a field does not fit its width there.
-    pub(crate) const fn pack(self) -> Option<PackedNode> {
-        if self.first >= 1 << FIRST_BITS
-            || self.below as u32 >= 1 << BELOW_BITS
-            || self.letters as u32 >= 1 << LETTERS_BITS
-            || self.class > 0xFF
+    /// (Board) The node's [`Hot`] word, `None` when a field does not fit its width there.
+    pub(crate) const fn hot(self) -> Option<u32> {
+        if self.class > 0x7F
+            || self.below > 7
+            || self.letters > 0x3F
+            || self.lookahead > 0xF
+            || (self.skip as u32) < self.lookahead
         {
             return None;
         }
-        Some([
-            self.first
-                | (self.below as u32) << FIRST_BITS
-                | (self.letters as u32) << (FIRST_BITS + BELOW_BITS),
-            self.lookahead,
-            self.skip as u32 | (self.flags as u32) << 16 | (self.class as u32) << 24,
-        ])
+        let gap = self.skip as u32 - self.lookahead;
+        let gap = if gap > GAP_MAX { GAP_MAX } else { gap };
+        Some(
+            self.class as u32
+                | ((self.flags as u32 >> 7) << 7)
+                | (self.below as u32) << 8
+                | (self.letters as u32) << 11
+                | self.lookahead << 17
+                | gap << 21
+                | ((self.flags & 0x7f) as u32) << 25,
+        )
     }
 
     const fn drop(self) -> u32 {
@@ -323,6 +360,9 @@ struct St {
     /// Which reading of each stroke got here, as an index into [`Scratch::trail`]: kept only
     /// while tracing ([`Model::groups_after`]), else [`NO_BACK`]
     trail: u32,
+    /// (Board) The node's lookahead and gap ([`Hot`]), carried along so the beam does not read the node again
+    look: u8,
+    gap: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -567,9 +607,10 @@ impl Scratch {
     }
     fn begin(&mut self) {
         self.generation = self.generation.wrapping_add(1);
-        if self.generation == 0 {
+        // (Board) The slots hold sixteen bits of it, never 0
+        if self.generation & 0xFFFF == 0 {
             self.slots.reset();
-            self.generation = 1;
+            self.generation = self.generation.wrapping_add(1);
         }
     }
     /// Start building a beam.
@@ -594,7 +635,7 @@ impl Scratch {
     fn offer_new(&mut self, s: St) -> Offer {
         let generation = self.generation;
         let at = self.beam.len() as u32;
-        let (held_at, new) = self.slots.find_or_insert(s.node, generation, at);
+        let (held_at, new) = self.slots.find_or_insert(s.node, generation as u16, at);
         if new {
             self.beam.push(s);
             return Offer::New;
@@ -698,9 +739,20 @@ pub struct Model<'a, S: Store<'a> = Mapped> {
     chord_morpheme: (Vec<bool>, Vec<bool>),
     /// The trie's nodes and one past the last, whose `first` ends the last node's children ([`Node`]);
     /// node `n`'s words are `ends[end_start[n]..end_start[n + 1]]`
-    nodes: S::Col<PackedNode>,
+    /// (Board) [`Hot`] words, one a node
+    hot: S::Col<u32>,
+    /// (Board) Count blocks: the first child of every [`COUNT_BLOCK`]th node, then a byte a node, how many children
+    /// it has ([`COUNT_BIG`]: in `big`, sorted by node)
+    cold: S::Col<[u32; 4]>,
+    big: Vec<(u32, u32)>,
+    /// (Board) The root's lookahead and gap
+    root: (u8, u8),
     end_start: S::Col<u32>,
-    masks: S::Col<u64>,
+    /// (Board) The edge masks, in memory
+    masks: Vec<u64>,
+    /// (Board) What matching each consonant sound against an edge costs, by the edge's [`Hot::key`]: 256 bytes a
+    /// sound ([`NO_MATCH`]: it does not match), worked out once at open. Empty when a cost does not fit a byte.
+    ctab: Vec<u8>,
     /// What ends at each node, `(word, extra)` in two columns
     ends_word: S::Col<u32>,
     ends_extra: S::Col<u8>,
@@ -1207,11 +1259,11 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         self.first_morpheme as usize
     }
     pub fn node_count(&self) -> usize {
-        self.nodes.len() - 1
+        self.hot.len()
     }
     /// A trie's edges, one into each node but the root.
     pub fn edge_count(&self) -> usize {
-        self.nodes.len() - 2
+        self.hot.len() - 1
     }
 
     // --- Reading strokes ---
@@ -1564,10 +1616,10 @@ impl<'a, S: Store<'a>> Model<'a, S> {
 
     // --- Matching ---
 
-    fn match_cost(&self, tok: Tok, e: &Node) -> Option<u32> {
+    fn match_cost(&self, tok: Tok, e: Hot) -> Option<u32> {
         match tok {
             Tok::C(s) => {
-                let mask = self.masks.get(e.class as usize);
+                let mask = self.masks[e.class()];
                 if e.vowel() {
                     (s == self.r_sound && mask & (1 << self.er_sound) != 0)
                         .then_some(self.c.r_for_er)
@@ -1584,7 +1636,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 if !e.vowel() {
                     return None;
                 }
-                let mask = self.masks.get(e.class as usize);
+                let mask = self.masks[e.class()];
                 let k = vowel_index(keys);
                 if mask & self.heard[k] != 0 {
                     return Some(0);
@@ -1603,15 +1655,15 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         }
     }
 
-    fn vowel_cost(&self, sound: u8, letters: u8, e: &Node) -> u32 {
-        if self.masks.get(e.class as usize) & (1 << sound) == 0 {
+    fn vowel_cost(&self, sound: u8, letters: u8, e: Hot) -> u32 {
+        if self.masks[e.class()] & (1 << sound) == 0 {
             self.c.swap_vowel
         } else if letters == 0 {
             0
         } else if if letters.is_power_of_two() {
-            letters == e.letters
+            letters == e.letters()
         } else {
-            letters & !e.letters == 0
+            letters & !e.letters() == 0
         } {
             // A single vowel letter only reads a vowel the word spells with that letter alone, as
             // the generator's own letter reading does (`said`'s `ai` is not an `i`)
@@ -1623,25 +1675,68 @@ impl<'a, S: Store<'a>> Model<'a, S> {
 
     // --- The beam ---
 
-    /// (Board) Node `i`, unpacked.
+    /// (Board) Node `n`'s children: the first, and one past the last. One count block read: the first child of the
+    /// block's first node, and the counts of the nodes up to `n` in it.
     #[inline]
-    fn node(&self, i: usize) -> Node {
-        Node::unpack(self.nodes.get(i))
+    fn kids(&self, n: u32) -> (u32, u32) {
+        let block = self.cold.get(n as usize / COUNT_BLOCK);
+        let k = n as usize % COUNT_BLOCK;
+        let mut first = block[0];
+        let mut count = 0;
+        for j in 0..=k {
+            first += count;
+            count = (block[1 + j / 4] >> (8 * (j % 4))) & 0xFF;
+            if count == COUNT_BIG {
+                count = self.big_count(n - (k - j) as u32);
+            }
+        }
+        (first, first + count)
     }
 
-    /// A node's children, each with its id.
+    /// (Board) How many children a node with [`COUNT_BIG`] or more has.
+    #[cold]
+    fn big_count(&self, node: u32) -> u32 {
+        self.big
+            .binary_search_by_key(&node, |b| b.0)
+            .map_or(0, |at| self.big[at].1)
+    }
+
+    /// (Board) The root's lookahead and gap, as every position at the root carries them.
+    pub(crate) fn root_look_gap(&self) -> (u8, u8) {
+        let root = Hot(self.hot.get(0));
+        (root.lookahead() as u8, root.gap())
+    }
+
+    /// (Board) A consonant sound's table ([`Self::ctab`]), if there is one.
     #[inline]
-    fn children(&self, node: u32) -> impl Iterator<Item = (u32, Node)> + use<'_, 'a, S> {
-        let (first, end) = (
-            self.node(node as usize).first,
-            self.node(node as usize + 1).first,
-        );
-        (first..end).zip(
-            self.nodes
-                .slice(first as usize..end as usize)
-                .iter()
-                .map(Node::unpack),
-        )
+    fn consonant_table(&self, tok: Tok) -> Option<&[u8]> {
+        match tok {
+            Tok::C(s) => self
+                .ctab
+                .get(usize::from(s) * 256..usize::from(s) * 256 + 256),
+            _ => None,
+        }
+    }
+
+    /// (Board) [`Self::ctab`]: [`Self::match_cost`] of every consonant sound against every class of edge, vowel
+    /// and not. Empty (the beam then asks `match_cost`) when a cost does not fit a byte.
+    pub(crate) fn consonant_tables(&self) -> Vec<u8> {
+        let mut tab = Vec::new();
+        for s in 0..self.confusable.len().min(64) {
+            for key in 0..256u32 {
+                let cost = if (key & 0x7F) as usize >= self.masks.len() {
+                    None
+                } else {
+                    self.match_cost(Tok::C(s as u8), Hot(key))
+                };
+                match cost {
+                    None => tab.push(NO_MATCH),
+                    Some(c) if c < u32::from(NO_MATCH) => tab.push(c as u8),
+                    Some(_) => return Vec::new(),
+                }
+            }
+        }
+        tab
     }
 
     /// The candidates as a beam: each trie position once, at its cheapest (the root keeps several,
@@ -1693,22 +1788,26 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                     if s.node == 0 && round > 0 {
                         continue;
                     }
-                    let node = self.node(s.node as usize);
-                    // No child to skip into within the limit
-                    if s.cost + u32::from(node.skip) > limit + node.lookahead {
+                    // No child to skip into within the limit (board: the node's gap is its skip less its
+                    // lookahead, exact below 15, and the limit is never 15 above a position: `open` checks)
+                    if u32::from(s.gap) > limit - s.cost {
                         continue;
                     }
-                    let here = node.lookahead;
+                    let here = u32::from(s.look);
                     let may = self.may_follow_seen(arena, s.back, &mut seen);
-                    for (child, e) in self.children(s.node) {
-                        if (s.node == 0 && e.drop() > ROOT_DROP) || e.below & may == 0 {
+                    let (first, end) = self.kids(s.node);
+                    let kids = self.hot.slice(first as usize..end as usize);
+                    for (child, e) in (first..end).zip(kids.iter().map(Hot)) {
+                        if (s.node == 0 && e.drop() > ROOT_DROP) || e.below() & may == 0 {
                             continue;
                         }
-                        let cost = s.cost + e.drop() + e.lookahead - here;
+                        let cost = s.cost + e.drop() + e.lookahead() - here;
                         if cost <= limit {
                             let skipped = St {
                                 node: child,
                                 cost,
+                                look: e.lookahead() as u8,
+                                gap: e.gap(),
                                 ..*s
                             };
                             if !matches!(sc.offer_new(skipped), Offer::Worse) {
@@ -1747,6 +1846,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             return Vec::new();
         }
         sc.begin_beam();
+        let table = self.consonant_table(tok);
         let mut seen = None;
         for s in states {
             // A sound the word does not have; never before any word has started, or a stroke
@@ -1757,22 +1857,37 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                     ..*s
                 });
             }
-            let here = self.node(s.node as usize).lookahead;
+            let here = u32::from(s.look);
             let may = self.may_follow_seen(arena, s.back, &mut seen);
-            for (child, e) in self.children(s.node) {
-                if e.below & may == 0 {
+            let (first, end) = self.kids(s.node);
+            let kids = self.hot.slice(first as usize..end as usize);
+            for (child, e) in (first..end).zip(kids.iter().map(Hot)) {
+                if e.below() & may == 0 {
                     continue;
                 }
-                if let Some(c) = self.match_cost(tok, &e) {
-                    let cost = s.cost + c + e.lookahead - here;
-                    sc.candidate(St {
-                        node: child,
-                        cost,
-                        back: s.back,
-                        used: true,
-                        trail: s.trail,
-                    });
-                }
+                // (Board) A consonant's cost is its table's, by the edge's class
+                let c = match table {
+                    Some(table) => {
+                        let c = table[e.key()];
+                        if c == NO_MATCH {
+                            continue;
+                        }
+                        u32::from(c)
+                    }
+                    None => match self.match_cost(tok, e) {
+                        Some(c) => c,
+                        None => continue,
+                    },
+                };
+                sc.candidate(St {
+                    node: child,
+                    cost: s.cost + c + e.lookahead() - here,
+                    back: s.back,
+                    used: true,
+                    trail: s.trail,
+                    look: e.lookahead() as u8,
+                    gap: e.gap(),
+                });
             }
         }
         self.settle_built(sc, arena, true)
@@ -1871,8 +1986,10 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 ));
                 out.push(St {
                     node: 0,
+                    look: self.root.0,
+                    gap: self.root.1,
                     cost: s.cost + piece + self.word_cost.get(word as usize) + u32::from(extra)
-                        - self.node(s.node as usize).lookahead,
+                        - u32::from(s.look),
                     back: (arena.len() - 1) as u32,
                     used: true,
                     trail: s.trail,
@@ -2159,6 +2276,8 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 &p.arena,
                 &[St {
                     node: 0,
+                    look: self.root.0,
+                    gap: self.root.1,
                     cost: 0,
                     back,
                     used: true,
@@ -2351,6 +2470,8 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 arena.push((e.back, Piece::Suffix(plural as u32)));
                 next.push(St {
                     node: 0,
+                    look: self.root.0,
+                    gap: self.root.1,
                     cost: e.cost + self.c.fold_plural,
                     back: (arena.len() - 1) as u32,
                     used: true,
@@ -2424,6 +2545,8 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                     };
                     out.push(St {
                         node: 0,
+                        look: self.root.0,
+                        gap: self.root.1,
                         cost: root.cost + cost,
                         back: (p.arena.len() - 1) as u32,
                         used: true,
@@ -2455,6 +2578,8 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 p.arena.push((root.back, Piece::Stem(stem)));
                 out.push(St {
                     node: 0,
+                    look: self.root.0,
+                    gap: self.root.1,
                     cost: root.cost + piece + self.stem_cost.get(stem as usize) + later,
                     back: (p.arena.len() - 1) as u32,
                     used: true,
@@ -2463,15 +2588,15 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 // The same word's sounds, for the strokes after to carry on into a longer word:
                 // its rarity and its piece are charged when that word ends
                 for node in self.stem_nodes.get(stem as usize).iter() {
+                    let at = Hot(self.hot.get(node as usize));
                     out.push(St {
                         node,
-                        cost: root.cost
-                            + later
-                            + self.c.stem_enter
-                            + self.node(node as usize).lookahead,
+                        cost: root.cost + later + self.c.stem_enter + at.lookahead(),
                         back: root.back,
                         used: true,
                         trail: root.trail,
+                        look: at.lookahead() as u8,
+                        gap: at.gap(),
                     });
                 }
             }
@@ -2496,6 +2621,8 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                         + if first { 0 } else { self.c.stem_later };
                     out.push(St {
                         node: 0,
+                        look: self.root.0,
+                        gap: self.root.1,
                         cost,
                         back: (p.arena.len() - 1) as u32,
                         used: true,

@@ -3,8 +3,8 @@
 
 use super::flat::{FLAT_MAGIC, FLAT_VERSION, HEADER, sec};
 use super::{
-    BELOW_PREFIX, BELOW_SUFFIX, BELOW_WORD, Costs, MAGIC, Model, Node, Reader,
-    SPELLING_BUCKET_BITS, VERSION,
+    BELOW_PREFIX, BELOW_SUFFIX, BELOW_WORD, COUNT_BIG, COUNT_BLOCK, Costs, MAGIC, Model, Node,
+    Reader, SPELLING_BUCKET_BITS, VERSION,
 };
 use super::{le, outline_hash, rank_cost, spelling_hash};
 use alloc::string::String;
@@ -305,9 +305,25 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
             .map(|&p| u8::from(p))
             .collect::<Vec<_>>(),
     );
-    // Board: twelve bytes a node; a blob whose nodes do not fit that is refused
-    let packed: Vec<super::PackedNode> = nodes.iter().map(|n| n.pack()).collect::<Option<_>>()?;
-    out.put_u32(sec::NODES, bytemuck::cast_slice(&packed));
+    // Board: a word a node and a count byte in a block of twelve; a blob whose nodes do not fit is refused
+    let n = nodes.len() - 1;
+    let hot: Vec<u32> = nodes[..n].iter().map(|n| n.hot()).collect::<Option<_>>()?;
+    let mut counts = vec![[0u32; 4]; n.div_ceil(COUNT_BLOCK)];
+    let mut big = Vec::new();
+    for at in 0..n {
+        let count = nodes[at + 1].first.checked_sub(nodes[at].first)?;
+        let (block, k) = (&mut counts[at / COUNT_BLOCK], at % COUNT_BLOCK);
+        if k == 0 {
+            block[0] = nodes[at].first;
+        }
+        if count >= COUNT_BIG {
+            big.extend([at as u32, count]);
+        }
+        block[1 + k / 4] |= count.min(COUNT_BIG) << (8 * (k % 4));
+    }
+    out.put_u32(sec::NODE_HOT, &hot);
+    out.put_u32(sec::NODE_COUNTS, bytemuck::cast_slice(&counts));
+    out.put_u32(sec::NODE_BIG, &big);
     out.put_u32(sec::END_START, &end_start);
     out.put(sec::MASKS, bytemuck::cast_slice(&masks));
     out.put_u32(

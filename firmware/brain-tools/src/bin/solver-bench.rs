@@ -64,9 +64,10 @@ impl Times {
         let at = |p: usize| self.0.get((n - 1) * p / 100).copied().unwrap_or_default();
         let mean = self.0.iter().sum::<Duration>() / u32::try_from(n).unwrap_or(u32::MAX);
         format!(
-            "mean {:>7.0?}  p50 {:>7.0?}  p99 {:>7.0?}  max {:>7.0?}",
+            "mean {:>7.0?}  p50 {:>7.0?}  p95 {:>7.0?}  p99 {:>7.0?}  max {:>7.0?}",
             mean,
             at(50),
+            at(95),
             at(99),
             self.0.last().copied().unwrap_or_default()
         )
@@ -79,6 +80,7 @@ fn main() {
         (None, None, 400usize, vec![32, 64, 128, 512], false);
     let mut windows: Vec<usize> = Vec::new();
     let mut sections = false;
+    let mut dcache_sim = false;
     let mut pin_mb = 0u32;
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -93,6 +95,7 @@ fn main() {
             }
             "--compare" => compare = true,
             "--sections" => sections = true,
+            "--dcache" => dcache_sim = true,
             "--pin" => pin_mb = args.next().and_then(|v| v.parse().ok()).unwrap_or(0),
             "--window" => {
                 windows = args
@@ -224,6 +227,11 @@ fn main() {
         }
         if sections {
             section_reads(image.bytes(), beam, &sample);
+        }
+        if dcache_sim {
+            for line in [32, 64] {
+                dcache(image.bytes(), beam, line, &sample);
+            }
         }
     }
 }
@@ -368,7 +376,7 @@ fn section_reads(image: &[u8], beam: usize, sample: &[(String, String, Vec<u32>)
         }
     }
     let u32_at = |at: usize| u32::from_le_bytes(image[at..at + 4].try_into().unwrap_or([0; 4]));
-    const NAMES: [&str; 32] = [
+    const NAMES: [&str; 34] = [
         "small",
         "stem slots",
         "stem items",
@@ -386,7 +394,7 @@ fn section_reads(image: &[u8], beam: usize, sample: &[(String, String, Vec<u32>)
         "spell ranks",
         "spell buckets",
         "morpheme prefix",
-        "nodes",
+        "node words",
         "end start",
         "masks",
         "ends word",
@@ -401,8 +409,10 @@ fn section_reads(image: &[u8], beam: usize, sample: &[(String, String, Vec<u32>)
         "ctx pmi",
         "shown",
         "names lane",
+        "node counts",
+        "node big",
     ];
-    let mut spans: Vec<(u32, u32, usize)> = (0..32)
+    let mut spans: Vec<(u32, u32, usize)> = (0..34)
         .map(|i| {
             let (off, len) = (u32_at(64 + 8 * i), u32_at(68 + 8 * i));
             (off, off + len, i)
@@ -412,8 +422,8 @@ fn section_reads(image: &[u8], beam: usize, sample: &[(String, String, Vec<u32>)
     let c = Counting {
         image,
         spans: spans.clone(),
-        reads: std::cell::RefCell::new(vec![0; 32]),
-        pages: std::cell::RefCell::new(vec![std::collections::HashSet::new(); 32]),
+        reads: std::cell::RefCell::new(vec![0; 34]),
+        pages: std::cell::RefCell::new(vec![std::collections::HashSet::new(); 34]),
     };
     let mut m = Model::open_pages(&c, false).expect("opens");
     m.set_beam(beam);
@@ -423,9 +433,9 @@ fn section_reads(image: &[u8], beam: usize, sample: &[(String, String, Vec<u32>)
         .iter_mut()
         .for_each(std::collections::HashSet::clear);
     let mut strokes = 0u64;
-    let mut touched = vec![0u64; 32];
+    let mut touched = vec![0u64; 34];
     let mut all_pages: Vec<std::collections::HashSet<u32>> =
-        vec![std::collections::HashSet::new(); 32];
+        vec![std::collections::HashSet::new(); 34];
     for (outline, _, _) in sample {
         let mut sc = m.scratch();
         let parts: Vec<&str> = outline.split('/').collect();
@@ -441,7 +451,7 @@ fn section_reads(image: &[u8], beam: usize, sample: &[(String, String, Vec<u32>)
     }
     let reads = c.reads.borrow();
     let pages = all_pages;
-    let mut order: Vec<usize> = (0..32).collect();
+    let mut order: Vec<usize> = (0..34).collect();
     order.sort_by_key(|&i| std::cmp::Reverse(reads[i]));
     println!(
         "  sections by reads per stroke (beam {beam}): name, reads, MB, pages touched over the run, distinct pages a stroke"
@@ -457,4 +467,129 @@ fn section_reads(image: &[u8], beam: usize, sample: &[(String, String, Vec<u32>)
             touched[i] as f64 / strokes as f64
         );
     }
+}
+
+/// The ESP32-S3's data cache (64 KB, 8 ways, `line` bytes a line, least recently used way replaced) in front of the
+/// image: every read of the model goes through it (the image laid out in address space as in the file), asked
+/// stroke by stroke as the brain asks. Lines fetched from flash per stroke, and which sections they are in: the
+/// part of a stroke's time on the brain that is not the core's own work.
+fn dcache(image: &[u8], beam: usize, line: u32, sample: &[(String, String, Vec<u32>)]) {
+    const SIZE: u32 = 64 << 10;
+    const WAYS: usize = 8;
+    struct Sim<'a> {
+        image: &'a [u8],
+        line_shift: u32,
+        sets: u32,
+        /// (line tag + 1, last use) per way of each set
+        ways: std::cell::RefCell<Vec<(u32, u64)>>,
+        clock: std::cell::Cell<u64>,
+        misses: std::cell::Cell<u64>,
+        reads: std::cell::Cell<u64>,
+        spans: Vec<(u32, u32, usize)>,
+        by_section: std::cell::RefCell<Vec<u64>>,
+    }
+    impl Sim<'_> {
+        fn touch(&self, tag: u32, offset: u32) {
+            let set = (tag % self.sets) as usize * WAYS;
+            let now = self.clock.get() + 1;
+            self.clock.set(now);
+            let mut ways = self.ways.borrow_mut();
+            let ways = &mut ways[set..set + WAYS];
+            if let Some(w) = ways.iter_mut().find(|w| w.0 == tag + 1) {
+                w.1 = now;
+                return;
+            }
+            self.misses.set(self.misses.get() + 1);
+            let at = self.spans.partition_point(|s| s.0 <= offset);
+            if let Some(&(_, end, i)) = at.checked_sub(1).map(|k| &self.spans[k])
+                && offset < end
+            {
+                self.by_section.borrow_mut()[i] += 1;
+            }
+            if let Some(w) = ways.iter_mut().min_by_key(|w| w.1) {
+                *w = (tag + 1, now);
+            }
+        }
+    }
+    impl steno_pages::Pages for Sim<'_> {
+        fn len(&self) -> u32 {
+            self.image.len() as u32
+        }
+        fn read(&self, offset: u32, out: &mut [u8]) {
+            self.reads.set(self.reads.get() + 1);
+            let last = offset + out.len().max(1) as u32 - 1;
+            for tag in offset >> self.line_shift..=last >> self.line_shift {
+                self.touch(tag, offset);
+            }
+            out.copy_from_slice(image_at(self.image, offset, out.len()));
+        }
+    }
+    fn image_at(image: &[u8], offset: u32, len: usize) -> &[u8] {
+        &image[offset as usize..offset as usize + len]
+    }
+    let u32_at = |at: usize| u32::from_le_bytes(image[at..at + 4].try_into().unwrap_or([0; 4]));
+    let mut spans: Vec<(u32, u32, usize)> = (0..34)
+        .map(|i| {
+            let (off, len) = (u32_at(64 + 8 * i), u32_at(68 + 8 * i));
+            (off, off + len, i)
+        })
+        .collect();
+    spans.sort_unstable();
+    let sets = SIZE / line / WAYS as u32;
+    let sim = Sim {
+        image,
+        line_shift: line.trailing_zeros(),
+        sets,
+        ways: std::cell::RefCell::new(vec![(0, 0); sets as usize * WAYS]),
+        clock: std::cell::Cell::new(0),
+        misses: std::cell::Cell::new(0),
+        reads: std::cell::Cell::new(0),
+        spans,
+        by_section: std::cell::RefCell::new(vec![0; 34]),
+    };
+    let mut m = Model::open_pages(&sim, false).expect("opens");
+    m.set_beam(beam);
+    sim.by_section.borrow_mut().fill(0);
+    let (mut misses, mut reads) = (Vec::new(), Vec::new());
+    for (outline, _, _) in sample {
+        let mut sc = m.scratch();
+        let parts: Vec<&str> = outline.split('/').collect();
+        for k in 1..=parts.len() {
+            let (m0, r0) = (sim.misses.get(), sim.reads.get());
+            let _ = m.answer_with(&mut sc, &parts[..k].join("/"));
+            misses.push(sim.misses.get() - m0);
+            reads.push(sim.reads.get() - r0);
+        }
+    }
+    let line_of = |v: &mut Vec<u64>| {
+        v.sort_unstable();
+        let n = v.len().max(1);
+        let at = |p: usize| v.get((n - 1) * p / 100).copied().unwrap_or(0);
+        format!(
+            "mean {:7.0}  p50 {:6}  p95 {:6}  p99 {:6}  max {:6}",
+            v.iter().sum::<u64>() as f64 / n as f64,
+            at(50),
+            at(95),
+            at(99),
+            at(100)
+        )
+    };
+    println!(
+        "  data cache 64 KB, 8 ways, {line} B lines: lines fetched per stroke {}",
+        line_of(&mut misses)
+    );
+    println!("    reads per stroke {}", line_of(&mut reads));
+    let by = sim.by_section.borrow();
+    let mut order: Vec<usize> = (0..34).filter(|&i| by[i] > 0).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(by[i]));
+    let n = misses.len().max(1) as f64;
+    let top: Vec<String> = order
+        .iter()
+        .take(8)
+        .map(|&i| format!("section {i}: {:.0}", by[i] as f64 / n))
+        .collect();
+    println!(
+        "    lines fetched per stroke by section: {}",
+        top.join(", ")
+    );
 }

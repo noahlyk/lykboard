@@ -46,70 +46,67 @@ impl Memo {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct Entry {
-    node: u32,
-    stamp: u32,
-    at: u32,
-}
-
-/// Where each node of the beam being built is in its list of positions.
+/// Where each node of the beam being built is in its list of positions: one word an entry, the node in bits 0-23,
+/// the beam's stamp (never 0) in bits 24-39 and the index in bits 40-63, so a probe reads eight bytes and the table
+/// of a usual beam (4096 entries, 32 KB) stays in the brain's internal RAM ([`Scratch::reserve`]).
 pub struct SlotMap {
-    entries: Vec<Entry>,
-    /// Entries of the current generation, and that generation
+    entries: Vec<u64>,
+    /// Entries of the current stamp, and that stamp
     used: usize,
-    generation: u32,
+    stamp: u16,
 }
 
 /// The first size; it doubles while more than half full.
 const START: usize = 1 << 12;
+/// An entry's node and index are 24 bits each: the trie's size is checked at open ([`super::flat`]), and a beam of
+/// 16 million positions does not exist.
+pub(crate) const NODE_BITS: u32 = 24;
+const LOW: u64 = (1 << NODE_BITS) - 1;
 
+#[inline]
 fn spot(node: u32, mask: usize) -> usize {
     // Fibonacci hashing: consecutive node ids spread over the table
-    (node.wrapping_mul(0x9E37_79B9) as usize) & mask
+    ((node.wrapping_mul(0x9E37_79B9) >> 12) as usize) & mask
 }
 
 impl SlotMap {
     pub fn new(_nodes: usize) -> Self {
         Self {
-            entries: vec![Entry::default(); START],
+            entries: vec![0; START],
             used: 0,
-            generation: 0,
+            stamp: 0,
         }
     }
 
-    /// Forget every entry (the generation counter wrapped).
+    /// Forget every entry (the stamp wrapped).
     pub fn reset(&mut self) {
-        self.entries.fill(Entry::default());
+        self.entries.fill(0);
         self.used = 0;
     }
 
-    /// `node`'s place in the beam of `generation`: `(its index, false)` when it is there, else it is put at `at`
+    /// `node`'s place in the beam of `stamp` (not 0): `(its index, false)` when it is there, else it is put at `at`
     /// and `(at, true)`.
     #[inline]
-    pub fn find_or_insert(&mut self, node: u32, generation: u32, at: u32) -> (u32, bool) {
-        if generation != self.generation {
-            self.generation = generation;
+    pub fn find_or_insert(&mut self, node: u32, stamp: u16, at: u32) -> (u32, bool) {
+        if stamp != self.stamp {
+            self.stamp = stamp;
             self.used = 0;
         }
         if 2 * (self.used + 1) > self.entries.len() {
             self.grow();
         }
         let mask = self.entries.len() - 1;
+        let key = u64::from(node) | u64::from(stamp) << NODE_BITS;
         let mut i = spot(node, mask);
         loop {
-            let e = &mut self.entries[i];
-            if e.stamp != generation {
-                *e = Entry {
-                    node,
-                    stamp: generation,
-                    at,
-                };
+            let e = self.entries[i];
+            if (e >> NODE_BITS) as u16 != stamp {
+                self.entries[i] = key | u64::from(at) << (NODE_BITS + 16);
                 self.used += 1;
                 return (at, true);
             }
-            if e.node == node {
-                return (e.at, false);
+            if e & (LOW | 0xFFFF << NODE_BITS) == key {
+                return ((e >> (NODE_BITS + 16)) as u32, false);
             }
             i = (i + 1) & mask;
         }
@@ -119,20 +116,25 @@ impl SlotMap {
     #[inline(never)]
     fn grow(&mut self) {
         let size = 2 * self.entries.len();
-        let old = core::mem::replace(&mut self.entries, vec![Entry::default(); size]);
+        let old = core::mem::replace(&mut self.entries, vec![0; size]);
         let mask = self.entries.len() - 1;
         for e in old
             .into_iter()
-            .filter(|e| e.stamp == self.generation && self.generation != 0)
+            .filter(|e| (e >> NODE_BITS) as u16 == self.stamp && self.stamp != 0)
         {
-            let mut i = spot(e.node, mask);
-            while self.entries[i].stamp == self.generation {
+            let mut i = spot((e & LOW) as u32, mask);
+            while (self.entries[i] >> NODE_BITS) as u16 == self.stamp {
                 i = (i + 1) & mask;
             }
             self.entries[i] = e;
         }
     }
 }
+
+/// Positions [`Scratch::reserve`] makes room for: a beam being built seldom passes 1,500 (512 kept, their inserts and
+/// their matches), the roots and a round of skips a few hundred.
+const RESERVE_BEAM: usize = 1536;
+const RESERVE_SIDE: usize = 512;
 
 /// A hard deadline: `now()` (any monotonic clock, in the caller's unit) must stay below `until`.
 #[derive(Clone, Copy, Debug)]
@@ -145,6 +147,16 @@ impl Scratch {
     /// Working memory for any model (the slot table grows as it needs).
     pub fn new_empty() -> Self {
         Self::new(0)
+    }
+
+    /// Room for the usual beams now, so the lists the beam is built in are allocated once and early: on the brain
+    /// that is its internal RAM (the allocator's first region), where a read costs no trip through the data cache;
+    /// allocated later, after the remembered readings filled it, they would lie in the PSRAM behind that cache.
+    pub fn reserve(&mut self) {
+        self.beam.reserve(RESERVE_BEAM);
+        self.roots.reserve(RESERVE_SIDE);
+        self.frontier.reserve(RESERVE_BEAM);
+        self.next.reserve(RESERVE_SIDE);
     }
 
     /// Read the next runs against `deadline` (`None`: no deadline, lyk's behaviour). When it passes, the stroke
