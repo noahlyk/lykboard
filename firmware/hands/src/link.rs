@@ -62,6 +62,10 @@ enum Item {
         bits: u32,
         repeat: u8,
         time_ms: u32,
+        /// It went out at least once and was never acknowledged: the brain may have read it (its ack lost, or the
+        /// brain stalled before it could answer). Only the brain may have it again (it drops a stroke it already read,
+        /// `Session::on_frame`); handed to keymux it could be typed twice ([`HandsLink::take_unsent`]).
+        sent: bool,
     },
     /// Typed by hand (`link::keys`), as UTF-8
     Key {
@@ -93,6 +97,8 @@ struct InFlight {
     what: Carried,
     seq: u16,
     sent_ms: u32,
+    /// When it first went out: the brain is lost for want of an ack only if it was heard after this
+    first_ms: u32,
     tries: u8,
 }
 
@@ -435,6 +441,7 @@ impl HandsLink {
             bits,
             repeat,
             time_ms,
+            sent: false,
         })
     }
 
@@ -546,10 +553,22 @@ impl HandsLink {
             }
         }
         if let Some(InFlight {
-            what: Carried::Item(stroke @ Item::Stroke { .. }),
+            what:
+                Carried::Item(Item::Stroke {
+                    bits,
+                    repeat,
+                    time_ms,
+                    ..
+                }),
             ..
         }) = self.in_flight.take()
         {
+            let stroke = Item::Stroke {
+                bits,
+                repeat,
+                time_ms,
+                sent: true,
+            };
             // The stroke goes back to the front, for when the brain is back (or the caller's fallback)
             self.queue_head = (self.queue_head + STROKES - 1) % STROKES;
             self.queue[self.queue_head] = stroke;
@@ -586,17 +605,37 @@ impl HandsLink {
     }
 
     /// Strokes the brain never got, oldest first, taken out of the queue: for the caller to type another way when
-    /// the brain is lost.
+    /// the brain is lost. A stroke that went out unacknowledged is not one of them: the brain may have read it and
+    /// types it when it is back (a stall, a lost ack), so typed another way too it would come out twice. It stays
+    /// queued for the brain, which drops it if it read it already, until [`Self::take_stale`] drops it.
     pub const fn take_unsent(&mut self) -> Option<u32> {
         if self.up {
             return None;
         }
-        while let Some(item) = self.pop() {
-            if let Item::Stroke { bits, .. } = item {
-                return Some(bits);
+        let mut i = 0;
+        while i < self.queue_len {
+            match self.queue[(self.queue_head + i) % STROKES] {
+                Item::Stroke { sent: true, .. } => i += 1,
+                Item::Stroke { bits, .. } => {
+                    self.remove(i);
+                    return Some(bits);
+                }
+                // Keys typed and questions belong to the old session
+                _ => self.remove(i),
             }
         }
         None
+    }
+
+    /// Takes the `i`-th queued item out, the order of the others kept.
+    const fn remove(&mut self, i: usize) {
+        let mut j = i;
+        while j + 1 < self.queue_len {
+            self.queue[(self.queue_head + j) % STROKES] =
+                self.queue[(self.queue_head + j + 1) % STROKES];
+            j += 1;
+        }
+        self.queue_len -= 1;
     }
 
     /// Whether a transfer is due now (besides the brain's IRQ line).
@@ -637,13 +676,20 @@ impl HandsLink {
             self.hello_sent_ms = Some(now_ms);
         } else if let Some(mut f) = self.in_flight {
             if now_ms.wrapping_sub(f.sent_ms) >= self.resend_ms() {
-                if f.tries >= self.tries() {
+                // Out of tries while the brain answers other frames: it does not take this one (a session out of
+                // step), start again. A brain that answers nothing at all is not lost for want of an ack: it stalled
+                // (a slow solver reading, flash work) and the silence rule (`LOST_MS`) decides; losing it sooner
+                // hands its strokes to keymux while it may still answer them, and the text comes out twice
+                let heard_since = self
+                    .last_heard_ms
+                    .is_some_and(|h| h.wrapping_sub(f.first_ms) <= u32::MAX / 2 && h != f.first_ms);
+                if f.tries >= self.tries() && heard_since {
                     self.errors += 1;
                     self.lose();
                     seq = self.seq.next();
                     self.hello_sent_ms = Some(now_ms);
                 } else {
-                    f.tries += 1;
+                    f.tries = f.tries.saturating_add(1).min(self.tries());
                     f.sent_ms = now_ms;
                     self.in_flight = Some(f);
                     seq = f.seq;
@@ -668,6 +714,7 @@ impl HandsLink {
                     what: w,
                     seq,
                     sent_ms: now_ms,
+                    first_ms: now_ms,
                     tries: 1,
                 });
                 what = Some(w);
@@ -700,6 +747,7 @@ impl HandsLink {
                 bits,
                 repeat,
                 time_ms,
+                ..
             })) => Message::Stroke {
                 bits,
                 repeat,

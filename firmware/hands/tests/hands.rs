@@ -541,19 +541,28 @@ fn a_silent_brain_is_lost_and_unsent_strokes_come_back() {
     );
     l.stroke(1, 0, 0);
     l.stroke(2, 0, 0);
-    // The stroke goes out and is never acknowledged
+    // The stroke goes out and is never acknowledged, and nothing at all comes back: a stalled brain is not lost for
+    // want of an ack after a few tries, only by its silence
     let mut t = 1;
     for _ in 0..TRIES + 1 {
         l.next_frame(t, &mut out);
         t += RESEND_MS;
     }
-    assert!(!l.alive(t));
-    // Kept for a brain that comes back, dropped once they are old
-    assert_eq!(l.take_stale(t), None);
-    assert_eq!(l.pending(), 2);
-    assert_eq!(l.take_stale(HOLD_FOR_BRAIN_MS), Some(1));
+    assert!(l.alive(t), "lost after {t} ms: a stall, not a lost brain");
+    while l.alive(t) {
+        l.next_frame(t, &mut out);
+        t += RESEND_MS;
+    }
+    assert!(t >= LOST_MS, "lost at {t} ms");
+    l.next_frame(t, &mut out);
+    // The stroke that went out may have been read: never handed to keymux (it would be typed twice), only the one
+    // that never left; it waits for the brain, and is dropped once it is old
     assert_eq!(l.take_unsent(), Some(2));
     assert_eq!(l.take_unsent(), None);
+    assert_eq!(l.pending(), 1);
+    assert_eq!(l.take_stale(t), None);
+    assert_eq!(l.take_stale(HOLD_FOR_BRAIN_MS), Some(1));
+    assert_eq!(l.pending(), 0);
     // And with no answer at all it is lost by time too
     let mut l = HandsLink::new(b"x", 0);
     l.next_frame(0, &mut out);
@@ -735,4 +744,36 @@ fn a_busy_brain_is_waited_for_and_its_silence_while_busy_does_not_count() {
         t >= u32::from(PATIENT_TRIES) * PATIENT_RESEND_MS,
         "lost at {t} ms"
     );
+}
+
+#[test]
+fn a_brain_that_answers_but_never_takes_a_stroke_is_lost_after_the_tries() {
+    let mut l = HandsLink::new(b"x", 0);
+    let mut out = [0u8; FRAME_LEN];
+    l.next_frame(0, &mut out);
+    let h = decode(&out).unwrap().0;
+    let hello = Message::HelloReply {
+        caps: 0,
+        slot: 0,
+        blob_id: 0,
+        dict_version: 0,
+        fw: b"",
+    };
+    l.on_frame(0, &reply(1, h.seq, &hello));
+    l.stroke(1, 0, 0);
+    // Every send is answered by a heartbeat that does not acknowledge it: the sessions are out of step
+    let mut t = 1;
+    let mut up = 0u32;
+    for _ in 0..=TRIES {
+        l.next_frame(t, &mut out);
+        up += 1;
+        l.on_frame(
+            t + 1,
+            &reply(1, h.seq, &Message::Heartbeat { uptime_ms: up }),
+        );
+        t += RESEND_MS;
+    }
+    l.next_frame(t, &mut out);
+    assert!(!l.alive(t), "out of tries while heard: start again");
+    assert!(t < LOST_MS);
 }
