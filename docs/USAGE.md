@@ -339,6 +339,9 @@ As in keymux:
 - **Hold to repeat:** tap a stroke, press it again within 300 ms and hold 300 ms: it repeats every 40 ms, or as
   fast as its text is typed when that is slower (a long word: about 110 ms each), so no repeat is cut. One `*`
   takes the whole run back. A command stroke runs once for the held press, at 300 ms.
+- **How fast text is typed:** up to 7 characters at once (a report a scan), a long text at about 500 characters a second: never
+  more than 48 input events in 16 ms, which is what the PC keeps unread for whoever reads the keyboard (the same
+  budget as keymux's own typing). Letters missing on screen: [check every layer](#if-letters-go-missing).
 - **Hand typing** on this keyboard (any profile but gaming, the Tab tap in steno included) is followed: spacing carries
   on, `*` takes it back.
 - History, capitals and spacing survive a profile switch. The top-left key is also `{:normal}`.
@@ -1040,3 +1043,24 @@ brain that stops answering is reset up to three times.
 
 `cargo run -p lykboard-calib -- info` shows `scan errors` (0 is healthy). A scan that keeps failing releases every key and
 keeps USB up.
+
+## If letters go missing
+
+Text the board types passes the board's report hand-over, USB, the kernel, the compositor and the terminal. `typetest`
+counts what each one got:
+
+```
+sudo lykboard-calib typetest watch --seconds 30    # types nothing: hold a stroke with a long word meanwhile
+lykboard-calib typetest counters                   # the board's keyboard-report counters
+sudo lykboard-calib typetest --count 20            # THE BOARD TYPES a test text 20 times: scratch terminal only
+lykboard-calib typetest --elsewhere --delay 5      # the same into another window (an editor, a chat box you clear)
+```
+
+- `typetest` makes the board type `the Quick brown fff ssss Jumps over lazzy dogs 00112 xX ` (no Enter) into the
+  focused window. Run it in a terminal with nothing else in it and keep that terminal focused: the tool switches
+  the echo off and reads the text itself, so nothing is run. It asks before it starts (`--yes` skips that).
+- It prints one line a layer: `board` (reports handed over, written to USB, lost), `usb` (hidraw), `kernel` (evdev,
+  needs `sudo` or the `input` group), `terminal`: repeats whole, characters lost, extra. The first layer that is
+  short is where they went; exit code 1 then.
+- `watch` works with any firmware: `the same report twice` is a press that never left the board.
+- Only counts are printed, never what was typed.
