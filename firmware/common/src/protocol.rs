@@ -9,7 +9,8 @@ use crate::debug::{
     STAMPS_PER_DRAIN, Sample, Select, Stamp,
 };
 use crate::diag::{
-    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, DiagPower, ResetCause, SelfTest, StopReason,
+    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, DiagPower, DiagScan, DiagTasks, ResetCause,
+    SelfTest, StopReason, TASK_SLOTS,
 };
 use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMode};
 use crate::keytable::NUM_KEYS;
@@ -390,7 +391,8 @@ pub enum Request {
         kind: DrainKind,
     },
     /// Fault page `page` (0: faults and counters, 1: bus, SOF lock, suspend, saves, 2: the LED chain, 3: the
-    /// USB power budget).
+    /// USB power budget, 4: the scan loop's timing, 5: the executor tasks' polls). A firmware without a page answers
+    /// `BadArgument`.
     Diag {
         page: u8,
     },
@@ -825,7 +827,7 @@ impl Request {
             }
             cmd::DEBUG_STATUS => Self::DebugStatus,
             cmd::DIAG => match at(1)? {
-                page @ 0..=3 => Self::Diag { page },
+                page @ 0..=5 => Self::Diag { page },
                 _ => return Err(Status::BadArgument),
             },
             cmd::SUSPEND_POLICY => Self::SuspendPolicy {
@@ -1081,6 +1083,8 @@ pub enum Response {
     DiagBus(DiagBus),
     DiagLeds(DiagLeds),
     DiagPower(DiagPower),
+    DiagScan(DiagScan),
+    DiagTasks(DiagTasks),
     DebugSamples {
         count: u8,
         items: [Sample; SAMPLES_PER_DRAIN],
@@ -1373,6 +1377,33 @@ impl Response {
                 put16(&mut b, 8, d.budget_ma);
                 put16(&mut b, 10, d.estimate_ma);
             }
+            Self::DiagScan(d) => {
+                b[0] = cmd::DIAG;
+                b[1] = Status::Ok as u8;
+                b[2] = DIAG_VERSION;
+                b[3] = 4;
+                put32(&mut b, 4, d.scans);
+                put32(&mut b, 8, d.uptime_ms);
+                put32(&mut b, 12, d.missed_slots);
+                put32(&mut b, 16, d.late_starts);
+                put16(&mut b, 20, d.period_us);
+                put16(&mut b, 22, d.max_late_us);
+                for (n, (m, a)) in d.max_us.iter().zip(&d.mean_q4).enumerate() {
+                    put16(&mut b, 24 + 4 * n, *m);
+                    put16(&mut b, 26 + 4 * n, *a);
+                }
+            }
+            Self::DiagTasks(d) => {
+                b[0] = cmd::DIAG;
+                b[1] = Status::Ok as u8;
+                b[2] = DIAG_VERSION;
+                b[3] = 5;
+                for n in 0..TASK_SLOTS {
+                    b[4 + n] = d.code[n];
+                    put16(&mut b, 4 + TASK_SLOTS + 4 * n, d.max_us[n]);
+                    put16(&mut b, 6 + TASK_SLOTS + 4 * n, d.long[n]);
+                }
+            }
             Self::DiagBus(d) => {
                 b[0] = cmd::DIAG;
                 b[1] = Status::Ok as u8;
@@ -1653,6 +1684,21 @@ impl Response {
                         flags: b[7],
                         budget_ma: get16(b, 8),
                         estimate_ma: get16(b, 10),
+                    }),
+                    4 => Self::DiagScan(DiagScan {
+                        scans: get32(b, 4),
+                        uptime_ms: get32(b, 8),
+                        missed_slots: get32(b, 12),
+                        late_starts: get32(b, 16),
+                        period_us: get16(b, 20),
+                        max_late_us: get16(b, 22),
+                        max_us: core::array::from_fn(|n| get16(b, 24 + 4 * n)),
+                        mean_q4: core::array::from_fn(|n| get16(b, 26 + 4 * n)),
+                    }),
+                    5 => Self::DiagTasks(DiagTasks {
+                        code: core::array::from_fn(|n| b[4 + n]),
+                        max_us: core::array::from_fn(|n| get16(b, 4 + TASK_SLOTS + 4 * n)),
+                        long: core::array::from_fn(|n| get16(b, 6 + TASK_SLOTS + 4 * n)),
                     }),
                     _ => return None,
                 }

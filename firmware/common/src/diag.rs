@@ -414,7 +414,7 @@ pub struct DiagLeds {
     /// The longest transfer, microseconds (a 76-LED frame is about 2590 on the wire; the DMA ends about 12 us before
     /// the last bit, which is in the latch).
     pub max_send_us: u32,
-    /// Transfers after which the LED task ran more than [`SLOW_SEND_US`] after the DMA's end: another task held the
+    /// Transfers after which the LED task ran more than [`SLOW_WAKE_US`] after the DMA's end: another task held the
     /// executor. Harmless to the frame (the line is low then, the latch only gets longer). 0 from firmware before it.
     pub slow_wakes: u32,
     /// The longest of those waits, microseconds.
@@ -448,6 +448,118 @@ pub struct DiagPower {
     pub estimate_ma: u16,
 }
 
+/// Phases of one scan loop pass, the index into [`DiagScan::max_us`] and [`DiagScan::mean_q4`].
+pub mod scan_phase {
+    /// The ADC scan (the busy conversion of every key, as `Info`'s measured scan time).
+    pub const ADC: usize = 0;
+    /// From the readings to the keys down: filter, calibration, rapid trigger, steno capture, keymap, knobs, power.
+    pub const ENGINE: usize = 1;
+    /// After the engine: the typer, the reports signalled to USB and the radio.
+    pub const OUTPUT: usize = 2;
+    /// The whole pass, scan start to the last report signalled (the work of one scan; the loop period is at least
+    /// this).
+    pub const WORK: usize = 3;
+    pub const COUNT: usize = 4;
+    /// Short names, in index order, for the host tool.
+    pub const NAMES: [&str; COUNT] = ["adc", "engine", "output", "work"];
+}
+
+/// Page 4: the scan loop's timing (`app/src/main.rs` `scan_task`), since boot.
+///
+/// With `scans` over `uptime_ms` it shows the real scan rate, which [`DiagFaults::late_scans`] alone could not: a loop whose work runs past its period skips
+/// slots without starting late, so `missed_slots` counts those.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiagScan {
+    /// Scan passes run (good readings or not).
+    pub scans: u32,
+    /// Board time when the page was read, milliseconds (wraps).
+    pub uptime_ms: u32,
+    /// Slots of the scan period's grid with no scan: the pass before ran past them (its own work, or another task
+    /// that held the executor). A wired board at 8 kHz should show 0 here.
+    pub missed_slots: u32,
+    /// Scans that began more than half a period after their slot (as `DiagFaults::late_scans`).
+    pub late_starts: u32,
+    /// The scan period in force now, microseconds (125 wired; longer in the wireless power tiers).
+    pub period_us: u16,
+    /// The longest time from a scan's slot to its start, microseconds (saturating).
+    pub max_late_us: u16,
+    /// Per phase ([`scan_phase`]): the longest, microseconds, and the recent mean (an average over the last 64 or so
+    /// passes), in 1/16 microseconds. Cycles converted at the core clock of the moment of the read.
+    pub max_us: [u16; scan_phase::COUNT],
+    pub mean_q4: [u16; scan_phase::COUNT],
+}
+
+impl DiagScan {
+    /// Scans a second over the whole uptime (0 before the first second).
+    pub fn rate_hz(&self) -> u32 {
+        if self.uptime_ms < 1000 {
+            return 0;
+        }
+        (u64::from(self.scans) * 1000 / u64::from(self.uptime_ms)) as u32
+    }
+}
+
+/// The executor tasks [`DiagTasks`] reports, by code (spawn order does not matter). 0: a slot not in use.
+pub mod task {
+    pub const NONE: u8 = 0;
+    pub const USB: u8 = 1;
+    pub const HID: u8 = 2;
+    pub const CONSUMER: u8 = 3;
+    pub const GAMEPAD: u8 = 4;
+    pub const STREAM: u8 = 5;
+    pub const MOUSE: u8 = 6;
+    pub const PLOVER: u8 = 7;
+    pub const VENDOR: u8 = 8;
+    pub const RADIO: u8 = 9;
+    pub const SCAN: u8 = 10;
+    pub const LEDS: u8 = 11;
+    pub const BRAIN: u8 = 12;
+    pub const DFU: u8 = 13;
+    /// The task's name for a code (`?` for one this host does not know).
+    pub const fn name(code: u8) -> &'static str {
+        match code {
+            USB => "usb",
+            HID => "hid",
+            CONSUMER => "consumer",
+            GAMEPAD => "gamepad",
+            STREAM => "stream",
+            MOUSE => "mouse",
+            PLOVER => "plover",
+            VENDOR => "vendor",
+            RADIO => "radio",
+            SCAN => "scan",
+            LEDS => "leds",
+            BRAIN => "brain",
+            DFU => "dfu",
+            NONE => "-",
+            _ => "?",
+        }
+    }
+}
+
+/// Task slots on page 5.
+pub const TASK_SLOTS: usize = 12;
+/// A poll of a task this long or longer counts as long ([`DiagTasks::long`]).
+///
+/// Every task shares one cooperative
+/// executor, so a poll this long can hold the next scan's start back by as much (half the 125 us period is when
+/// a scan counts as late).
+pub const LONG_POLL_US: u32 = 50;
+
+/// Page 5: how long each executor task held the CPU per poll, since boot.
+///
+/// From embassy-executor's trace hooks (`lykboard_board::tasktime`). Interrupts that ran during a poll are counted in it. The scan task's polls are long
+/// by design (the ADC scan is busy-waited); any other task with long polls is what delays the scans.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiagTasks {
+    /// [`task`] code per slot (0: unused).
+    pub code: [u8; TASK_SLOTS],
+    /// The longest poll, microseconds (saturating).
+    pub max_us: [u16; TASK_SLOTS],
+    /// Polls of at least [`LONG_POLL_US`] (saturating).
+    pub long: [u16; TASK_SLOTS],
+}
+
 /// [`DiagPower::flags`].
 pub mod power_flags {
     pub const LOW_CLOCK: u8 = 1 << 0;
@@ -456,9 +568,16 @@ pub mod power_flags {
     pub const LEDS: u8 = 1 << 3;
 }
 
-/// Margin over the wire time before a transfer counts as slow ([`DiagLeds::slow_sends`]), and the wait after it before
-/// a wake-up does ([`DiagLeds::slow_wakes`]), microseconds.
+/// Margin over the wire time before a transfer counts as slow ([`DiagLeds::slow_sends`]), microseconds.
 pub const SLOW_SEND_US: u32 = 50;
+
+/// The wait after an LED transfer's end before the LED task's wake-up counts as late ([`DiagLeds::slow_wakes`]), us.
+///
+/// One scan period plus the send margin. All tasks share one cooperative executor and the scan task
+/// holds it for its ADC scan and its work every period, so a wake-up within a period is the executor working as
+/// designed; firmware before this counted from 50 us, which nearly every frame passed (the transfer's end falls in
+/// a scan pass) though the line was low and nothing was wrong.
+pub const SLOW_WAKE_US: u32 = 125 + SLOW_SEND_US;
 
 /// PHY flag bits of [`DiagBus::phy`].
 pub mod phy {

@@ -8,7 +8,8 @@
 use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
 use embassy_stm32::pac;
 use steno_common::diag::{
-    self, DiagBus, DiagFaults, ResetCause, STACK_PAINT, SelfTest, SelfTestInput, StopReason, sat16,
+    self, DiagBus, DiagFaults, DiagScan, ResetCause, STACK_PAINT, SelfTest, SelfTestInput,
+    StopReason, sat16, scan_phase,
 };
 use steno_common::flash_layout::RESET_CAUSE_ADDR;
 
@@ -16,6 +17,17 @@ use steno_common::flash_layout::RESET_CAUSE_ADDR;
 pub static ADC_TIMEOUTS: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 pub static DMA_RESTARTS: AtomicU32 = AtomicU32::new(0);
 pub static LATE_SCANS: AtomicU32 = AtomicU32::new(0);
+/// The scan loop's timing (`DiagScan`, page 4): passes, slots skipped, the period in force, the longest late start.
+pub static SCANS: AtomicU32 = AtomicU32::new(0);
+pub static MISSED_SLOTS: AtomicU32 = AtomicU32::new(0);
+pub static PERIOD_US: AtomicU32 = AtomicU32::new(0);
+pub static MAX_LATE_US: AtomicU32 = AtomicU32::new(0);
+/// Flash sector erases since boot (`store`): each stalls the CPU for a few hundred ms, so the scan after one is late by
+/// that; its lateness is left out of `MAX_LATE_US` (the saves line has the stall).
+pub static ERASES: AtomicU32 = AtomicU32::new(0);
+/// Per `scan_phase`: the longest, cycles, and an average over about the last 64 passes, cycles x 16.
+static PHASE_MAX: [AtomicU32; scan_phase::COUNT] = [const { AtomicU32::new(0) }; scan_phase::COUNT];
+static PHASE_AVG: [AtomicU32; scan_phase::COUNT] = [const { AtomicU32::new(0) }; scan_phase::COUNT];
 pub static MAX_SCAN_CYCLES: AtomicU32 = AtomicU32::new(0);
 pub static REPORT_DROPS: AtomicU32 = AtomicU32::new(0);
 pub static BUS_RESETS: AtomicU16 = AtomicU16::new(0);
@@ -279,6 +291,41 @@ pub fn bus() -> DiagBus {
         save_last_us: SAVE_LAST_US.load(Relaxed),
         save_max_us: SAVE_MAX_US.load(Relaxed),
         saves: SAVES.load(Relaxed),
+    }
+}
+
+/// One scan pass's phases, cycles (`scan_phase` order). A few adds and shifts: no division in the scan loop.
+#[inline]
+pub fn record_phases(cycles: [u32; scan_phase::COUNT]) {
+    for ((c, max), avg) in cycles.iter().zip(&PHASE_MAX).zip(&PHASE_AVG) {
+        max.fetch_max(*c, Relaxed);
+        // exponential average, 1/64 of the step: x16 so that it keeps a fraction of a cycle's resolution
+        let x = c.saturating_mul(16);
+        let a = avg.load(Relaxed);
+        avg.store(
+            if x >= a {
+                a + ((x - a) >> 6)
+            } else {
+                a - ((a - x) >> 6)
+            },
+            Relaxed,
+        );
+    }
+}
+
+/// The scan timing page. Cycles become microseconds at the core clock now (half of it in the low-power stage).
+pub fn scan() -> DiagScan {
+    let per_us = (lykboard_board::leds::hclk_hz() / 1_000_000).max(1);
+    let sat = |v: u32| v.min(u32::from(u16::MAX)) as u16;
+    DiagScan {
+        scans: SCANS.load(Relaxed),
+        uptime_ms: crate::now_ms(),
+        missed_slots: MISSED_SLOTS.load(Relaxed),
+        late_starts: LATE_SCANS.load(Relaxed),
+        period_us: sat(PERIOD_US.load(Relaxed)),
+        max_late_us: sat(MAX_LATE_US.load(Relaxed)),
+        max_us: core::array::from_fn(|n| sat(PHASE_MAX[n].load(Relaxed) / per_us)),
+        mean_q4: core::array::from_fn(|n| sat(PHASE_AVG[n].load(Relaxed) / per_us)),
     }
 }
 

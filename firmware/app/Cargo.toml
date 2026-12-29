@@ -40,7 +40,7 @@ steno-protocol = { workspace = true }
 steno-poc = { workspace = true, optional = true }
 
 [features]
-default = ["brain", "wireless"]
+default = ["brain", "wireless", "tasktime"]
 # Builds `lykboard-poc`, the one-key proof-of-concept image (see above). Not in any default build.
 poc = ["dep:steno-poc", "lykboard-board/wireless", "dep:radio_link"]
 # The ESP32-S3 brain's SPI link task (rev B). The board works without a brain fitted (steno keys are then plain
@@ -52,6 +52,9 @@ brain = []
 # (`--no-default-features --features brain`); none has been built.
 wireless = ["lykboard-board/wireless", "dep:radio_link", "dep:embedded-io-async"]
 
+# Per-task executor poll times for `Diag` page 5 (`lykboard_board::tasktime`, `lykboard-calib diag`'s "tasks" line): a
+# few cycles per poll. On by default so a late scan's cause shows on the board after one flash.
+tasktime = ["lykboard-board/tasktime"]
 # Lock the scan to the USB start-of-frame (`steno_common::sof`, app/src/sof.rs). Host-simulated only: OFF until the
 # bench shows it helps (`docs/bringup.md` B9a).
 sof_lock = ["lykboard-board/sof"]

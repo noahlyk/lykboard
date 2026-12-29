@@ -25,7 +25,8 @@
 )]
 
 use steno_common::diag::{
-    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, ResetCause, SelfTest, StopReason,
+    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, DiagScan, DiagTasks, ResetCause, SLOW_WAKE_US,
+    SelfTest, StopReason, TASK_SLOTS, scan_phase, task,
 };
 use steno_common::protocol::{PROTOCOL_VERSION, Request, Response, Status, cmd};
 use steno_common::suspend::Policy;
@@ -87,6 +88,58 @@ const fn leds() -> DiagLeds {
     }
 }
 
+const fn scan() -> DiagScan {
+    DiagScan {
+        scans: 8_000_123,
+        uptime_ms: 1_000_456,
+        missed_slots: 70_000,
+        late_starts: 12,
+        period_us: 125,
+        max_late_us: 341,
+        max_us: [77, 310, 40, 430],
+        mean_q4: [67 * 16, 250 * 16 + 3, 20 * 16, 337 * 16],
+    }
+}
+
+fn tasks() -> DiagTasks {
+    let mut t = DiagTasks::default();
+    for n in 0..TASK_SLOTS {
+        t.code[n] = n as u8 + 1;
+        t.max_us[n] = 1000 + n as u16;
+        t.long[n] = u16::MAX - n as u16;
+    }
+    t
+}
+
+#[test]
+fn the_scan_rate_comes_from_the_count_and_the_uptime() {
+    assert_eq!(scan().rate_hz(), 7_996);
+    assert_eq!(DiagScan::default().rate_hz(), 0);
+    let s = DiagScan {
+        scans: 16_905,
+        uptime_ms: 10_000,
+        ..DiagScan::default()
+    };
+    assert_eq!(s.rate_hz(), 1_690);
+}
+
+#[test]
+fn task_codes_have_names() {
+    for c in 1..=task::DFU {
+        assert!(!["?", "-"].contains(&task::name(c)), "{c}");
+    }
+    assert_eq!(task::name(task::NONE), "-");
+    assert_eq!(task::name(200), "?");
+    assert_eq!(scan_phase::NAMES.len(), scan_phase::COUNT);
+}
+
+#[test]
+fn a_late_led_wake_up_is_one_past_a_scan_period() {
+    // the scan task holds the executor for up to a period every period; only a wait past that is the executor's
+    // fault
+    assert_eq!(SLOW_WAKE_US, 175);
+}
+
 #[test]
 fn protocol_is_version_10() {
     assert_eq!(PROTOCOL_VERSION, 10);
@@ -99,6 +152,8 @@ fn diag_requests_round_trip() {
         Request::Diag { page: 1 },
         Request::Diag { page: 2 },
         Request::Diag { page: 3 },
+        Request::Diag { page: 4 },
+        Request::Diag { page: 5 },
         Request::SuspendPolicy { policy: None },
         Request::SuspendPolicy {
             policy: Some(Policy::KeepSensors),
@@ -111,7 +166,7 @@ fn diag_requests_round_trip() {
     }
     assert_eq!(Request::Diag { page: 0 }.encode()[0], cmd::DIAG);
     let mut b = Request::Diag { page: 0 }.encode();
-    b[1] = 4;
+    b[1] = 6;
     assert_eq!(Request::decode_checked(&b), Err(Status::BadArgument));
     let mut b = Request::SuspendPolicy { policy: None }.encode();
     b[1] = 7;
@@ -141,6 +196,12 @@ fn diag_pages_round_trip_exactly() {
     });
     assert_eq!(Response::decode(cmd::DIAG, &p.encode()), Some(p));
     assert_eq!(p.encode()[3], 3);
+    let s = Response::DiagScan(scan());
+    assert_eq!(Response::decode(cmd::DIAG, &s.encode()), Some(s));
+    assert_eq!(s.encode()[3], 4);
+    let t = Response::DiagTasks(tasks());
+    assert_eq!(Response::decode(cmd::DIAG, &t.encode()), Some(t));
+    assert_eq!(t.encode()[3], 5);
     // the stop's detail byte (a brown-out with the LEDs at 118 mA)
     let mut d = faults();
     d.stop = StopReason(StopReason::BROWN_OUT);
@@ -212,6 +273,10 @@ fn pages_fit_in_the_report_with_room_to_grow() {
     assert!(b[45..].iter().all(|&x| x == 0));
     let b = Response::DiagLeds(leds()).encode();
     assert!(b[44..].iter().all(|&x| x == 0));
+    // page 4 ends at 40; page 5 fills the report (12 task slots)
+    let b = Response::DiagScan(scan()).encode();
+    assert!(b[40..].iter().all(|&x| x == 0));
+    assert_eq!(Response::DiagTasks(tasks()).encode().len(), 64);
 }
 
 #[test]

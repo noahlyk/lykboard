@@ -14,10 +14,14 @@ embassy-usb-driver = { workspace = true }
 embassy-usb-synopsys-otg = { workspace = true }
 cortex-m = { workspace = true }
 critical-section = { workspace = true }
+embassy-executor = { workspace = true, optional = true }
 
 [features]
 # The wireless board (rev C): radio, sensor power gating, battery. Off for the wired board.
 wireless = ["dep:radio_link"]
+# Per-task poll times (`tasktime`, `Diag` page 5): the executor's trace hooks. The app turns it on (default feature
+# `tasktime`); a build of the app and the bootloader together gives the bootloader the hooks too, which do nothing there.
+tasktime = ["dep:embassy-executor", "embassy-executor/trace"]
 # Stamp every USB start-of-frame with the cycle counter in the OTG interrupt (`sof_latest`), for the app's `sof_lock`.
 # Costs one short interrupt every 125 us; off by default.
 sof = []

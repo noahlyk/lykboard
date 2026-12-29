@@ -11,6 +11,7 @@
 //! - `watchdog`: the independent watchdog and the crash counter.
 //! - `swd` (feature `wireless`): the SWD port to the radio module, for flashing it from the F723.
 //! - `wireless` (feature `wireless`): the wireless revision's pins, ADC extras, backup word and Stop mode.
+//! - `tasktime` (feature `tasktime`): per-task executor poll times (the executor's trace hooks).
 
 #![no_std]
 // Same pedantic opt-outs as common/src/lib.rs.
@@ -48,6 +49,8 @@ pub mod pins;
 pub mod pvd;
 #[cfg(feature = "wireless")]
 pub mod swd;
+#[cfg(feature = "tasktime")]
+pub mod tasktime;
 pub mod usb;
 pub mod watchdog;
 #[cfg(feature = "wireless")]

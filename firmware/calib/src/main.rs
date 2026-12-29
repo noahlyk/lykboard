@@ -824,6 +824,22 @@ impl Board {
         }
     }
 
+    /// The scan loop's timing page; `None` from a firmware without it (before 2026-12-29).
+    fn diag_scan(&self) -> Option<steno_common::diag::DiagScan> {
+        match self.call(Request::Diag { page: 4 }) {
+            Ok(Response::DiagScan(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The executor tasks' page; `None` from a firmware without it.
+    fn diag_tasks(&self) -> Option<steno_common::diag::DiagTasks> {
+        match self.call(Request::Diag { page: 5 }) {
+            Ok(Response::DiagTasks(t)) => Some(t),
+            _ => None,
+        }
+    }
+
     fn progress(&self) -> Result<protocol::Progress, String> {
         match self.call(Request::CalProgress)? {
             Response::Progress(p) => Ok(p),
@@ -993,7 +1009,7 @@ fn format_diag(f: &steno_common::diag::DiagFaults, u: &steno_common::diag::DiagB
 }
 
 /// The LED page of the fault report as text.
-fn format_diag_leds(l: &steno_common::diag::DiagLeds) -> String {
+fn format_diag_leds(l: &steno_common::diag::DiagLeds, wake_us: u32) -> String {
     use steno_leds::power::BURST_NC;
     let mut s = String::new();
     let _ = writeln!(
@@ -1015,9 +1031,7 @@ fn format_diag_leds(l: &steno_common::diag::DiagLeds) -> String {
         let _ = writeln!(
             s,
             "              task wake-up after the DMA: late {} (over {} us)  longest {} us  (line low then: harmless)",
-            l.slow_wakes,
-            steno_common::diag::SLOW_SEND_US,
-            l.max_wake_us
+            l.slow_wakes, wake_us, l.max_wake_us
         );
     }
     let _ = writeln!(
@@ -1034,6 +1048,73 @@ fn format_diag_leds(l: &steno_common::diag::DiagLeds) -> String {
 }
 
 /// The USB power page of the fault report as text.
+/// The scan loop's timing page as text.
+fn format_diag_scan(d: &steno_common::diag::DiagScan) -> String {
+    use steno_common::diag::scan_phase;
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "scan loop     {} scans/s over {} s (period {} us)  missed slots {}  late starts {} (longest {} us late)   (missed 0 when on time)",
+        d.rate_hz(),
+        d.uptime_ms / 1000,
+        d.period_us,
+        d.missed_slots,
+        d.late_starts,
+        d.max_late_us
+    );
+    let phases: Vec<String> = (0..scan_phase::COUNT)
+        .map(|n| {
+            format!(
+                "{} {} / {:.1}",
+                scan_phase::NAMES[n],
+                d.max_us[n],
+                f64::from(d.mean_q4[n]) / 16.0
+            )
+        })
+        .collect();
+    let _ = writeln!(
+        s,
+        "              per pass, longest / mean us: {}",
+        phases.join("  ")
+    );
+    s
+}
+
+/// The executor tasks' page as text: the tasks by their longest poll.
+fn format_diag_tasks(t: &steno_common::diag::DiagTasks) -> String {
+    use steno_common::diag::{LONG_POLL_US, TASK_SLOTS, task};
+    let mut slots: Vec<usize> = (0..TASK_SLOTS)
+        .filter(|&n| t.code[n] != task::NONE)
+        .collect();
+    slots.sort_by_key(|&n| core::cmp::Reverse(t.max_us[n]));
+    let list: Vec<String> = slots
+        .iter()
+        .map(|&n| {
+            let sat = |v: u16| {
+                if v == u16::MAX {
+                    format!("{v}+")
+                } else {
+                    v.to_string()
+                }
+            };
+            format!(
+                "{} {} ({})",
+                task::name(t.code[n]),
+                sat(t.max_us[n]),
+                sat(t.long[n])
+            )
+        })
+        .collect();
+    format!(
+        "tasks         longest poll us (polls of {LONG_POLL_US} us or more): {}\n",
+        if list.is_empty() {
+            "not measured".to_owned()
+        } else {
+            list.join("  ")
+        }
+    )
+}
+
 fn format_diag_power(p: steno_common::diag::DiagPower) -> String {
     use steno_common::diag::power_flags as f;
     let phase = match p.phase {
@@ -1787,11 +1868,25 @@ fn run(cmd_: Command) -> Result<(), String> {
         Command::Diag => match b.diag() {
             Some((f, u)) => {
                 print!("{}", format_diag(&f, &u));
+                let scan = b.diag_scan();
                 if let Some(l) = b.diag_leds() {
-                    print!("{}", format_diag_leds(&l));
+                    // the firmware that has the scan page counts a late LED wake-up from `SLOW_WAKE_US`; older ones
+                    // from `SLOW_SEND_US`
+                    let wake = if scan.is_some() {
+                        steno_common::diag::SLOW_WAKE_US
+                    } else {
+                        steno_common::diag::SLOW_SEND_US
+                    };
+                    print!("{}", format_diag_leds(&l, wake));
                 }
                 if let Some(p) = b.diag_power() {
                     print!("{}", format_diag_power(p));
+                }
+                if let Some(s) = scan {
+                    print!("{}", format_diag_scan(&s));
+                }
+                if let Some(t) = b.diag_tasks() {
+                    print!("{}", format_diag_tasks(&t));
                 }
             }
             None => {
@@ -2735,31 +2830,71 @@ mod tests {
             ..bo
         };
         assert!(format_diag(&bo_dark, &u).contains("LED supply off then"));
-        let l = format_diag_leds(&steno_common::diag::DiagLeds {
-            frames: 9000,
-            slow_sends: 2,
-            max_send_us: 2650,
-            power_ons: 1,
-            max_ma: 118,
-            max_burst_nc: 20_650,
-            capped: 300,
-            burst_capped: 4,
-            ..Default::default()
-        });
+        let l = format_diag_leds(
+            &steno_common::diag::DiagLeds {
+                frames: 9000,
+                slow_sends: 2,
+                max_send_us: 2650,
+                power_ons: 1,
+                max_ma: 118,
+                max_burst_nc: 20_650,
+                capped: 300,
+                burst_capped: 4,
+                ..Default::default()
+            },
+            steno_common::diag::SLOW_WAKE_US,
+        );
         assert!(
             l.contains("frames 9000  send errors 0  slow sends 2"),
             "{l}"
         );
         assert!(l.contains("not measured by this firmware"), "{l}");
-        let w = format_diag_leds(&steno_common::diag::DiagLeds {
+        let leds = steno_common::diag::DiagLeds {
             frames: 9000,
             slow_wakes: 1700,
             max_wake_us: 938,
             ..Default::default()
-        });
+        };
+        let w = format_diag_leds(&leds, steno_common::diag::SLOW_SEND_US);
         assert!(
             w.contains("task wake-up after the DMA: late 1700 (over 50 us)  longest 938 us"),
             "{w}"
+        );
+        let w = format_diag_leds(&leds, steno_common::diag::SLOW_WAKE_US);
+        assert!(w.contains("late 1700 (over 175 us)"), "{w}");
+        // the scan loop and the tasks
+        let sc = format_diag_scan(&steno_common::diag::DiagScan {
+            scans: 16_905,
+            uptime_ms: 10_000,
+            missed_slots: 69_140,
+            late_starts: 1_151,
+            period_us: 125,
+            max_late_us: 341,
+            max_us: [77, 400, 60, 430],
+            mean_q4: [67 * 16, 300 * 16 + 8, 26 * 16, 393 * 16],
+        });
+        assert!(
+            sc.contains("1690 scans/s over 10 s (period 125 us)  missed slots 69140  late starts 1151 (longest 341 us late)"),
+            "{sc}"
+        );
+        assert!(
+            sc.contains("adc 77 / 67.0  engine 400 / 300.5  output 60 / 26.0  work 430 / 393.0"),
+            "{sc}"
+        );
+        let mut tk = steno_common::diag::DiagTasks::default();
+        tk.code[0] = steno_common::diag::task::SCAN;
+        tk.max_us[0] = 430;
+        tk.long[0] = u16::MAX;
+        tk.code[3] = steno_common::diag::task::VENDOR;
+        tk.max_us[3] = 520;
+        tk.long[3] = 3;
+        let tt = format_diag_tasks(&tk);
+        assert!(
+            tt.contains("(polls of 50 us or more): vendor 520 (3)  scan 430 (65535+)\n"),
+            "{tt}"
+        );
+        assert!(
+            format_diag_tasks(&steno_common::diag::DiagTasks::default()).contains("not measured")
         );
         assert!(l.contains("worst frame 118 mA est.  worst burst 20.6 uC (limit 28.0)  capped 300 (by the burst 4)"), "{l}");
         // a plain plug-in on the F723 sets the brown-out flag too: not flagged

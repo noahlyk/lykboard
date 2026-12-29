@@ -32,6 +32,8 @@ impl store::Flash for Store {
         let o = start - FLASH_BASE;
         // The CPU stalls through the erase: give the watchdog its whole period for it
         lykboard_board::watchdog::pet();
+        // the scan that comes after it is late by the erase, which the scan timing counts apart (`diag::ERASES`)
+        crate::diag::ERASES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         self.flash
             .blocking_erase(o, o + size)
             .map_err(|_| FlashFault)

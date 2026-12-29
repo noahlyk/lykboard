@@ -29,7 +29,7 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use lykboard_board::leds::Leds;
 use steno_common::calib::{KeyCalibration, Phase};
-use steno_common::diag::{DiagLeds, SLOW_SEND_US, StopReason, sat16};
+use steno_common::diag::{DiagLeds, SLOW_SEND_US, SLOW_WAKE_US, StopReason, sat16};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::ledmap::{LED_COUNT, mask_by_led};
 use steno_common::ledsvc::{KeyboardState, LedService, Roles, roles};
@@ -548,7 +548,7 @@ async fn send(
         SLOW_SENDS.fetch_add(1, Ordering::Relaxed);
     }
     MAX_WAKE_US.fetch_max(wake, Ordering::Relaxed);
-    if wake > SLOW_SEND_US {
+    if wake > SLOW_WAKE_US {
         SLOW_WAKES.fetch_add(1, Ordering::Relaxed);
     }
     if r.is_err() {

@@ -982,6 +982,7 @@ version = "0.1.0"
 dependencies = [
  "cortex-m",
  "critical-section",
+ "embassy-executor",
  "embassy-stm32",
  "embassy-usb-driver",
  "embassy-usb-synopsys-otg",

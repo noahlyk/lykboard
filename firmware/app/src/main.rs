@@ -94,6 +94,7 @@ use steno_common::calib::{
 };
 use steno_common::crash::HEALTHY_MS;
 use steno_common::debug::DebugState;
+use steno_common::diag::task;
 use steno_common::extras::WasdMode;
 use steno_common::fnlight::{self, FnLight};
 use steno_common::frontend::Frontend;
@@ -287,6 +288,15 @@ unsafe fn HardFault(_: &cortex_m_rt::ExceptionFrame) -> ! {
     watchdog::crash_reset(steno_common::diag::StopReason::FAULT)
 }
 
+/// Spawns a task named for the poll times (`Diag` page 5, `lykboard_board::tasktime`).
+fn spawn_named<S>(spawner: Spawner, code: u8, token: embassy_executor::SpawnToken<S>) {
+    #[cfg(feature = "tasktime")]
+    lykboard_board::tasktime::name(token.id(), code);
+    #[cfg(not(feature = "tasktime"))]
+    let _ = code;
+    spawner.spawn(token);
+}
+
 fn push_event(e: Event) {
     let _ = EVENTS.try_send(e);
 }
@@ -349,6 +359,8 @@ async fn main(spawner: Spawner) {
     let mut cp = cortex_m::Peripherals::take().expect("core peripherals");
     cp.DCB.enable_trace();
     cp.DWT.enable_cycle_counter();
+    #[cfg(feature = "tasktime")]
+    lykboard_board::tasktime::set_clock(clocks::SYSCLK_HZ);
     // embassy sets the flash wait states for 216 MHz but enables neither cache: without the instruction cache every
     // instruction fetch from flash (AXIM) pays about 8 cycles. Flash holds code only here (the data pages are read
     // through the plain bus), so the instruction cache cannot go stale; the data cache stays off for the same
@@ -471,12 +483,16 @@ async fn main(spawner: Spawner) {
             wireless::uart_config(),
         )
         .expect("UART8 at 1 Mbaud");
-        spawner.spawn(wireless::radio_task(uart).unwrap());
+        spawn_named(spawner, task::RADIO, wireless::radio_task(uart).unwrap());
     }
     #[cfg(feature = "wireless")]
-    spawner.spawn(scan_task(scanner, wireless::Rig::new(usb_up)).unwrap());
+    spawn_named(
+        spawner,
+        task::SCAN,
+        scan_task(scanner, wireless::Rig::new(usb_up)).unwrap(),
+    );
     #[cfg(not(feature = "wireless"))]
-    spawner.spawn(scan_task(scanner).unwrap());
+    spawn_named(spawner, task::SCAN, scan_task(scanner).unwrap());
     {
         let spi = embassy_stm32::spi::Spi::new_txonly_nosck(
             led_spi,
@@ -485,7 +501,11 @@ async fn main(spawner: Spawner) {
             LedIrqs,
             lykboard_board::leds::spi_config(),
         );
-        spawner.spawn(leds::led_task(lykboard_board::leds::Leds::new(spi, led_en)).unwrap());
+        spawn_named(
+            spawner,
+            task::LEDS,
+            leds::led_task(lykboard_board::leds::Leds::new(spi, led_en)).unwrap(),
+        );
     }
     #[cfg(feature = "brain")]
     {
@@ -541,7 +561,11 @@ async fn main(spawner: Spawner) {
             uart_rx: ring,
         } = steno::brain_bufs();
         let uart_rx = uart_rx.into_ring_buffered(ring);
-        spawner.spawn(steno::brain_task(link, uart_tx, uart_rx, tx, rx, out).unwrap());
+        spawn_named(
+            spawner,
+            task::BRAIN,
+            steno::brain_task(link, uart_tx, uart_rx, tx, rx, out).unwrap(),
+        );
     }
 }
 
@@ -709,14 +733,15 @@ fn start_usb(
     let usb = builder.build();
     USB_TASKS.store(true, Ordering::Relaxed);
 
-    spawner.spawn(usb_task(usb).unwrap());
-    spawner.spawn(hid_task(kb).unwrap());
-    spawner.spawn(consumer_task(consumer).unwrap());
-    spawner.spawn(gamepad_task(pad).unwrap());
-    spawner.spawn(stream_task(depth_stream).unwrap());
-    spawner.spawn(mouse_task(mouse).unwrap());
-    spawner.spawn(plover_task(plover_hid).unwrap());
-    spawner.spawn(vendor_task(vendor, store).unwrap());
+    spawn_named(spawner, task::USB, usb_task(usb).unwrap());
+    spawn_named(spawner, task::HID, hid_task(kb).unwrap());
+    spawn_named(spawner, task::CONSUMER, consumer_task(consumer).unwrap());
+    spawn_named(spawner, task::GAMEPAD, gamepad_task(pad).unwrap());
+    spawn_named(spawner, task::STREAM, stream_task(depth_stream).unwrap());
+    spawn_named(spawner, task::MOUSE, mouse_task(mouse).unwrap());
+    spawn_named(spawner, task::PLOVER, plover_task(plover_hid).unwrap());
+    spawn_named(spawner, task::VENDOR, vendor_task(vendor, store).unwrap());
+    // not named: it waits for a DETACH and never polls long (12 named slots, `steno_common::diag::TASK_SLOTS`)
     spawner.spawn(dfu_task().unwrap());
 }
 
@@ -996,7 +1021,15 @@ async fn scan_task(
     loop {
         #[cfg(feature = "wireless")]
         let period = rig.period_us();
+        let prev = deadline;
         deadline = health.next_deadline(deadline, Instant::now().as_micros(), period);
+        // the slots of the grid the last pass ran past (its work, or another task holding the executor)
+        let missed = health.missed_slots(prev, deadline, period);
+        if missed != 0 {
+            diag::MISSED_SLOTS.fetch_add(missed as u32, Ordering::Relaxed);
+        }
+        diag::PERIOD_US.store(period as u32, Ordering::Relaxed);
+        let erases = diag::ERASES.load(Ordering::Relaxed);
         #[cfg(not(feature = "wireless"))]
         {
             // `sof_lock` (off by default): the scan time comes from the SOF phase controller, unless scans keep failing
@@ -1026,9 +1059,20 @@ async fn scan_task(
         }
         // a scan that begins more than half a period late (a long flash erase, a stalled task)
         #[cfg(not(feature = "sof_lock"))]
-        if Instant::now().as_micros().saturating_sub(deadline) > period / 2 {
-            diag::LATE_SCANS.fetch_add(1, Ordering::Relaxed);
+        {
+            let late = Instant::now().as_micros().saturating_sub(deadline);
+            if late > period / 2 {
+                diag::LATE_SCANS.fetch_add(1, Ordering::Relaxed);
+            }
+            // a flash erase during the wait stalls everything; the saves line shows that
+            if diag::ERASES.load(Ordering::Relaxed) == erases {
+                diag::MAX_LATE_US
+                    .fetch_max(late.min(u64::from(u32::MAX)) as u32, Ordering::Relaxed);
+            }
         }
+        #[cfg(feature = "sof_lock")]
+        let _ = erases;
+        diag::SCANS.fetch_add(1, Ordering::Relaxed);
         watchdog::pet();
         if !healthy && now_ms() >= HEALTHY_MS {
             healthy = true;
@@ -1043,6 +1087,7 @@ async fn scan_task(
                 .scan(&mut grid)
                 .map(|()| keys_from_grid(&grid, CROSSTALK_K_Q16, &mut keys))
         };
+        let t_adc = cortex_m::peripheral::DWT::cycle_count();
         // the ADCs are done: a `gapped` LED frame may start now
         leds::scan_finished();
         if let Err(e) = scanned {
@@ -1344,6 +1389,7 @@ async fn scan_task(
                 gesture_keys,
             )
         });
+        let t_engine = cortex_m::peripheral::DWT::cycle_count();
         if let Some(f) = frame {
             STREAM.signal(f);
         }
@@ -1435,6 +1481,13 @@ async fn scan_task(
             WAKE.signal(());
         }
         last = r;
+        let t_end = cortex_m::peripheral::DWT::cycle_count();
+        diag::record_phases([
+            t_adc.wrapping_sub(t0),
+            t_engine.wrapping_sub(t_adc),
+            t_end.wrapping_sub(t_engine),
+            t_end.wrapping_sub(t0),
+        ]);
     }
 }
 
@@ -1676,6 +1729,13 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 1 => Response::DiagBus(diag::bus()),
                 #[cfg(feature = "wireless")]
                 3 => Response::DiagPower(wireless::diag_power()),
+                4 => Response::DiagScan(diag::scan()),
+                #[cfg(feature = "tasktime")]
+                5 => Response::DiagTasks(lykboard_board::tasktime::snapshot(
+                    lykboard_board::leds::hclk_hz(),
+                )),
+                #[cfg(not(feature = "tasktime"))]
+                5 => ack(cmd::DIAG, Status::BadArgument, 5),
                 _ => Response::DiagLeds(leds::diag()),
             };
         }
