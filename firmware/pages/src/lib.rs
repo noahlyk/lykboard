@@ -608,6 +608,9 @@ pub trait Column<T>: Copy {
     fn get(&self, i: usize) -> T;
     /// The values `r`. Panics when `r` is not within the column.
     fn slice(&self, r: Range<usize>) -> Self;
+    /// The values `r` as a plain slice when the column is in memory, `None` when it is read through pages: a loop
+    /// over a slice asks nothing of the column per value. Panics when `r` is not within the column.
+    fn mem(&self, r: Range<usize>) -> Option<&[T]>;
     fn iter(&self) -> Self::Iter;
     /// As `slice::binary_search`.
     fn binary_search(&self, x: &T) -> Result<usize, usize>
@@ -642,6 +645,10 @@ impl<'a, T: bytemuck::Pod> Column<T> for Slice<'a, T> {
         Slice(&self.0[r])
     }
     #[inline(always)]
+    fn mem(&self, r: Range<usize>) -> Option<&[T]> {
+        Some(&self.0[r])
+    }
+    #[inline(always)]
     fn iter(&self) -> Self::Iter {
         self.0.iter().copied()
     }
@@ -667,6 +674,13 @@ impl<'a, T: bytemuck::Pod> Column<T> for Col<'a, T> {
     #[inline]
     fn slice(&self, r: Range<usize>) -> Self {
         Col::slice(self, r)
+    }
+    #[inline(always)]
+    fn mem(&self, r: Range<usize>) -> Option<&[T]> {
+        match self {
+            Col::Mem(s) => Some(&s[r]),
+            Col::Paged { .. } => None,
+        }
     }
     #[inline]
     fn iter(&self) -> Self::Iter {

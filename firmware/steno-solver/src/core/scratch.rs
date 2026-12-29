@@ -46,30 +46,41 @@ impl Memo {
     }
 }
 
-/// Where each node of the beam being built is in its list of positions: one word an entry, the node in bits 0-23,
-/// the beam's stamp (never 0) in bits 24-39 and the index in bits 40-63, so a probe reads eight bytes and the table
-/// of a usual beam (4096 entries, 32 KB) stays in the brain's internal RAM ([`Scratch::reserve`]).
+/// Where each node of the beam being built is in its list of positions: two words an entry, the node in bits 0-23
+/// of the first with the beam's stamp (never 0) above it, the index in the second, so a probe is one word read and
+/// compared on a 32-bit core, and the table of a usual beam (4096 entries, 32 KB) stays in the brain's internal RAM
+/// ([`Scratch::reserve`]).
 ///
 /// The table has a home of [`START`] entries, enough for a beam of half as many positions, and a wide one for the beam
 /// that outgrows it: the next beam starts in the home again. One table that only grew ended up, after the first wide
 /// beam, as a quarter megabyte in the PSRAM that every later probe went out to.
+///
+/// A stamp is eight bits: the home's counts the beams and the home is wiped when it comes round (32 KB of internal
+/// RAM every 255 beams); the wide table has its own, which counts the beams that went wide, so the quarter megabyte is
+/// wiped every 255 of those and not every 255 beams.
 pub struct SlotMap {
-    entries: Vec<u64>,
-    /// The table of a beam that outgrew [`Self::entries`] (empty until one does)
-    wide: Vec<u64>,
-    /// The current beam is in [`Self::wide`]
+    /// The table the beam being built is in: the home, or the wide one
+    entries: Vec<[u32; 2]>,
+    /// The other one (the wide one, empty until a beam goes wide; the home while a beam is in the wide one)
+    other: Vec<[u32; 2]>,
+    /// The current beam is in the wide table
     in_wide: bool,
-    /// Entries of the current stamp, and that stamp
+    /// Entries of the current beam, and how many its table takes before it must grow (half its size)
     used: usize,
-    stamp: u16,
+    room: usize,
+    /// The current beam's stamp in its table, in an entry's stamp bits; the home's and the wide table's last
+    stamp: u32,
+    home_stamp: u32,
+    wide_stamp: u32,
 }
 
 /// The first size; it doubles while more than half full.
 const START: usize = 1 << 12;
-/// An entry's node and index are 24 bits each: the trie's size is checked at open ([`super::flat`]), and a beam of
-/// 16 million positions does not exist.
+/// An entry's node is 24 bits: the trie's size is checked at open ([`super::flat`]).
 pub(crate) const NODE_BITS: u32 = 24;
-const LOW: u64 = (1 << NODE_BITS) - 1;
+const LOW: u32 = (1 << NODE_BITS) - 1;
+/// The stamps after the last: the next one starts over, the table wiped.
+const STAMPS: u32 = 1 << (32 - NODE_BITS);
 
 #[inline]
 fn spot(node: u32, mask: usize) -> usize {
@@ -80,62 +91,65 @@ fn spot(node: u32, mask: usize) -> usize {
 impl SlotMap {
     pub fn new(_nodes: usize) -> Self {
         Self {
-            entries: vec![0; START],
-            wide: Vec::new(),
+            entries: vec![[0; 2]; START],
+            other: Vec::new(),
             in_wide: false,
             used: 0,
+            room: START / 2,
             stamp: 0,
+            home_stamp: 0,
+            wide_stamp: 0,
         }
     }
 
-    /// Forget every entry (the stamp wrapped).
-    pub fn reset(&mut self) {
-        self.entries.fill(0);
-        self.wide.fill(0);
+    /// A new beam: nothing is in it, and it starts in the home table.
+    #[inline]
+    pub fn begin(&mut self) {
+        if self.in_wide {
+            core::mem::swap(&mut self.entries, &mut self.other);
+            self.in_wide = false;
+            self.room = self.entries.len() / 2;
+        }
+        self.home_stamp += 1;
+        if self.home_stamp == STAMPS {
+            self.entries.fill([0; 2]);
+            self.home_stamp = 1;
+        }
+        self.stamp = self.home_stamp << NODE_BITS;
         self.used = 0;
-        self.in_wide = false;
     }
 
     /// Where the home table lies (for the brain's status: is it in internal RAM?).
     pub fn home(&self) -> usize {
-        self.entries.as_ptr() as usize
+        if self.in_wide {
+            self.other.as_ptr() as usize
+        } else {
+            self.entries.as_ptr() as usize
+        }
     }
 
-    /// `node`'s place in the beam of `stamp` (not 0): `(its index, false)` when it is there, else it is put at `at`
-    /// and `(at, true)`.
-    #[inline]
-    pub fn find_or_insert(&mut self, node: u32, stamp: u16, at: u32) -> (u32, bool) {
-        if stamp != self.stamp {
-            self.stamp = stamp;
-            self.used = 0;
-            // A new beam starts in the home table
-            self.in_wide = false;
-        }
-        let size = if self.in_wide {
-            self.wide.len()
-        } else {
-            self.entries.len()
-        };
-        if 2 * (self.used + 1) > size {
+    /// `node`'s place in the beam being built ([`Self::begin`]): `(its index, false)` when it is there, else it is
+    /// put at `at` and `(at, true)`.
+    // Part of the beam's inner loops: left to the compiler it stays a call there, 4 % more instructions a stroke
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    pub fn find_or_insert(&mut self, node: u32, at: u32) -> (u32, bool) {
+        if self.used >= self.room {
             self.grow();
         }
-        let entries = if self.in_wide {
-            &mut self.wide
-        } else {
-            &mut self.entries
-        };
-        let mask = entries.len() - 1;
-        let key = u64::from(node) | u64::from(stamp) << NODE_BITS;
+        let stamp = self.stamp;
+        let key = node | stamp;
+        let mask = self.entries.len() - 1;
         let mut i = spot(node, mask);
         loop {
-            let e = entries[i];
-            if (e >> NODE_BITS) as u16 != stamp {
-                entries[i] = key | u64::from(at) << (NODE_BITS + 16);
+            let e = &mut self.entries[i];
+            if e[0] == key {
+                return (e[1], false);
+            }
+            if e[0] & !LOW != stamp {
+                *e = [key, at];
                 self.used += 1;
                 return (at, true);
-            }
-            if e & (LOW | 0xFFFF << NODE_BITS) == key {
-                return ((e >> (NODE_BITS + 16)) as u32, false);
             }
             i = (i + 1) & mask;
         }
@@ -146,31 +160,41 @@ impl SlotMap {
     #[cold]
     #[inline(never)]
     fn grow(&mut self) {
-        let (from, size) = if self.in_wide {
-            let size = 2 * self.wide.len();
-            (core::mem::take(&mut self.wide), size)
+        let from_stamp = self.stamp;
+        let (from, mut wide) = if self.in_wide {
+            // Twice the wide table, new and empty: any stamp is new in it
+            let size = 2 * self.entries.len();
+            (core::mem::take(&mut self.entries), vec![[0u32; 2]; size])
         } else {
-            let size = (2 * self.entries.len()).max(self.wide.len());
-            // What the wide table holds is of older beams (a stamp is not used twice between two resets)
-            (Vec::new(), size)
+            let size = (2 * self.entries.len()).max(self.other.len());
+            let mut wide = core::mem::take(&mut self.other);
+            self.wide_stamp += 1;
+            if wide.len() != size {
+                wide = vec![[0; 2]; size];
+                self.wide_stamp = 1;
+            } else if self.wide_stamp == STAMPS {
+                wide.fill([0; 2]);
+                self.wide_stamp = 1;
+            }
+            (core::mem::take(&mut self.entries), wide)
         };
-        if self.wide.len() != size {
-            self.wide = vec![0; size];
-        }
-        let mask = size - 1;
-        let stamp = self.stamp;
-        let old: &[u64] = if self.in_wide { &from } else { &self.entries };
-        for &e in old
-            .iter()
-            .filter(|&&e| (e >> NODE_BITS) as u16 == stamp && stamp != 0)
-        {
-            let mut i = spot((e & LOW) as u32, mask);
-            while (self.wide[i] >> NODE_BITS) as u16 == stamp {
+        let stamp = self.wide_stamp << NODE_BITS;
+        let mask = wide.len() - 1;
+        for e in from.iter().filter(|e| e[0] & !LOW == from_stamp) {
+            let mut i = spot(e[0] & LOW, mask);
+            while wide[i][0] & !LOW == stamp {
                 i = (i + 1) & mask;
             }
-            self.wide[i] = e;
+            wide[i] = [(e[0] & LOW) | stamp, e[1]];
+        }
+        self.room = wide.len() / 2;
+        self.entries = wide;
+        if !self.in_wide {
+            // The home waits for the next beam
+            self.other = from;
         }
         self.in_wide = true;
+        self.stamp = stamp;
     }
 }
 
@@ -207,7 +231,9 @@ impl Spill {
         self.list.clear();
     }
 
-    #[inline]
+    // Part of the beam's inner loops: left to the compiler it stays a call there, 4 % more instructions a stroke
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub fn push(&mut self, s: St) {
         if self.list.len() == self.list.capacity() {
             self.outgrown(1);
@@ -465,7 +491,7 @@ impl<'a, S: steno_pages::Store<'a>> Model<'a, S> {
 
 #[cfg(test)]
 mod tests {
-    use super::{START, SlotMap, Spill, St};
+    use super::{STAMPS, START, SlotMap, Spill, St};
 
     fn at(node: u32) -> St {
         St {
@@ -484,31 +510,63 @@ mod tests {
         let mut m = SlotMap::new(0);
         let home = m.home();
         // A long beam: every node found again where it was put
+        m.begin();
         for i in 0..3000u32 {
-            assert_eq!(m.find_or_insert(7 * i + 1, 1, i), (i, true));
+            assert_eq!(m.find_or_insert(7 * i + 1, i), (i, true));
         }
         for i in 0..3000u32 {
-            assert_eq!(m.find_or_insert(7 * i + 1, 1, 9_999), (i, false));
+            assert_eq!(m.find_or_insert(7 * i + 1, 9_999), (i, false));
         }
         assert!(m.in_wide);
         // The next beam is in the home table, which is where and as long as it was, and sees nothing of the last
-        assert_eq!(m.find_or_insert(8, 2, 0), (0, true));
-        assert_eq!(m.find_or_insert(8, 2, 5), (0, false));
+        m.begin();
+        assert_eq!(m.find_or_insert(8, 0), (0, true));
+        assert_eq!(m.find_or_insert(8, 5), (0, false));
         assert!(!m.in_wide);
         assert_eq!((m.home(), m.entries.len()), (home, START));
         // A longer one still: the wide table again, twice over, none of the first beam's entries in the way
+        m.begin();
         for i in 0..9000u32 {
-            assert_eq!(m.find_or_insert(7 * i + 1, 3, i + 10), (i + 10, true));
+            assert_eq!(m.find_or_insert(7 * i + 1, i + 10), (i + 10, true));
         }
         for i in 0..9000u32 {
-            assert_eq!(m.find_or_insert(7 * i + 1, 3, 0), (i + 10, false));
+            assert_eq!(m.find_or_insert(7 * i + 1, 0), (i + 10, false));
         }
-        // After a reset (the stamps start over) nothing is left anywhere
-        m.reset();
-        for i in 0..3000u32 {
-            assert_eq!(m.find_or_insert(7 * i + 1, 1, i), (i, true));
-        }
+        m.begin();
         assert_eq!(m.home(), home);
+    }
+
+    #[test]
+    fn stamps_come_round_in_both_tables_and_no_older_beam_is_seen() {
+        // More beams than there are stamps, every fifth of them wide (so the wide table's stamps come round too,
+        // more slowly): each beam finds exactly what it put in, where it put it, whatever the beams before left
+        let mut m = SlotMap::new(0);
+        let home = m.home();
+        for beam in 0..3 * 5 * STAMPS {
+            m.begin();
+            let n = if beam % 5 == 0 {
+                2500 + beam % 7
+            } else {
+                40 + beam % 300
+            };
+            let node = |i: u32| (i * 13 + beam * 3) & 0xFF_FFFF;
+            for i in 0..n {
+                assert_eq!(
+                    m.find_or_insert(node(i), i + beam),
+                    (i + beam, true),
+                    "beam {beam}"
+                );
+            }
+            for i in 0..n {
+                assert_eq!(
+                    m.find_or_insert(node(i), 0),
+                    (i + beam, false),
+                    "beam {beam}"
+                );
+            }
+            assert_eq!(m.in_wide, beam % 5 == 0);
+            assert_eq!(m.home(), home);
+        }
     }
 
     #[test]

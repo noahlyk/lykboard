@@ -496,6 +496,26 @@ impl Costs {
     }
 }
 
+/// (Board) Node `$n`'s children, each with its [`Hot`] word, in order, through `$body` (`continue` goes on to the next
+/// child): a plain slice's loop when the trie is in memory (the brain's copy in RAM, the host's image), a read a child
+/// through the page window otherwise. A macro, so the body is part of the loop either way.
+macro_rules! each_kid {
+    ($model:expr, $n:expr, |$child:ident, $e:ident| $body:block) => {{
+        let (first, end) = $model.kids($n);
+        if let Some(kids) = $model.hot.mem(first as usize..end as usize) {
+            let mut at = first;
+            for &word in kids {
+                let ($child, $e) = (at, Hot(word));
+                at += 1;
+                $body
+            }
+        } else {
+            let kids = $model.hot.slice(first as usize..end as usize);
+            for ($child, $e) in (first..end).zip(kids.iter().map(Hot)) $body
+        }
+    }};
+}
+
 enum Offer {
     New,
     Better,
@@ -513,7 +533,6 @@ struct Slot {
 /// The decoder's working memory, one [`Slot`] per trie node, reused from run to run.
 pub struct Scratch {
     slots: SlotMap,
-    generation: u32,
     /// The beam being built: its cheapest candidate, its positions (each node once, in the order
     /// they came), the root's candidates, and room for the skips' rounds
     best: u32,
@@ -636,7 +655,6 @@ impl Scratch {
     fn new(nodes: usize) -> Self {
         Self {
             slots: SlotMap::new(nodes),
-            generation: 0,
             deadline: None,
             budget: None,
             step_budget: None,
@@ -673,12 +691,8 @@ impl Scratch {
         self.steps
     }
     fn begin(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
-        // (Board) The slots hold sixteen bits of it, never 0
-        if self.generation.trailing_zeros() >= 16 {
-            self.slots.reset();
-            self.generation = self.generation.wrapping_add(1);
-        }
+        // (Board) The beam's stamp is the slot table's own business
+        self.slots.begin();
     }
     /// Start building a beam.
     fn begin_beam(&mut self) {
@@ -697,12 +711,21 @@ impl Scratch {
             self.offer_new(s);
         }
     }
+    /// (Board) [`Self::candidate`] for a position known not to be the root.
+    // Part of the beam's inner loops: left to the compiler it stays a call there, 4 % more instructions a stroke
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    fn candidate_below(&mut self, s: St) {
+        self.best = self.best.min(s.cost);
+        self.offer_new(s);
+    }
     /// A state that has used the stroke beats one that has not at the same cost.
-    #[inline]
+    // Part of the beam's inner loops: left to the compiler it stays a call there, 4 % more instructions a stroke
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     fn offer_new(&mut self, s: St) -> Offer {
-        let generation = self.generation;
         let at = self.beam.len() as u32;
-        let (held_at, new) = self.slots.find_or_insert(s.node, generation as u16, at);
+        let (held_at, new) = self.slots.find_or_insert(s.node, at);
         if new {
             self.beam.push(s);
             return Offer::New;
@@ -1756,8 +1779,35 @@ impl<'a, S: Store<'a>> Model<'a, S> {
     /// block's first node, and the counts of the nodes up to `n` in it.
     #[inline]
     fn kids(&self, n: u32) -> (u32, u32) {
+        /// The four bytes of a word, each below 128, added up.
+        #[inline]
+        const fn sum4(w: u32) -> u32 {
+            let pairs = (w & 0x00FF_00FF) + ((w >> 8) & 0x00FF_00FF);
+            (pairs + (pairs >> 16)) & 0xFFFF
+        }
         let block = self.cold.get(n as usize / COUNT_BLOCK);
         let k = n as usize % COUNT_BLOCK;
+        // The usual block, no count of 128 or more in it: the counts before `n`'s are added up a word at a time
+        // (the loop below takes a step a node, six and a half on average, for every position a step expands)
+        if (block[1] | block[2] | block[3]) & 0x8080_8080 == 0 {
+            let shift = 8 * (k % 4) as u32;
+            let word = block[1 + k / 4];
+            let mut first = block[0] + sum4(word & ((1u32 << shift) - 1));
+            if k >= 4 {
+                first += sum4(block[1]);
+            }
+            if k >= 8 {
+                first += sum4(block[2]);
+            }
+            return (first, first + ((word >> shift) & 0xFF));
+        }
+        self.kids_counted(block, n, k)
+    }
+
+    /// (Board) [`Self::kids`] a count at a time: a block with a count of 128 or more, or one looked up.
+    #[cold]
+    #[inline(never)]
+    fn kids_counted(&self, block: [u32; 4], n: u32, k: usize) -> (u32, u32) {
         let mut first = block[0];
         let mut count = 0;
         for j in 0..=k {
@@ -1786,11 +1836,12 @@ impl<'a, S: Store<'a>> Model<'a, S> {
 
     /// (Board) A consonant sound's table ([`Self::ctab`]), if there is one.
     #[inline]
-    fn consonant_table(&self, tok: Tok) -> Option<&[u8]> {
+    fn consonant_table(&self, tok: Tok) -> Option<&[u8; 256]> {
         match tok {
             Tok::C(s) => self
                 .ctab
-                .get(usize::from(s) * 256..usize::from(s) * 256 + 256),
+                .get(usize::from(s) * 256..usize::from(s) * 256 + 256)
+                .and_then(|table| table.try_into().ok()),
             _ => None,
         }
     }
@@ -1850,9 +1901,15 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         roots.truncate(KEEP_ENDS);
         let limit = best + self.rel;
         if skips {
+            // (Board) The first round's list is the root's candidates and the beam as they are now, as lyk's copy of
+            // them is, but only the positions the round does not pass over (one in seven): what it asks of each as
+            // it comes to it, cost and gap against the limit, is asked here, before anything is copied
             frontier.begin();
-            frontier.extend_from_slice(&roots);
-            frontier.extend_from_slice(&sc.beam);
+            for s in roots.iter().chain(sc.beam.iter()) {
+                if s.cost <= limit && u32::from(s.gap) <= limit - s.cost {
+                    frontier.push(*s);
+                }
+            }
             let mut seen = None;
             for round in 0..MAX_DELETES {
                 next.begin();
@@ -1872,9 +1929,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                     }
                     let here = u32::from(s.look);
                     let may = self.may_follow_seen(arena, s.back, &mut seen);
-                    let (first, end) = self.kids(s.node);
-                    let kids = self.hot.slice(first as usize..end as usize);
-                    for (child, e) in (first..end).zip(kids.iter().map(Hot)) {
+                    each_kid!(self, s.node, |child, e| {
                         if (s.node == 0 && e.drop() > ROOT_DROP) || e.below() & may == 0 {
                             continue;
                         }
@@ -1891,7 +1946,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                                 next.push(skipped);
                             }
                         }
-                    }
+                    });
                 }
                 if next.is_empty() {
                     break;
@@ -1901,16 +1956,20 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         }
         // (Board) The positions within the limit, in the beam's order, in a list of the working memory's own (the
         // skips are done with it); the same choice among them as lyk's, then a list kept for it ([`Scratch::list`])
-        frontier.begin();
-        for s in sc.beam.iter().filter(|s| s.cost <= limit) {
-            frontier.push(*s);
-        }
-        if frontier.len() > self.beam {
+        // Counted first: two beams of three fit the width as they are and go straight into their list
+        let within = sc.beam.iter().filter(|s| s.cost <= limit).count();
+        let mut out = sc.list();
+        if within <= self.beam {
+            out.extend(sc.beam.iter().filter(|s| s.cost <= limit));
+        } else {
+            frontier.begin();
+            for s in sc.beam.iter().filter(|s| s.cost <= limit) {
+                frontier.push(*s);
+            }
             frontier.select_nth_unstable_by_key(self.beam - 1, |s| s.cost);
             frontier.truncate(self.beam);
+            out.extend_from_slice(&frontier);
         }
-        let mut out = sc.list();
-        out.extend_from_slice(&frontier);
         // Finished readings are measured against each other, not against half-matched words that
         // may never finish
         let best_root = roots.first().map_or(0, |r| r.cost);
@@ -1924,20 +1983,19 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         sc.begin_beam();
         let table = self.consonant_table(tok);
         let mut seen = None;
+        let insert = self.c.insert;
         for s in states {
             // A sound the word does not have; never before any word has started, or a stroke
             // could be skipped outright
             if s.node != 0 {
-                sc.candidate(St {
-                    cost: s.cost + self.c.insert,
+                sc.candidate_below(St {
+                    cost: s.cost + insert,
                     ..*s
                 });
             }
             let here = u32::from(s.look);
             let may = self.may_follow_seen(arena, s.back, &mut seen);
-            let (first, end) = self.kids(s.node);
-            let kids = self.hot.slice(first as usize..end as usize);
-            for (child, e) in (first..end).zip(kids.iter().map(Hot)) {
+            each_kid!(self, s.node, |child, e| {
                 if e.below() & may == 0 {
                     continue;
                 }
@@ -1955,7 +2013,8 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                         None => continue,
                     },
                 };
-                sc.candidate(St {
+                // (a child is never the root)
+                sc.candidate_below(St {
                     node: child,
                     cost: s.cost + c + e.lookahead() - here,
                     back: s.back,
@@ -1964,7 +2023,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                     look: e.lookahead() as u8,
                     gap: e.gap(),
                 });
-            }
+            });
         }
         self.settle_built(sc, arena, true)
     }
@@ -1985,7 +2044,9 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         stack: &mut Vec<Frame>,
         out: &mut Vec<St>,
         mut resumed: bool,
-    ) {
+    ) -> bool {
+        // (Board) Whether a step was taken: what [`Self::read_stroke`] looks at the clock again for
+        let mut stepped = false;
         while let Some(top) = stack.last_mut() {
             let (i, depth) = (top.at, top.depth);
             if i >= top.hi {
@@ -2042,8 +2103,9 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             // Out of time: the walk stops here, before this step, and `read_stroke` keeps it to go on from. The
             // first step of a walk gone on with is taken whatever the clock says, so every call gets further
             if !core::mem::take(&mut resumed) && sc.out_of_time() {
-                return;
+                return stepped;
             }
+            stepped = true;
             let next = self.step(sc, arena, &top.states, tok);
             top.at = j;
             if next.is_empty() {
@@ -2057,6 +2119,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 });
             }
         }
+        stepped
     }
 
     fn emit(&self, states: &[St], arena: &mut Vec<(u32, Piece)>, out: &mut Vec<St>) {
@@ -2519,7 +2582,15 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 sc.alts[i].clone_from(&alts);
                 sc.stroke_at = i as u32;
             }
-            self.walk(sc, &p.arena, &alts, &mut stack, &mut next, resumed);
+            let stepped = self.walk(sc, &p.arena, &alts, &mut stack, &mut next, resumed);
+            // (Board) The walk is through, and what comes now (the stroke's beam settled, what ends here, the
+            // readings made into text) is a quarter of a stroke's time with no look at the clock in it: one look
+            // here, and out of time the walk is kept as one cut short, with no call waiting, so the next call does
+            // only this. Never in a call whose walk took no step (the one that comes back for it): every call gets
+            // further
+            if stepped && !sc.expired {
+                sc.out_of_time();
+            }
             if sc.expired {
                 // (Board) Cut short: what the walk has done is kept for the same run asked again (never a traced
                 // walk's: its trail is not kept), and `advance` drops the stroke
@@ -2814,6 +2885,15 @@ impl<'a, S: Store<'a>> Model<'a, S> {
     /// them: pieces that spell no word cost [`NONWORD`] more there, so a heap of cheap nonsense
     /// (*pro* + *able*, *from* + *able*) must not crowd a real word (*probable*) out before then.
     fn keep_ends(&self, arena: &[(u32, Piece)], states: &mut Vec<St>, locked: Option<&str>) {
+        // (Board) Few enough to keep them all: none is weighed (its text written out and looked up, in tables the
+        // brain reads from flash), since nothing would be done with the weights
+        let ends = states
+            .iter()
+            .filter(|s| s.node == 0 && s.back != NO_BACK)
+            .count();
+        if ends <= KEEP_ENDS {
+            return;
+        }
         let mut pieces = Vec::new();
         let mut text = String::new();
         let mut core = String::new();
