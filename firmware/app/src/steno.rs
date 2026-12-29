@@ -598,8 +598,10 @@ mod task {
             if tagteam.reports_waiting() > 0 || matches!(ev, Event::Command { .. }) {
                 OUT.signal(());
             }
+            // A lost brain: strokes struck while it is away wait for it a while (it restarts or the link recovers),
+            // older ones are dropped
             while !hands.alive(now)
-                && let Some(_) = hands.take_unsent()
+                && let Some(_) = hands.take_stale(now)
             {
                 keys.dropped += 1;
             }

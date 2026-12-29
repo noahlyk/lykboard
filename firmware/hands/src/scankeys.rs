@@ -363,7 +363,7 @@ impl ScanKeys {
         let was = self.mode.mode();
         let steno_mode = self.mode.update(
             steno_profile && !machine,
-            link.alive(ms) || link.diverting(),
+            link.takes_strokes(ms) || link.diverting(),
             !any_down,
         );
         if was == Mode::Plain && steno_mode == Mode::Steno {

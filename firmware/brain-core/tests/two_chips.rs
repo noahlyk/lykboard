@@ -143,7 +143,9 @@ fn run(strokes: &[&str], drop_every: usize) -> (String, u32) {
                     fw: "brain-test".into(),
                 });
             }
-            In::Stroke { seq, bits, repeat } => brain.stroke(&mut blink, seq, bits, repeat, now),
+            In::Stroke {
+                seq, bits, repeat, ..
+            } => brain.stroke(&mut blink, seq, bits, repeat, now),
             _ => {}
         }
         match hands.on_frame(now, &brain_tx) {

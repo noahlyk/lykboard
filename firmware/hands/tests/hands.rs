@@ -6,7 +6,7 @@ use steno_common::hid::{NkroReport, key as k};
 use steno_common::keytable::key_index;
 use steno_hands::capture::{Capture, StenoMap, bit};
 use steno_hands::combo;
-use steno_hands::link::{Event, HandsLink, LOST_MS, RESEND_MS, TRIES};
+use steno_hands::link::{Event, HOLD_FOR_BRAIN_MS, HandsLink, LOST_MS, RESEND_MS, TRIES};
 use steno_hands::mode::{Mode, ModeSwitch};
 use steno_hands::typing::{Typer, ascii_key};
 use steno_hands::unicode::{Env, Mode as UnicodeMode};
@@ -540,7 +540,10 @@ fn a_silent_brain_is_lost_and_unsent_strokes_come_back() {
         t += RESEND_MS;
     }
     assert!(!l.alive(t));
-    assert_eq!(l.take_unsent(), Some(1));
+    // Kept for a brain that comes back, dropped once they are old
+    assert_eq!(l.take_stale(t), None);
+    assert_eq!(l.pending(), 2);
+    assert_eq!(l.take_stale(HOLD_FOR_BRAIN_MS), Some(1));
     assert_eq!(l.take_unsent(), Some(2));
     assert_eq!(l.take_unsent(), None);
     // And with no answer at all it is lost by time too

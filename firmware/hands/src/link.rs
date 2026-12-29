@@ -45,6 +45,9 @@ pub const TRIES: u8 = 4;
 pub const STROKES: usize = 32;
 /// Hello again after this long without a reply.
 pub const HELLO_MS: u32 = 200;
+/// A stroke struck while the brain is lost is kept this long for it to come back ([`HandsLink::take_stale`]): a
+/// restart takes a second or two, a link that lost a few frames in a row less.
+pub const HOLD_FOR_BRAIN_MS: u32 = 3_000;
 /// While an update runs ([`HandsLink::set_patient`]) the brain may be busy erasing a flash sector (up to 400 ms) or
 /// writing, and answers nothing meanwhile: a frame is sent again after this long ...
 pub const PATIENT_RESEND_MS: u32 = 100;
@@ -186,6 +189,10 @@ pub struct HandsLink {
     sent_at: usize,
     /// The stroke the last [`Event::Output`] or command was for (0: not known)
     answered: u32,
+    /// The brain has been up before: a Hello now says so (`link::hello::RESUME`)
+    resumed: bool,
+    /// When the brain was last lost, until it is up again ([`HandsLink::takes_strokes`])
+    lost_at: Option<u32>,
 }
 
 /// Sent strokes remembered for [`HandsLink::answered_stroke`] (the brain holds a few behind one keymux reads).
@@ -288,6 +295,8 @@ impl HandsLink {
             sent: [(0, 0); SENT],
             sent_at: 0,
             answered: 0,
+            resumed: false,
+            lost_at: None,
         }
     }
 
@@ -365,6 +374,16 @@ impl HandsLink {
     /// this side sent.
     pub fn alive(&self, now_ms: u32) -> bool {
         self.up && self.silence(now_ms).is_some_and(|s| s < self.lost_ms())
+    }
+
+    /// Whether strokes have the brain to go to: it is up, or it was lost less than [`HOLD_FOR_BRAIN_MS`] ago and is
+    /// expected back (a restart, frames lost in a row), so they wait for it in the queue instead of the steno keys
+    /// turning into plain keys for that while (`crate::mode`).
+    pub fn takes_strokes(&self, now_ms: u32) -> bool {
+        self.alive(now_ms)
+            || self
+                .lost_at
+                .is_some_and(|at| now_ms.wrapping_sub(at) < HOLD_FOR_BRAIN_MS)
     }
 
     /// How long the brain has not been heard, as far as this side gave it the chance to be.
@@ -507,11 +526,15 @@ impl HandsLink {
     }
 
     fn lose(&mut self) {
+        if self.up {
+            self.lost_at = Some(self.last_sent_ms);
+        }
         self.up = false;
         self.brain_busy = false;
         self.last_uptime = None;
         self.hello_sent_ms = None;
-        self.heard_seq = None;
+        // `heard_seq` stays: the Hello's ack tells a brain that did not restart which of its frames arrived, so it
+        // sends again only what never did (`link::hello::RESUME`)
         // Keys typed and questions were for the old session; the strokes are kept
         let strokes = self.queue_len;
         for _ in 0..strokes {
@@ -534,6 +557,31 @@ impl HandsLink {
         // Extras belonged to the brain's old session (an update job, an answer): the caller starts again
         self.extras = [None; EXTRAS];
         self.extras_len = 0;
+    }
+
+    /// Strokes the brain never got that were struck [`HOLD_FOR_BRAIN_MS`] or more before `now_ms`, oldest first, taken
+    /// out of the queue while the brain is not up: the caller drops them. Younger ones stay queued for a brain that
+    /// comes back (a restart, a link that recovers), which then translates them in order instead of losing them.
+    pub const fn take_stale(&mut self, now_ms: u32) -> Option<u32> {
+        if self.up {
+            return None;
+        }
+        while self.queue_len > 0 {
+            match self.queue[self.queue_head] {
+                Item::Stroke { bits, time_ms, .. } => {
+                    if now_ms.wrapping_sub(time_ms) < HOLD_FOR_BRAIN_MS {
+                        return None;
+                    }
+                    let _ = self.pop();
+                    return Some(bits);
+                }
+                // Keys typed and questions belong to the old session
+                _ => {
+                    let _ = self.pop();
+                }
+            }
+        }
+        None
     }
 
     /// Strokes the brain never got, oldest first, taken out of the queue: for the caller to type another way when
@@ -635,7 +683,7 @@ impl HandsLink {
         let typed;
         let message = match what {
             None if !self.up => Message::Hello {
-                caps: self.caps,
+                caps: self.caps | if self.resumed { link::hello::RESUME } else { 0 },
                 fw: self.fw,
             },
             None => {
@@ -709,6 +757,11 @@ impl HandsLink {
             self.last_uptime = Some(uptime_ms);
         }
         let needs_ack = !matches!(message, Message::Idle | Message::Heartbeat { .. });
+        // Before the brain is up only its hello reply counts: anything else is neither taken nor acknowledged (an
+        // ack would tell the brain it arrived)
+        if !self.up && needs_ack && !matches!(message, Message::HelloReply { .. }) {
+            return Event::None;
+        }
         if needs_ack {
             let fresh = matches!(message, Message::HelloReply { .. });
             if !fresh && self.heard_seq == Some(header.seq) {
@@ -743,6 +796,8 @@ impl HandsLink {
                 fw,
             } => {
                 self.up = true;
+                self.resumed = true;
+                self.lost_at = None;
                 Event::Up {
                     caps,
                     slot,

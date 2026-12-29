@@ -65,7 +65,15 @@ pub struct Session {
     lexicon_rewritten: bool,
     /// The longest the glue's loop was held up since the start, in ms (the status's `detail`)
     longest_ms: u32,
+    /// The last strokes read, (bits, the F723's time): one the F723 sends again after it lost the brain is not read
+    /// twice
+    recent: [(u32, u32); RECENT],
+    recent_at: usize,
 }
+
+/// Strokes remembered against a replay ([`Session::on_frame`]): more than the F723 can have in flight and queued
+/// behind a lost brain that it had sent already (one).
+const RECENT: usize = 8;
 
 impl Session {
     pub fn new() -> Self {
@@ -157,6 +165,53 @@ impl Session {
         self.link.set_busy(brain.reading_slow());
     }
 
+    /// The F723's Hello: a new session. An update of the old one is over (its host is gone or starting again).
+    fn hello(&mut self, brain: &mut Brain<'_>, id: &Identity<'_>, caps: u32, now: u32) {
+        self.updater.reset();
+        self.commit_seq = None;
+        let reply = Out::HelloReply {
+            caps: id.caps,
+            slot: id.slot,
+            blob_id: id.blob_id,
+            dict_version: id.dict_version,
+            fw: id.fw.into(),
+        };
+        if caps & steno_protocol::link::hello::RESUME != 0 {
+            // The F723 lost the brain, not its text: the text and modes stay, as keymux's would through a keyboard's
+            // hiccup, and what never reached it goes after the reply (the Hello's ack took off what did). Strokes held
+            // or being read slowly are answered as ever
+            self.link.reply_first(reply);
+        } else {
+            // The F723 started: a fresh start
+            self.link.clear();
+            brain.restart();
+            self.link.send(reply);
+        }
+        self.status(id, now);
+    }
+
+    /// A stroke from the F723, read once.
+    fn stroke(
+        &mut self,
+        brain: &mut Brain<'_>,
+        seq: u16,
+        bits: u32,
+        repeat: u8,
+        time_ms: u32,
+        now: u32,
+    ) {
+        self.recent[self.recent_at] = (bits, time_ms);
+        self.recent_at = (self.recent_at + 1) % RECENT;
+        match self.updater.part() {
+            // The dictionary's partition is being rewritten: it is not read
+            Some(Part::Dict) => brain.stroke_unavailable(&mut self.link, seq, bits),
+            part => {
+                brain.set_solver_paused(part == Some(Part::Lexicon) || self.lexicon_rewritten);
+                brain.stroke(&mut self.link, seq, bits, repeat, now);
+            }
+        }
+    }
+
     /// A frame clocked in from the F723 at `now` ms.
     pub fn on_frame<F: Flash>(
         &mut self,
@@ -173,28 +228,16 @@ impl Session {
         let busy = self.updater.busy();
         match self.link.on_frame(now, frame) {
             In::None => {}
-            In::Hello { .. } => {
-                // A new session: an update of the old one is over (its host is gone or starting again)
-                self.updater.reset();
-                self.commit_seq = None;
-                brain.restart();
-                self.link.send(Out::HelloReply {
-                    caps: id.caps,
-                    slot: id.slot,
-                    blob_id: id.blob_id,
-                    dict_version: id.dict_version,
-                    fw: id.fw.into(),
-                });
-                self.status(id, now);
-            }
-            In::Stroke { seq, bits, repeat } => match self.updater.part() {
-                // The dictionary's partition is being rewritten: it is not read
-                Some(Part::Dict) => brain.stroke_unavailable(&mut self.link, seq, bits),
-                part => {
-                    brain.set_solver_paused(part == Some(Part::Lexicon) || self.lexicon_rewritten);
-                    brain.stroke(&mut self.link, seq, bits, repeat, now);
-                }
-            },
+            In::Hello { caps, .. } => self.hello(brain, id, caps, now),
+            // Sent again after a Hello though the brain had read it (its ack was lost): read once
+            In::Stroke { time_ms, bits, .. }
+                if time_ms != 0 && self.recent.contains(&(bits, time_ms)) => {}
+            In::Stroke {
+                seq,
+                bits,
+                repeat,
+                time_ms,
+            } => self.stroke(brain, seq, bits, repeat, time_ms, now),
             In::Keys { text } => brain.keys(core::str::from_utf8(text).unwrap_or("")),
             In::KeyUp { stroke, released } => {
                 let send =

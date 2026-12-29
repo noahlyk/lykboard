@@ -94,6 +94,14 @@ pub mod caps {
     pub const DICT_OVERLAY: u32 = 1 << 6;
 }
 
+/// Bits of the F723's [`Message::Hello`] `caps`.
+pub mod hello {
+    /// This Hello is not the F723's first since it started: it lost the brain (a restart, frames lost in a row) and
+    /// typed what the brain sent before. A brain that has nothing left undelivered keeps its text and modes; one that
+    /// restarted has none anyway. Without it (the F723's first Hello, an older F723) the brain starts fresh.
+    pub const RESUME: u32 = 1 << 31;
+}
+
 /// The partitions a [`Message::PartBegin`] can write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]

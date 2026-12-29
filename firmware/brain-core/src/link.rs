@@ -66,15 +66,17 @@ pub enum Out {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum In<'a> {
     None,
-    /// The F723 (re)started: answer with a hello reply, forget the text so far.
+    /// The F723 (re)started, or lost the brain (`link::hello::RESUME` in `caps`): answer with a hello reply.
     Hello {
         caps: u32,
         fw: &'a [u8],
     },
+    /// `time_ms`: the F723's clock when the stroke was made (the same stroke sent again after a Hello has the same)
     Stroke {
         seq: u16,
         bits: u32,
         repeat: u8,
+        time_ms: u32,
     },
     /// Typed by hand (`link::keys`).
     Keys {
@@ -192,6 +194,15 @@ impl BrainLink {
     /// Messages waiting (the one unacknowledged included).
     pub fn pending(&self) -> usize {
         self.queue.len() + usize::from(self.unacked.is_some())
+    }
+
+    /// Send `out` (a hello reply) before everything waiting, which follows it in order: the frame the F723 never got
+    /// goes again, with a new number.
+    pub fn reply_first(&mut self, out: Out) {
+        if let Some((_, unacked)) = self.unacked.take() {
+            self.queue.push_front(unacked);
+        }
+        self.queue.push_front(out);
     }
 
     /// Drop everything waiting (the F723 restarted).
@@ -340,12 +351,19 @@ impl BrainLink {
         }
         let seq = header.seq;
         match message {
-            Message::Hello { caps, fw } => {
-                // A new session: what was waiting was for the old one
-                self.clear();
-                In::Hello { caps, fw }
-            }
-            Message::Stroke { bits, repeat, .. } => In::Stroke { seq, bits, repeat },
+            // The caller decides what becomes of what was waiting (`Session::on_frame`): its ack above already
+            // took off a frame that did arrive
+            Message::Hello { caps, fw } => In::Hello { caps, fw },
+            Message::Stroke {
+                bits,
+                repeat,
+                time_ms,
+            } => In::Stroke {
+                seq,
+                bits,
+                repeat,
+                time_ms,
+            },
             Message::Keys { text } => In::Keys { text },
             Message::KeyUp { stroke, released } => In::KeyUp { stroke, released },
             Message::ResetContext => In::ResetContext,

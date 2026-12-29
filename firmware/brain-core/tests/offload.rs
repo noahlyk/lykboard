@@ -119,7 +119,9 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
                 });
             }
             In::Host { caps } => brain.set_host(&mut blink, caps, now),
-            In::Stroke { seq, bits, repeat } => brain.stroke(&mut blink, seq, bits, repeat, now),
+            In::Stroke {
+                seq, bits, repeat, ..
+            } => brain.stroke(&mut blink, seq, bits, repeat, now),
             In::OffloadAnswer { for_seq, text } => {
                 brain.offload_answer(&mut blink, for_seq, std::str::from_utf8(text).unwrap(), now);
             }
