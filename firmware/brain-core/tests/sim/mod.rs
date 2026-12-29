@@ -543,6 +543,7 @@ impl<'a> Sim<'a> {
             Event::Command {
                 kind: CommandKind::KeyCombo,
                 text,
+                ..
             } => {
                 if self.typer.combo(text).is_err() {
                     self.faults.typer_full += 1;

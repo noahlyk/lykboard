@@ -139,6 +139,7 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
             Event::Command {
                 kind: CommandKind::KeyCombo,
                 text,
+                ..
             } => {
                 typer.combo(text).unwrap();
             }

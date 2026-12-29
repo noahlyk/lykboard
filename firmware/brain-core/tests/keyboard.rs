@@ -131,6 +131,7 @@ impl Board {
             Event::Command {
                 kind: CommandKind::KeyCombo,
                 text,
+                ..
             } => {
                 self.typer.combo(text).unwrap();
             }

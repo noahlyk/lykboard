@@ -600,6 +600,7 @@ mod task {
                 Event::Command {
                     kind: CommandKind::KeyCombo,
                     text,
+                    ..
                 } => {
                     let _ = typer.combo(text);
                 }

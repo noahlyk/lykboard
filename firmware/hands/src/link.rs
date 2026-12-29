@@ -117,10 +117,11 @@ pub enum Event<'a> {
         text: &'a str,
         more: bool,
     },
-    /// A key combination to press or an engine command.
+    /// A key combination to press or an engine command; `more` when another frame of the same stroke's answer follows.
     Command {
         kind: link::CommandKind,
         text: &'a str,
+        more: bool,
     },
     /// The brain's state.
     Status {
@@ -821,6 +822,7 @@ impl HandsLink {
             Message::Command { kind, text: t, .. } => Event::Command {
                 kind,
                 text: text(t),
+                more: header.flags & link::flags::MORE != 0,
             },
             Message::Status {
                 state,

@@ -205,7 +205,8 @@ fn a_repeated_stroke_types_again_but_runs_no_command() {
         r.pump(3);
         r.got[before..]
             .iter()
-            .filter(|g| matches!(g, Got::Output(_) | Got::Command))
+            // An answer that types nothing ends with an empty output frame (one echo a stroke): not typing
+            .filter(|g| matches!(g, Got::Command) || matches!(g, Got::Output(t) if !t.is_empty()))
             .count()
     };
     r.stroke("KAT");

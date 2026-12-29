@@ -75,6 +75,7 @@ impl Screen {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 /// Run `strokes` through both chips; about one frame in `drop_every` each way is corrupted, at random (0: none).
 /// (Random, not periodic: a period that divides the resend interval would hit every resend of one frame.)
 fn run(strokes: &[&str], drop_every: usize) -> (String, u32) {
@@ -158,6 +159,7 @@ fn run(strokes: &[&str], drop_every: usize) -> (String, u32) {
             Event::Command {
                 kind: CommandKind::KeyCombo,
                 text,
+                ..
             } => {
                 assert!(typer.combo(text).unwrap(), "{text}");
             }

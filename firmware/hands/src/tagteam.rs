@@ -898,7 +898,8 @@ impl TagTeam {
             Event::Command {
                 kind: sl::CommandKind::KeyCombo,
                 text,
-            } => self.echo(link.answered_stroke(), 0, text, false, true, now_ms),
+                more,
+            } => self.echo(link.answered_stroke(), 0, text, more, true, now_ms),
             Event::DictReply { report } => {
                 // The answer to the request in flight (a late one, after a timeout, is dropped)
                 if self
@@ -935,6 +936,7 @@ impl TagTeam {
             Event::Command {
                 kind: sl::CommandKind::Engine,
                 text,
+                ..
             } => {
                 // What the keyboard does itself
                 if matches!(text, "suspend" | "toggle") {

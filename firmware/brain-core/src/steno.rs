@@ -566,40 +566,77 @@ impl<'a> Brain<'a> {
         }
     }
 
+    /// Queue what a stroke's answer types. The F723 echoes a stroke's answer to keymux (tag-team `STROKE_ECHO`, its
+    /// tape and its preview strike the same stroke on their own translator) and must see it as one: every frame of it
+    /// but the last says more follows (`flags::MORE`), and an answer that types nothing, or ends in an engine command,
+    /// ends with an empty output frame. Without that keymux saw a stroke that typed nothing not at all and one that
+    /// typed in several frames several times, and its translator drifted from the board's.
     fn queue_ops(link: &mut BrainLink, seq: u16, ops: Vec<OutputOp>) {
+        let mut frames: Vec<Out> = Vec::new();
         let mut backspaces = 0usize;
-        let flush = |link: &mut BrainLink, backspaces: &mut usize, text: &str| {
+        let flush = |frames: &mut Vec<Out>, backspaces: &mut usize, text: &str| {
             if *backspaces > 0 || !text.is_empty() {
-                link.send_output(seq, u16::try_from(*backspaces).unwrap_or(u16::MAX), text);
+                frames.extend(crate::link::output_frames(
+                    seq,
+                    u16::try_from(*backspaces).unwrap_or(u16::MAX),
+                    text,
+                ));
                 *backspaces = 0;
             }
         };
         for op in ops {
             match op {
                 OutputOp::Backspaces(n) => backspaces += n,
-                OutputOp::Text(text) => flush(link, &mut backspaces, &text),
+                OutputOp::Text(text) => flush(&mut frames, &mut backspaces, &text),
                 OutputOp::Combo(combo) => {
-                    flush(link, &mut backspaces, "");
-                    link.send(Out::Command {
+                    flush(&mut frames, &mut backspaces, "");
+                    frames.push(Out::Command {
                         stroke_seq: seq,
                         kind: CommandKind::KeyCombo,
                         text: combo,
+                        more: false,
                     });
                 }
                 OutputOp::Command(command) => {
-                    flush(link, &mut backspaces, "");
+                    flush(&mut frames, &mut backspaces, "");
                     // A command line from a dictionary never leaves the keyboard
                     if !command.starts_with("shell:") {
-                        link.send(Out::Command {
+                        frames.push(Out::Command {
                             stroke_seq: seq,
                             kind: CommandKind::Engine,
                             text: command,
+                            more: false,
                         });
                     }
                 }
             }
         }
-        flush(link, &mut backspaces, "");
+        flush(&mut frames, &mut backspaces, "");
+        let typed_last = matches!(
+            frames.last(),
+            Some(
+                Out::Output { .. }
+                    | Out::Command {
+                        kind: CommandKind::KeyCombo,
+                        ..
+                    }
+            )
+        );
+        if !typed_last {
+            frames.push(Out::Output {
+                stroke_seq: seq,
+                backspaces: 0,
+                text: String::new(),
+                more: false,
+            });
+        }
+        let last = frames.len() - 1;
+        for (i, mut frame) in frames.into_iter().enumerate() {
+            if let Out::Output { more, .. } | Out::Command { more, .. } = &mut frame {
+                *more = i < last;
+            }
+            link.send(frame);
+        }
     }
 
     /// Forget the text so far: focus moved (keymux's fence: the engine's modes stay). A held stroke and those behind

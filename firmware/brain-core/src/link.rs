@@ -31,10 +31,12 @@ pub enum Out {
         text: String,
         more: bool,
     },
+    /// `more`: another frame of the same stroke's answer follows (`flags::MORE`, as for [`Out::Output`])
     Command {
         stroke_seq: u16,
         kind: CommandKind,
         text: String,
+        more: bool,
     },
     Status {
         state: BrainState,
@@ -153,25 +155,8 @@ impl BrainLink {
 
     /// Queue the text an answer types: `backspaces` then `text`, in pieces that fit a frame.
     pub fn send_output(&mut self, stroke_seq: u16, backspaces: u16, text: &str) {
-        let pieces: Vec<&str> = link::text_pieces(text, link::MAX_TEXT).collect();
-        if pieces.is_empty() {
-            self.send(Out::Output {
-                stroke_seq,
-                backspaces,
-                text: String::new(),
-                more: false,
-            });
-            return;
-        }
-        let last = pieces.len() - 1;
-        for (i, piece) in pieces.into_iter().enumerate() {
-            let backspaces = if i == 0 { backspaces } else { 0 };
-            self.send(Out::Output {
-                stroke_seq,
-                backspaces,
-                text: String::from(piece),
-                more: i < last,
-            });
+        for out in output_frames(stroke_seq, backspaces, text) {
+            self.send(out);
         }
     }
 
@@ -271,11 +256,17 @@ impl BrainLink {
                         stroke_seq,
                         kind,
                         text,
-                    } => Message::Command {
-                        stroke_seq: *stroke_seq,
-                        kind: *kind,
-                        text: text.as_bytes(),
-                    },
+                        more,
+                    } => {
+                        if *more {
+                            fl |= flags::MORE;
+                        }
+                        Message::Command {
+                            stroke_seq: *stroke_seq,
+                            kind: *kind,
+                            text: text.as_bytes(),
+                        }
+                    }
                     Out::Status {
                         state,
                         slot,
@@ -404,6 +395,30 @@ impl BrainLink {
             _ => In::None,
         }
     }
+}
+
+/// The frames of `backspaces` then `text`: pieces that fit a frame, each but the last marked `more`.
+pub fn output_frames(stroke_seq: u16, backspaces: u16, text: &str) -> Vec<Out> {
+    let pieces: Vec<&str> = link::text_pieces(text, link::MAX_TEXT).collect();
+    if pieces.is_empty() {
+        return alloc::vec![Out::Output {
+            stroke_seq,
+            backspaces,
+            text: String::new(),
+            more: false,
+        }];
+    }
+    let last = pieces.len() - 1;
+    pieces
+        .into_iter()
+        .enumerate()
+        .map(|(i, piece)| Out::Output {
+            stroke_seq,
+            backspaces: if i == 0 { backspaces } else { 0 },
+            text: String::from(piece),
+            more: i < last,
+        })
+        .collect()
 }
 
 fn cut(s: &[u8], max: usize) -> &[u8] {
