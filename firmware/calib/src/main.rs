@@ -2113,6 +2113,13 @@ fn practice_session(b: &Board, dict: Option<String>, cycles: usize) -> Result<()
         })
         .collect();
     let words = pr::word_outlines(&dicts, &pr::WORDS);
+    if words.is_empty() {
+        return Err(format!(
+            "no one-stroke outlines of common words in the dictionaries under {} (`--dict DIR` names another folder)",
+            dir.display()
+        ));
+    }
+    println!("{}", pr::coverage_text(&words));
     let (mut params, mut cfg, refs) = pr::read_board(b)?;
     let (start_params, start_cfg) = (params.clone(), cfg);
     let session = pr::new_session_dir()?;
@@ -2154,16 +2161,17 @@ fn practice_session(b: &Board, dict: Option<String>, cycles: usize) -> Result<()
         }
     });
     println!(
-        "Tuning session: {} rounds of drills{}, about {} minutes. The board is dry (it types nothing) while this runs.\n\
-         Write each prompt as it says (x6: six times), at your own pace, then lift your hands; it moves on by itself.\n\
+        "Tuning session: {} rounds{}, about {} minutes. The board is dry (it types nothing) while this runs.\n\
+         Write each prompt as it says: a word and its outline (x6: six times in a row), at your own pace; lift your hands\n\
+         after it and it moves on by itself (a prompt starts counting once every key is up).\n\
          Enter alone skips a prompt, q then Enter ends the session. Esc x5 on the board also ends dry.\n\
          Settings change on the board in RAM between rounds; nothing is saved unless you say so at the end.\n\
          Recording (depths and key states only, owner-only): {}",
         pr::ROUNDS.len() * cycles,
         if words.is_empty() {
-            " (no dictionaries found: no word round)"
+            " (no dictionaries found)"
         } else {
-            " and one of real words"
+            " of your own outlines"
         },
         2 * cycles + 2,
         session.display()
@@ -2194,7 +2202,13 @@ fn practice_session(b: &Board, dict: Option<String>, cycles: usize) -> Result<()
                     print!("  {:>2}/{}  {}   ", i + 1, prompts.len(), p.shown);
                     let _ = std::io::stdout().flush();
                     live.next();
+                    let (shown, mut hinted) = (Instant::now(), false);
                     loop {
+                        if !hinted && !live.armed() && shown.elapsed() >= Duration::from_secs(1) {
+                            print!("(lift every key to start) ");
+                            let _ = std::io::stdout().flush();
+                            hinted = true;
+                        }
                         if last_beat.elapsed() >= Duration::from_millis(500) {
                             last_beat = Instant::now();
                             let mut d = dry_ask(dry::mode::BEAT)?;

@@ -93,10 +93,10 @@ stroke commands (depth-aware steno strokes, off by default; RAM only until `prof
   stroke reach-from FILE [--apply <slot>]  OPTIONAL: refine the reach from a capture of normal strokes (`calib stream --csv > FILE`)
   stroke replay FILE [--from <slot>]       run a capture through the engine, per stroke which keys were in and why
   stroke score FILE TARGETS [--from <slot>]   OPTIONAL: compare the strokes with the ones you meant (TARGETS: one stroke a line, key ids), for the engine and the plain all-keys-up rule
-  stroke practice [--rounds N] [--dict DIR]   the tuning session: drills (single keys, neighbours, the same chord again
-                                           and again, rolls) and a check of real words; the board is dry meanwhile; per key
-                                           the thresholds are fitted to how it moved, applied in RAM between rounds; saving
-                                           asks first. Recording in ~/.cache/lykboard/practice (owner only, no text)
+  stroke practice [--rounds N] [--dict DIR]   the tuning session: your own outlines of common words, each six times, then
+                                           in turn and in runs; the board is dry meanwhile; every key's thresholds are fitted
+                                           to how it moved and applied in RAM between rounds; saving asks first. Recording in
+                                           ~/.cache/lykboard/practice (owner only, no text)
   stroke practice-report DIR               a recording again: errors, per key, kinematics, what a fit would change (writes nothing)
   stroke fit FILE TARGETS [--from <slot>]     DEVELOPMENT TOOL, never needed and never applied: how the universal constants would score on a labelled capture";
 

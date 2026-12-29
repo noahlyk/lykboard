@@ -1,32 +1,34 @@
-//! `stroke practice`: a tuning session the owner types through, about the keys' movement more than the typist.
+//! `stroke practice`: a tuning session the owner types through, built from their own steno.
 //!
-//! Most rounds are drills: the same key many times, two neighbours back and forth, the two hands in turn, the same
-//! chord again and again, two chords rolled into each other; a last short round of real words (outlines from the
-//! owner's own dictionaries) is the check. Repetition shows how each key moves whatever the hand knows: how deep an
-//! intended press goes, how far a held key settles, how fast it goes down and comes up, how far its neighbours follow
-//! it (a brush, or the PCB flexing), how far apart the keys of one chord land and let go.
+//! The prompts are the owner's own one-stroke outlines of common words (from their dictionaries), chosen so that
+//! together they press every key: each word written six times in a row first (repetition shows how the keys of real
+//! chords move: how deep an intended press goes, how far a held key settles, how fast it goes down and comes up, how
+//! far its neighbours follow it, how far apart the keys of one chord land and let go), then two words in turn, runs of
+//! four words, and runs of eight as the check. Each prompt shows the word and its outline.
 //!
 //! The board is in dry mode meanwhile (`steno_common::dry`: it sends nothing to the computer, so no stroke types into
 //! the terminal), and the depth stream is recorded with the keys the board's key engine had down in every scan; the
 //! strokes the board would have sent are made from those by the board's own chord capture (`steno_hands::capture`),
-//! or by its depth-stroke engine when the steno slot has it on. Every prompt is compared with what the board made:
-//! missed keys, extra keys, a stroke split in two, two merged, strokes nobody meant (phantoms).
+//! or by its depth-stroke engine when the steno slot has it on. A prompt counts only once every key has been up for a
+//! moment ([`ARM_QUIET_US`]), so nothing of the last prompt is held against the next. Every prompt is compared with
+//! what the board made: missed keys, extra keys, a stroke split in two, two merged, strokes nobody meant (phantoms).
 //!
 //! After each round everything recorded so far is fitted (`fit`), safely: per key the actuation goes between the
-//! deepest brush of that key while it was not meant (99th percentile, plus a margin) and its shallowest intended press
-//! (5th percentile, less a margin), the release below the lowest a held key settled (less a margin) and
-//! otherwise as high as that allows (two strokes rolled into each other come apart sooner). A key whose brushes reach
-//! its intended presses has no safe actuation and is left alone (and named). Then the fitted settings are replayed on
-//! the recording: a key whose change makes more errors there is put back. The depth-stroke engine, with the reach of
-//! these presses, is replayed too and taken only when clearly better. What changed is applied to the board's steno
-//! slot in RAM (`profile set`, `stroke set`, `stroke reach-set` do the same), with the reason, and the next round runs
-//! on it. At the end the tool asks before it saves (flash), and prints what keymux's `config.ron` needs so its settings
-//! sync does not put the old values back (it never edits that file). The engine's two universal constants
+//! deepest brush of that key (99th percentile, plus a margin: a brush is the key's depth while a neighbour of it is
+//! pressed in a prompt that means neither it nor anything of the prompts around) and its shallowest intended press (5th
+//! percentile, less a margin), the release below the lowest a held press settled (less a margin) and otherwise as high
+//! as that allows (two strokes rolled into each other come apart sooner). A key whose brushes reach its intended
+//! presses has no safe actuation and is left alone (and named). Then the fitted settings are replayed on the
+//! recording: a key whose change makes more errors there is put back. The depth-stroke engine, with the reach of these
+//! presses, is replayed too and taken only when clearly better. What changed is applied to the board's steno slot in
+//! RAM (`profile set`, `stroke set`, `stroke reach-set` do the same), with the reason, and the next round runs on it. At
+//! the end the tool asks before it saves (flash), and prints what keymux's `config.ron` needs so its settings sync
+//! does not put the old values back (it never edits that file). The engine's two universal constants
 //! (`depthstroke::Tuning`) are fixed in the firmware: the measured chord spreads are shown, not applied.
 //!
-//! Privacy: the prompts are dictionary outlines and drills; the recording (depths, key states, the prompts' strokes as
-//! key bits, no words) stays in `~/.cache/lykboard/practice/`, readable by the owner only, and every report is counts
-//! and depths. `stroke practice-report DIR` reads a recording again (nothing is written to the board).
+//! Privacy: the prompts are dictionary outlines; the recording (depths, key states, the prompts' strokes as key bits,
+//! no words) stays in `~/.cache/lykboard/practice/`, readable by the owner only, and every report is counts and depths.
+//! `stroke practice-report DIR` reads a recording again (nothing is written to the board).
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -71,41 +73,41 @@ impl Frame {
 /// What a prompt asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
-    /// One key at a time.
-    Single,
-    /// Many keys of one hand, or both, or two chords rolled.
-    Chord,
-    /// Keys of both hands, different on each.
-    Split,
-    /// Words written one after the other without stopping.
-    Fast,
+    /// One word written again and again: its strokes show how the keys of a real chord move.
+    Repeat,
+    /// Two words in turn.
+    Pair,
+    /// A few words one after the other.
+    Phrase,
+    /// A longer run of words: the check.
+    Sentence,
 }
 
 impl Kind {
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Single => "single keys",
-            Self::Chord => "chords",
-            Self::Split => "split-hand chords",
-            Self::Fast => "words",
+            Self::Repeat => "one word again and again",
+            Self::Pair => "two words in turn",
+            Self::Phrase => "short phrases",
+            Self::Sentence => "sentences",
         }
     }
 
     const fn code(self) -> &'static str {
         match self {
-            Self::Single => "single",
-            Self::Chord => "chord",
-            Self::Split => "split",
-            Self::Fast => "fast",
+            Self::Repeat => "repeat",
+            Self::Pair => "pair",
+            Self::Phrase => "phrase",
+            Self::Sentence => "sentence",
         }
     }
 
     fn parse(s: &str) -> Option<Self> {
         Some(match s {
-            "single" => Self::Single,
-            "chord" => Self::Chord,
-            "split" => Self::Split,
-            "fast" => Self::Fast,
+            "repeat" | "single" | "chord" | "split" => Self::Repeat,
+            "pair" => Self::Pair,
+            "phrase" | "fast" => Self::Phrase,
+            "sentence" => Self::Sentence,
             _ => return None,
         })
     }
@@ -140,34 +142,8 @@ pub fn notation(bits: u32) -> String {
     layout().render_stroke(bits)
 }
 
-fn stroke_of(text: &str) -> u32 {
-    layout()
-        .parse_stroke(text)
-        .unwrap_or_else(|| panic!("a built-in prompt that is not a stroke: {text}"))
-}
-
-/// Single keys, in board order (neighbours next to each other).
-const LEFT: [&str; 7] = ["S", "T", "K", "P", "W", "H", "R"];
-const THUMBS: [&str; 6] = ["A", "O", "*", "-E", "-U", "+"];
-const RIGHT: [&str; 10] = ["-F", "-R", "-P", "-B", "-L", "-G", "-T", "-S", "-D", "-Z"];
-const CHORDS: [&str; 10] = [
-    "STKPWHR",
-    "-FRPBLGTS",
-    "AOEU",
-    "TKPWHR",
-    "-FRPBLGTSDZ",
-    "STKPWHRAO",
-    "-EUFRPBLG",
-    "STPH-FPLT",
-    "KPWR-RBGS",
-    "TPHR-FRBL",
-];
-/// One hand's groups, for split-hand chords and rolls.
-const LEFT_GROUPS: [&str; 8] = ["ST", "KP", "WH", "TP", "HR", "SKW", "TPH", "PW"];
-const RIGHT_GROUPS: [&str; 8] = ["-FR", "-PB", "-LG", "-TS", "-DZ", "-FP", "-RB", "-GS"];
-
-/// Common English words; their outlines come from the owner's dictionaries.
-pub const WORDS: [&str; 100] = [
+/// Common English words, most common first; their outlines come from the owner's own dictionaries (one stroke).
+pub const WORDS: [&str; 155] = [
     "the", "be", "to", "of", "and", "a", "in", "that", "have", "I", "it", "for", "not", "on",
     "with", "he", "as", "you", "do", "at", "this", "but", "his", "by", "from", "they", "we", "say",
     "her", "she", "or", "an", "will", "my", "one", "all", "would", "there", "their", "what", "so",
@@ -175,7 +151,12 @@ pub const WORDS: [&str; 100] = [
     "time", "no", "just", "him", "know", "take", "people", "into", "year", "your", "good", "some",
     "could", "them", "see", "other", "than", "then", "now", "look", "only", "come", "its", "over",
     "think", "also", "back", "after", "use", "two", "how", "our", "work", "first", "well", "way",
-    "even", "new", "want", "because", "any", "these", "give", "day", "most", "us",
+    "even", "new", "want", "because", "any", "these", "give", "day", "most", "us", "is", "was",
+    "are", "has", "had", "did", "said", "very", "where", "much", "here", "thing", "things",
+    "world", "hello", "test", "type", "keep", "write", "words", "days", "goes", "makes", "tests",
+    "does", "days", "needs", "help", "hand", "word", "best", "last", "left", "right", "big",
+    "small", "start", "stop", "run", "play", "read", "show", "call", "turn", "find", "tell", "ask",
+    "feel", "try", "leave", "put", "mean", "let", "begin", "seem",
 ];
 
 /// The owner's dictionaries: every `*.json` under `dir` (not in hidden folders), in name order.
@@ -207,7 +188,7 @@ pub fn dictionary_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// The one-stroke outline of each word in `words` that the dictionaries (`(file name, JSON text)`, in priority order)
-/// have: the first file that has one (files of alternates last), the fewest keys in it.
+/// have: the first file that has one (files of alternates last), the fewest keys in it. In the order of `words`.
 pub fn word_outlines(dicts: &[(String, String)], words: &[&str]) -> Vec<(String, u32)> {
     let lay = layout();
     let mut order: Vec<&(String, String)> = dicts.iter().collect();
@@ -239,8 +220,14 @@ pub fn word_outlines(dicts: &[(String, String)], words: &[&str]) -> Vec<(String,
             found.entry(w).or_insert(b);
         }
     }
+    let mut seen = Vec::new();
     words
         .iter()
+        .filter(|w| {
+            let new = !seen.contains(w);
+            seen.push(*w);
+            new
+        })
         .filter_map(|w| found.get(w).map(|&b| ((*w).to_owned(), b)))
         .collect()
 }
@@ -260,140 +247,169 @@ impl Rng {
         self.0 ^= self.0 << 17;
         (self.0 % if n == 0 { 1 } else { n as u64 }) as usize
     }
+
+    fn shuffle<T>(&mut self, v: &mut [T]) {
+        for i in (1..v.len()).rev() {
+            v.swap(i, self.below(i + 1));
+        }
+    }
 }
 
 /// One round of the session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Round {
-    /// Every left-hand key and thumb alone, many times; back and forth with a neighbour.
-    LeftKeys,
-    /// The same for the right hand, and back and forth between the hands.
-    RightKeys,
-    /// The same chord again and again: big ones, split-hand ones.
-    Chords,
-    /// Two chords one after the other, fast: rolls.
-    Rolls,
-    /// Real words, written fast: the check.
+    /// Words, each six times in a row.
     Words,
+    /// More words, each six times: together the two rounds have every key.
+    MoreWords,
+    /// Two words in turn, three times.
+    Pairs,
+    /// Four words one after the other.
+    Phrases,
+    /// Eight words: the check.
+    Sentence,
 }
 
 /// The rounds of one session, in order.
 pub const ROUNDS: [Round; 5] = [
-    Round::LeftKeys,
-    Round::RightKeys,
-    Round::Chords,
-    Round::Rolls,
     Round::Words,
+    Round::MoreWords,
+    Round::Pairs,
+    Round::Phrases,
+    Round::Sentence,
 ];
 
 impl Round {
     pub const fn name(self) -> &'static str {
         match self {
-            Self::LeftKeys => "left hand and thumbs, one key at a time",
-            Self::RightKeys => "right hand one key at a time, then between the hands",
-            Self::Chords => "the same chord again and again",
-            Self::Rolls => "two chords one after the other, fast",
-            Self::Words => "real words, fast (the check)",
+            Self::Words => "words, each six times in a row",
+            Self::MoreWords => "more words, each six times in a row",
+            Self::Pairs => "two words in turn",
+            Self::Phrases => "four words in a row",
+            Self::Sentence => "eight words in a row (the check)",
         }
     }
 }
 
+/// Words drilled per round of repeats, times each is written.
+const DRILL_WORDS: usize = 8;
 const REPS: usize = 6;
 
-fn drill(kind: Kind, texts: &[&str], times: usize) -> Prompt {
-    let strokes: Vec<u32> = (0..times)
-        .map(|i| stroke_of(texts[i % texts.len()]))
-        .collect();
-    let shown = if texts.len() == 1 {
-        format!("{}   x{times}", notation(strokes[0]))
-    } else {
-        format!(
-            "{}   x{times}, in turn",
-            texts
-                .iter()
-                .map(|t| notation(stroke_of(t)))
-                .collect::<Vec<_>>()
-                .join("  ")
-        )
-    };
-    Prompt {
-        kind,
-        shown,
-        strokes,
+/// The words to drill: common ones that together press every key of the layout, each with a few keys (a real chord),
+/// then the most common others; `2 * DRILL_WORDS` at most.
+pub fn drill_words(words: &[(String, u32)]) -> Vec<(String, u32)> {
+    let mut left: Vec<&(String, u32)> = words.iter().collect();
+    let mut out: Vec<(String, u32)> = Vec::new();
+    let mut covered = 0u32;
+    while out.len() < 2 * DRILL_WORDS && !left.is_empty() {
+        // the most new keys (then the earliest, the most common), a word of two keys or more first
+        let pick = left
+            .iter()
+            .enumerate()
+            .max_by_key(|(i, (_, b))| {
+                (
+                    (b & !covered).count_ones(),
+                    b.count_ones() >= 2,
+                    core::cmp::Reverse(*i),
+                )
+            })
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        let w = left.remove(pick);
+        covered |= w.1;
+        out.push(w.clone());
     }
+    out
 }
 
-/// The prompts of a round. Repetition, not reading: the same key or chord many times shows how the key moves (its
-/// depth, speed, how its neighbours follow), whatever the hand knows.
+/// The keys the drilled words press and the steno keys they leave out, in notation.
+pub fn coverage_text(words: &[(String, u32)]) -> String {
+    let drill = drill_words(words);
+    let got = drill.iter().fold(0, |a, w| a | w.1);
+    // every bit a key of the board makes, the number bar and the extra keys too
+    let map = StenoMap::LYK;
+    let all = steno_keys().iter().fold(0, |a, &k| a | map.bits(k));
+    let missing: Vec<String> = (0..32)
+        .map(|i| 1u32 << i)
+        .filter(|b| all & b != 0 && got & b == 0)
+        .map(notation)
+        .collect();
+    format!(
+        "{} words drilled from {} one-stroke outlines; keys they leave out: {}",
+        drill.len(),
+        words.len(),
+        if missing.is_empty() {
+            "none".to_owned()
+        } else {
+            missing.join(" ")
+        }
+    )
+}
+
+fn word_shown(w: &str, b: u32) -> String {
+    format!("{w} {}", notation(b))
+}
+
+/// The prompts of a round: the owner's own outlines of common words, written again and again (repetition shows how the
+/// keys of real chords move), then in turn and in runs.
 pub fn round_prompts(round: Round, words: &[(String, u32)], rng: &mut Rng) -> Vec<Prompt> {
+    let drill = drill_words(words);
+    if drill.is_empty() {
+        return Vec::new();
+    }
+    let run = |rng: &mut Rng, n: usize, kind: Kind| {
+        let picks: Vec<&(String, u32)> = (0..n).map(|_| &drill[rng.below(drill.len())]).collect();
+        Prompt {
+            kind,
+            shown: picks
+                .iter()
+                .map(|(w, b)| word_shown(w, *b))
+                .collect::<Vec<_>>()
+                .join("   "),
+            strokes: picks.iter().map(|(_, b)| *b).collect(),
+        }
+    };
     let mut out = Vec::new();
     match round {
-        Round::LeftKeys => {
-            let keys: Vec<&str> = LEFT.iter().chain(&THUMBS).copied().collect();
-            for (i, k) in keys.iter().enumerate() {
-                out.push(drill(Kind::Single, &[k], REPS));
-                // with the next key along: a neighbour alone, back and forth
-                if i % 2 == 0
-                    && let Some(n) = keys.get(i + 1)
-                {
-                    out.push(drill(Kind::Single, &[k, n], REPS));
-                }
-            }
-        }
-        Round::RightKeys => {
-            for (i, k) in RIGHT.iter().enumerate() {
-                out.push(drill(Kind::Single, &[k], REPS));
-                if i % 2 == 0 {
-                    out.push(drill(
-                        Kind::Single,
-                        &[k, RIGHT[(i + 1) % RIGHT.len()]],
-                        REPS,
-                    ));
-                }
-            }
-            for _ in 0..3 {
-                let l = LEFT[rng.below(LEFT.len())];
-                let r = RIGHT[rng.below(RIGHT.len())];
-                out.push(drill(Kind::Single, &[l, r], REPS + 2));
-            }
-        }
-        Round::Chords => {
-            for c in CHORDS.iter().take(6) {
-                out.push(drill(Kind::Chord, &[c], 4));
-            }
-            for _ in 0..4 {
-                let l = LEFT_GROUPS[rng.below(LEFT_GROUPS.len())];
-                let r = RIGHT_GROUPS[rng.below(RIGHT_GROUPS.len())];
-                let v = ["", "A", "O", "E", "U"][rng.below(5)];
-                let text = format!("{l}{v}{}", if v.is_empty() { r } else { &r[1..] });
-                out.push(drill(Kind::Split, &[&text], 4));
-            }
-        }
-        Round::Rolls => {
-            for _ in 0..6 {
-                let a = CHORDS[rng.below(CHORDS.len())];
-                let l = LEFT_GROUPS[rng.below(LEFT_GROUPS.len())];
-                let r = RIGHT_GROUPS[rng.below(RIGHT_GROUPS.len())];
-                let b = format!("{l}{r}");
-                out.push(drill(Kind::Chord, &[a, &b], REPS));
-            }
-        }
-        Round::Words => {
-            if words.is_empty() {
-                return out;
-            }
-            for _ in 0..3 {
-                let picks: Vec<&(String, u32)> =
-                    (0..6).map(|_| &words[rng.below(words.len())]).collect();
+        Round::Words | Round::MoreWords => {
+            let half = if round == Round::Words {
+                &drill[..drill.len().min(DRILL_WORDS)]
+            } else {
+                &drill[drill.len().min(DRILL_WORDS)..]
+            };
+            let mut half: Vec<&(String, u32)> = half.iter().collect();
+            rng.shuffle(&mut half);
+            for (w, b) in half {
                 out.push(Prompt {
-                    kind: Kind::Fast,
-                    shown: picks
-                        .iter()
-                        .map(|(w, b)| format!("{w} {}", notation(*b)))
-                        .collect::<Vec<_>>()
-                        .join("   "),
-                    strokes: picks.iter().map(|(_, b)| *b).collect(),
+                    kind: Kind::Repeat,
+                    shown: format!("{}   x{REPS}", word_shown(w, *b)),
+                    strokes: vec![*b; REPS],
                 });
+            }
+        }
+        Round::Pairs => {
+            for _ in 0..6 {
+                let a = &drill[rng.below(drill.len())];
+                let mut b = &drill[rng.below(drill.len())];
+                if b.1 == a.1 && drill.len() > 1 {
+                    b = &drill
+                        [(drill.iter().position(|x| x.1 == a.1).unwrap_or(0) + 1) % drill.len()];
+                }
+                out.push(Prompt {
+                    kind: Kind::Pair,
+                    shown: format!("{}   {}   x3", word_shown(&a.0, a.1), word_shown(&b.0, b.1)),
+                    strokes: [a.1, b.1].repeat(3),
+                });
+            }
+        }
+        Round::Phrases => {
+            for _ in 0..4 {
+                out.push(run(rng, 4, Kind::Phrase));
+            }
+        }
+        Round::Sentence => {
+            for _ in 0..2 {
+                out.push(run(rng, 8, Kind::Sentence));
             }
         }
     }
@@ -679,21 +695,40 @@ pub struct Motion {
 /// A press starts past this (thousandths of travel, before the dead zones) and ends below half of it.
 const SEG: u16 = 150;
 
-/// The presses of one key in `w`: (first, last) frame index of each.
+/// The presses of one key in `w`: (first, last) frame index of each. A press ends when the key comes back below
+/// `SEG / 2` or below 40 % of its deepest point (let go and pressed again without coming all the way up is two).
 fn segments(w: &[Frame], k: usize) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let mut start = None;
-    for (i, f) in w.iter().enumerate() {
-        match start {
-            None if f.depth[k] >= SEG => start = Some(i),
-            Some(s) if f.depth[k] < SEG / 2 => {
-                out.push((s, i));
-                start = None;
-            }
-            _ => {}
-        }
+    enum S {
+        Up,
+        In(usize, u16),
+        /// Ended part way up: a new press needs a rise of `SEG` from the lowest point since
+        Rearm(u16),
     }
-    if let Some(s) = start {
+    let mut out = Vec::new();
+    let mut st = S::Up;
+    for (i, f) in w.iter().enumerate() {
+        let d = f.depth[k];
+        st = match st {
+            S::Up if d >= SEG => S::In(i, d),
+            S::Up => S::Up,
+            S::In(s, peak) => {
+                let peak = peak.max(d);
+                if d < SEG / 2 {
+                    out.push((s, i));
+                    S::Up
+                } else if d < peak * 2 / 5 {
+                    out.push((s, i));
+                    S::Rearm(d)
+                } else {
+                    S::In(s, peak)
+                }
+            }
+            S::Rearm(_) if d < SEG / 2 => S::Up,
+            S::Rearm(low) if d >= low + SEG => S::In(i, d),
+            S::Rearm(low) => S::Rearm(low.min(d)),
+        };
+    }
+    if let S::In(s, _) = st {
         out.push((s, w.len() - 1));
     }
     out
@@ -711,35 +746,70 @@ pub fn motion(frames: &[Frame], attempts: &[Attempt], params: &[KeyParams]) -> M
         keys: vec![KeyMotion::default(); NUM_KEYS],
         ..Motion::default()
     };
-    for a in attempts {
+    let union = |a: Option<&Attempt>| a.map_or(0, |a| a.meant.iter().fold(0, |x, y| x | y));
+    for (ai, a) in attempts.iter().enumerate() {
         let w = window(frames, a);
         if w.is_empty() {
             continue;
         }
-        let meant = a.meant.iter().fold(0, |x, y| x | y);
+        let meant = union(Some(a));
+        // keys of the prompts before and after are no brushes: a hand on its way
+        let around =
+            union(ai.checked_sub(1).and_then(|i| attempts.get(i))) | union(attempts.get(ai + 1));
+        // the keys that make the prompt's chords, the deepest of each bit
+        let pressed: Vec<usize> = keys
+            .iter()
+            .copied()
+            .filter(|&k| map.bits(k) & meant != 0 && deepest_of(w, &keys, map.bits(k)) == Some(k))
+            .collect();
         for &k in &keys {
             let b = map.bits(k);
             let d = |i: usize| sc[k].apply(w[i].depth[k]);
             if meant & b == 0 {
-                m.keys[k].brush.push((0..w.len()).map(d).max().unwrap_or(0));
+                // A brush: a neighbour of a key being pressed, while it is pressed, and not a key of the prompts
+                // around it
+                let near: Vec<usize> = pressed
+                    .iter()
+                    .copied()
+                    .filter(|&j| neighbours(j, k))
+                    .collect();
+                if near.is_empty() || around & b != 0 {
+                    continue;
+                }
+                let peak = (0..w.len())
+                    .filter(|&i| near.iter().any(|&j| w[i].depth[j] >= 500))
+                    .map(d)
+                    .max();
+                if let Some(p) = peak {
+                    m.keys[k].brush.push(p);
+                }
                 continue;
             }
-            if deepest_of(w, &keys, b) != Some(k) {
+            if !pressed.contains(&k) {
                 continue;
             }
+            let segs = segments(w, k);
+            let raw_peaks: Vec<u16> = segs
+                .iter()
+                .map(|&(s, e)| (s..=e).map(|i| w[i].depth[k]).max().unwrap_or(0))
+                .collect();
+            // a press is at least half as deep as this key's usual press here: a resting finger is none
+            let usual = quantile(&raw_peaks, 0.5).unwrap_or(0);
             let km = &mut m.keys[k];
-            for (s, e) in segments(w, k) {
+            for (&(s, e), &raw_peak) in segs.iter().zip(&raw_peaks) {
+                if raw_peak < (usual / 2).max(300) {
+                    continue;
+                }
                 let peak = (s..=e).map(d).max().unwrap_or(0);
-                let raw_peak = (s..=e).map(|i| w[i].depth[k]).max().unwrap_or(0);
                 km.intended.push(peak);
                 let at = |frac: f64, from_end: bool| {
                     let line = (f64::from(raw_peak) * frac) as u16;
-                    let mut it: Box<dyn Iterator<Item = usize>> = if from_end {
-                        Box::new((s..=e).rev())
+                    if from_end {
+                        (s..=e).rev().find(|&i| w[i].depth[k] >= line)
                     } else {
-                        Box::new(s..=e)
-                    };
-                    it.find(|&i| w[i].depth[k] >= line).map(|i| w[i].t)
+                        (s..=e).find(|&i| w[i].depth[k] >= line)
+                    }
+                    .map(|i| w[i].t)
                 };
                 if let (Some(a1), Some(a2), Some(b2), Some(b1)) =
                     (at(0.2, false), at(0.8, false), at(0.8, true), at(0.2, true))
@@ -750,47 +820,46 @@ pub fn motion(frames: &[Frame], attempts: &[Attempt], params: &[KeyParams]) -> M
                 if let (Some(h0), Some(h1)) = (at(0.5, false), at(0.5, true)) {
                     km.dwell_ms.push(ms(h0, h1));
                 }
-                if let (Some(h0), Some(h1)) = (at(0.9, false), at(0.9, true)) {
-                    let lo = |i: usize| w[i].t >= h0 && w[i].t <= h1;
-                    if let Some(low) = (s..=e).filter(|&i| lo(i)).map(d).min() {
-                        km.settle.push(low);
-                    }
+                if let (Some(h0), Some(h1)) = (at(0.9, false), at(0.9, true))
+                    && let Some(low) = (s..=e)
+                        .filter(|&i| w[i].t >= h0 && w[i].t <= h1)
+                        .map(d)
+                        .min()
+                {
+                    km.settle.push(low);
                 }
             }
         }
         // chords: how far apart their keys land and let go (half way down), each time the chord is held
-        if !matches!(a.kind, Kind::Chord | Kind::Split) {
-            continue;
-        }
-        let chord: Vec<usize> = keys
-            .iter()
-            .copied()
-            .filter(|&k| map.bits(k) & meant != 0 && deepest_of(w, &keys, map.bits(k)) == Some(k))
-            .collect();
-        if chord.len() < 2 {
+        if pressed.len() < 2 {
             continue;
         }
         let half = |k: usize, i: usize| w[i].depth[k] >= 500;
         let mut i = 0;
         while i < w.len() {
-            if !chord.iter().any(|&k| half(k, i)) {
+            if !pressed.iter().any(|&k| half(k, i)) {
                 i += 1;
                 continue;
             }
             let s = i;
-            while i < w.len() && chord.iter().any(|&k| half(k, i)) {
+            while i < w.len() && pressed.iter().any(|&k| half(k, i)) {
                 i += 1;
             }
             let e = i - 1;
-            let firsts: Vec<u64> = chord
+            let firsts: Vec<u64> = pressed
                 .iter()
                 .filter_map(|&k| (s..=e).find(|&j| half(k, j)).map(|j| w[j].t))
                 .collect();
-            let lasts: Vec<u64> = chord
+            let lasts: Vec<u64> = pressed
                 .iter()
                 .filter_map(|&k| (s..=e).rev().find(|&j| half(k, j)).map(|j| w[j].t))
                 .collect();
-            if firsts.len() == chord.len() {
+            // only the stroke of the prompt that has all these keys: other strokes of a pair have fewer
+            if firsts.len() == pressed.len()
+                && a.meant
+                    .iter()
+                    .any(|&st| pressed.iter().all(|&k| map.bits(k) & st != 0))
+            {
                 let (a0, a1) = (firsts.iter().min().unwrap(), firsts.iter().max().unwrap());
                 let (b0, b1) = (lasts.iter().min().unwrap(), lasts.iter().max().unwrap());
                 m.onset_ms.push(ms(*a0, *a1));
@@ -824,9 +893,12 @@ pub const BRUSH_MARGIN: u16 = 60;
 pub const SETTLE_MARGIN: u16 = 60;
 /// Actuation and release at least this far apart (the noise of a held key).
 pub const GAP_MIN: u16 = 100;
-const ACT_MIN: u16 = 250;
+const ACT_MIN: u16 = 300;
 const ACT_MAX: u16 = 900;
-const REL_MIN: u16 = 100;
+/// A release lower than this keeps a stroke open while the next one starts (merges).
+const REL_MIN: u16 = 300;
+/// One fit moves a key's actuation or release by this much at most: the next round shows where it really goes.
+pub const MAX_STEP: u16 = 150;
 /// Smaller moves than this are not made.
 const STEP_MIN: u16 = 20;
 
@@ -865,7 +937,11 @@ fn errors_on(rule: Rule<'_>, frames: &[Frame], attempts: &[Attempt]) -> usize {
 }
 
 /// One key's thresholds from its kinematics, or why not.
-fn key_fit(km: &KeyMotion, cur: &KeyParams) -> Result<(u16, u16, String), Verdict> {
+fn key_fit(
+    km: &KeyMotion,
+    cur: &KeyParams,
+    all_b99: Option<u16>,
+) -> Result<(u16, u16, String), Verdict> {
     if km.intended.len() < MIN_SAMPLES {
         return Err(Verdict::Kept(format!(
             "{} intended presses, {MIN_SAMPLES} needed",
@@ -876,26 +952,48 @@ fn key_fit(km: &KeyMotion, cur: &KeyParams) -> Result<(u16, u16, String), Verdic
     let b99 = if km.brush.len() >= MIN_SAMPLES {
         quantile(&km.brush, 0.99).unwrap_or(0)
     } else {
-        // not seen beside its neighbours enough: keep the actuation where it is, or deeper
-        cur.actuation.saturating_sub(BRUSH_MARGIN)
+        // not seen beside its neighbours enough: the brushes of every key, else the actuation where it is or deeper
+        all_b99.unwrap_or_else(|| cur.actuation.saturating_sub(BRUSH_MARGIN))
     };
     let hi = p5.saturating_sub(PRESS_MARGIN).min(ACT_MAX);
     let lo = (b99 + BRUSH_MARGIN).max(ACT_MIN);
+    if hi < ACT_MIN {
+        return Err(Verdict::Unsafe(format!(
+            "its shallowest presses ({p5}, 5th pct) leave no actuation of {ACT_MIN} or more {PRESS_MARGIN} below them (pressed that lightly, or a calibrated bottom deeper than the key goes)"
+        )));
+    }
     if hi < lo {
         return Err(Verdict::Unsafe(format!(
             "deepest brushes {b99} reach its shallowest presses {p5}: no actuation separates them (a keycap rubbing, the switch, the PCB flexing under its neighbours)"
         )));
     }
-    let act = round10(u16::midpoint(lo, hi)).clamp(lo, hi);
+    // one step at a time, and never outside the safe window
+    let act = round10(u16::midpoint(lo, hi))
+        .clamp(
+            cur.actuation.saturating_sub(MAX_STEP),
+            cur.actuation + MAX_STEP,
+        )
+        .clamp(lo, hi);
     // the lowest a held press went: a release above it ends a single-key stroke early (a split)
     let settle = (km.settle.len() >= MIN_SAMPLES)
         .then(|| quantile(&km.settle, 0.0))
         .flatten();
+    if let Some(s) = settle
+        && s < REL_MIN + SETTLE_MARGIN
+    {
+        return Err(Verdict::Unsafe(format!(
+            "held presses sink to {s}: no release at {REL_MIN} or more stays below them (the key does not stay down: its switch or keycap, or a calibrated bottom deeper than it goes)"
+        )));
+    }
     let rel_cap = act.saturating_sub(GAP_MIN);
     let rel = settle
         .map_or_else(
             || act.saturating_sub(cur.actuation.saturating_sub(cur.release_point).max(GAP_MIN)),
             |s5| round10(s5.saturating_sub(SETTLE_MARGIN).min(rel_cap)),
+        )
+        .clamp(
+            cur.release_point.saturating_sub(MAX_STEP),
+            cur.release_point + MAX_STEP,
         )
         .max(REL_MIN);
     if act < rel + GAP_MIN {
@@ -927,8 +1025,16 @@ pub fn fit(
     let mut new = params.to_vec();
     let mut verdicts = Vec::new();
     let mut why = BTreeMap::new();
+    let all: Vec<u16> = m
+        .keys
+        .iter()
+        .flat_map(|k| k.brush.iter().copied())
+        .collect();
+    let all_b99 = (all.len() >= MIN_SAMPLES)
+        .then(|| quantile(&all, 0.99))
+        .flatten();
     for &k in &keys {
-        match key_fit(&m.keys[k], &params[k]) {
+        match key_fit(&m.keys[k], &params[k], all_b99) {
             Ok((act, rel, w)) => {
                 let cur = &params[k];
                 if act.abs_diff(cur.actuation) < STEP_MIN
@@ -1478,12 +1584,15 @@ pub fn read_board(link: &dyn Link) -> Result<(Vec<KeyParams>, DepthStrokeCfg, Re
 // ---------------------------------------------------------------------------------------------------------------
 // Live: when a prompt is done
 
+/// A prompt starts counting only once every key has been up this long: what the hands were still doing for the last
+/// one is not this one's.
+pub const ARM_QUIET_US: u64 = 200_000;
 /// After the strokes asked for, every key up this long ends the prompt ...
-pub const DONE_QUIET_US: u64 = 300_000;
+pub const DONE_QUIET_US: u64 = 400_000;
 /// ... and after fewer strokes this long (a stroke merged or lost).
-pub const SHORT_QUIET_US: u64 = 1_500_000;
+pub const SHORT_QUIET_US: u64 = 2_500_000;
 /// Nothing at all for this long: the prompt is skipped; and no prompt lasts longer.
-pub const IDLE_US: u64 = 15_000_000;
+pub const IDLE_US: u64 = 20_000_000;
 
 /// Follows one prompt live: the strokes the board makes and when the prompt is done.
 pub struct Live {
@@ -1494,6 +1603,8 @@ pub struct Live {
     was: [bool; NUM_KEYS],
     pub strokes: Vec<u32>,
     pub started: Option<u64>,
+    /// Every key has been up long enough since the prompt was shown
+    armed: bool,
     last_touch: Option<u64>,
     shown_at: Option<u64>,
 }
@@ -1523,17 +1634,23 @@ impl Live {
             was: [false; NUM_KEYS],
             strokes: Vec::new(),
             started: None,
+            armed: false,
             last_touch: None,
             shown_at: None,
         }
     }
 
-    /// The next prompt (the engines carry on).
+    /// The next prompt (the engines carry on; it counts once every key has been up for [`ARM_QUIET_US`]).
     pub fn next(&mut self) {
         self.strokes.clear();
         self.started = None;
-        self.last_touch = None;
+        self.armed = false;
         self.shown_at = None;
+    }
+
+    /// Whether the prompt counts yet (every key was up long enough).
+    pub const fn armed(&self) -> bool {
+        self.armed
     }
 
     /// One frame; `want` strokes are asked for; `depth` when the board judges by the depth-stroke engine.
@@ -1549,8 +1666,13 @@ impl Live {
             None => core::array::from_fn(|k| f.is_down(k)),
         };
         let any_down = self.keys.iter().any(|&k| virt[k]);
-        if self.started.is_none() && any_down {
-            self.started = Some(f.t.saturating_sub(30_000));
+        let touched = any_down || self.keys.iter().any(|&k| f.depth[k] >= SEG);
+        let quiet_since = self.last_touch.unwrap_or(0);
+        if !self.armed && !touched && f.t.saturating_sub(quiet_since) >= ARM_QUIET_US {
+            self.armed = true;
+        }
+        if self.armed && self.started.is_none() && any_down {
+            self.started = Some(f.t.saturating_sub(10_000));
         }
         for pass in [false, true] {
             for &k in &self.keys {
@@ -1559,13 +1681,14 @@ impl Live {
                     let ms = (f.t / 1000) as u32;
                     if virt[k] {
                         self.cap.press_at(k, ms);
-                    } else if let Some(b) = self.cap.release_at(k, ms) {
+                    } else if let Some(b) = self.cap.release_at(k, ms)
+                        && self.started.is_some()
+                    {
                         self.strokes.push(b);
                     }
                 }
             }
         }
-        let touched = any_down || self.keys.iter().any(|&k| f.depth[k] >= SEG);
         if touched {
             self.last_touch = Some(f.t);
         }
@@ -1674,11 +1797,31 @@ mod tests {
     }
 
     #[test]
-    fn rounds_are_drills_that_read_back_as_strokes() {
-        let words = vec![
-            ("the".to_owned(), bits("-T")),
-            ("people".to_owned(), bits("PAOEPL")),
-        ];
+    fn rounds_are_the_owners_words_repeated_then_in_runs() {
+        let words: Vec<(String, u32)> = [
+            ("the", "-T"),
+            ("people", "PAOEPL"),
+            ("and", "SKP"),
+            ("of", "-F"),
+            ("you", "KWRU"),
+            ("this", "TH-S"),
+            ("good", "TKPWAOD"),
+            ("was", "WAZ"),
+            ("work", "WORBG"),
+            ("him", "HEUPL"),
+            ("it", "T"),
+        ]
+        .iter()
+        .map(|(w, o)| ((*w).to_owned(), bits(o)))
+        .collect();
+        let drill = drill_words(&words);
+        let all = words.iter().fold(0, |a, w| a | w.1);
+        assert_eq!(
+            drill.iter().fold(0, |a, w| a | w.1),
+            all,
+            "every key the words have"
+        );
+        assert!(drill.len() <= 2 * DRILL_WORDS);
         let mut rng = Rng::new(7);
         for r in ROUNDS {
             let p = round_prompts(r, &words, &mut rng);
@@ -1688,23 +1831,24 @@ mod tests {
                     .all(|x| !x.strokes.is_empty() && x.strokes.iter().all(|&b| b != 0))
             );
         }
-        // every single key of both hands and the thumbs is drilled alone, several times
-        let singles: Vec<u32> = [Round::LeftKeys, Round::RightKeys]
-            .iter()
-            .flat_map(|&r| round_prompts(r, &words, &mut rng))
-            .filter(|p| p.strokes.iter().all(|s| *s == p.strokes[0]))
-            .map(|p| p.strokes[0])
-            .collect();
-        for k in LEFT.iter().chain(&THUMBS).chain(&RIGHT) {
-            assert!(singles.contains(&bits(k)), "{k}");
-        }
-        for x in round_prompts(Round::Chords, &words, &mut rng)
-            .iter()
-            .filter(|x| x.kind == Kind::Split)
-        {
-            let b = x.strokes[0];
-            assert!(b & 0x7f != 0 && b & 0x3f_f000 != 0, "{}", x.shown);
-        }
+        // a repeat is one word six times, shown with its outline
+        let rep = round_prompts(Round::Words, &words, &mut rng);
+        assert!(rep.iter().all(|x| x.kind == Kind::Repeat
+            && x.strokes.len() == REPS
+            && x.strokes.iter().all(|&s| s == x.strokes[0])));
+        let more = round_prompts(Round::MoreWords, &words, &mut rng);
+        assert!(
+            rep.iter()
+                .chain(&more)
+                .any(|x| x.shown.contains("people PAOEPL")),
+            "{rep:?}"
+        );
+        let pairs = round_prompts(Round::Pairs, &words, &mut rng);
+        assert!(
+            pairs
+                .iter()
+                .all(|x| x.strokes.len() == 6 && x.strokes[0] != x.strokes[1])
+        );
         assert!(round_prompts(Round::Words, &[], &mut rng).is_empty());
     }
 
@@ -1742,8 +1886,8 @@ mod tests {
         ];
         let frames = synth(&presses, 700, &p);
         let att = vec![
-            attempt(Kind::Chord, 50, 350, &["ST"]),
-            attempt(Kind::Single, 380, 650, &["-F"]),
+            attempt(Kind::Repeat, 50, 350, &["ST"]),
+            attempt(Kind::Repeat, 380, 650, &["-F"]),
         ];
         for rule in [Rule::Board, Rule::Fixed(&p)] {
             let t = score(rule, &frames, &att);
@@ -1774,12 +1918,12 @@ mod tests {
             let t = 100 + i * 300;
             presses.push((mains, t, 60, 950));
             presses.push((withs, t + 5, 50, peak));
-            att.push(attempt(Kind::Split, t - 50, t + 250, &[meant]));
+            att.push(attempt(Kind::Repeat, t - 50, t + 250, &[meant]));
         }
         for i in 0..n {
             let t = 100 + (n + i) * 300;
             presses.push((alones, t, 60, 950));
-            att.push(attempt(Kind::Single, t - 50, t + 250, &[alone_meant]));
+            att.push(attempt(Kind::Repeat, t - 50, t + 250, &[alone_meant]));
         }
         (presses, att)
     }
@@ -1788,7 +1932,7 @@ mod tests {
     fn shallow_presses_are_missed_and_the_fit_lowers_that_keys_actuation_safely() {
         // the thumb (A, T1) goes to 56 % every time: 600 misses it
         let p = steno(600, 400);
-        let (presses, att) = drills(8, "R4C2", "T1", 560, "SA", "R4C2", "S");
+        let (presses, att) = drills(8, "R4C2", "T1", 560, "SA", "T2", "O");
         let frames = synth(&presses, 100 + 16 * 300 + 300, &p);
         let t = score(Rule::Board, &frames, &att);
         assert_eq!((t.all.exact, t.all.dropped_keys), (8, 8), "{t:?}");
@@ -1798,7 +1942,7 @@ mod tests {
         assert!(diag_text(&d, &p).contains("T1"));
         let m = motion(&frames, &att, &p);
         assert_eq!(m.keys[a].intended.len(), 8);
-        assert!(m.keys[a].brush.iter().all(|&b| b == 0));
+        assert!(!m.keys[a].brush.is_empty() && m.keys[a].brush.iter().all(|&b| b == 0));
         let f = fit(&frames, &att, &p, &DepthStrokeCfg::OFF, &DEFAULT_REFS);
         assert!(f.changed.contains(&a), "{}", fit_text(&f));
         // between its brushes (none) and its shallowest press, with the margins
@@ -1851,10 +1995,12 @@ mod tests {
             let t = 100 + i * 300;
             presses.push((&["R4C3"][..], t, 60, 950));
             presses.push((&["R3C3"][..], t + 5, 50, 750));
-            att.push(attempt(Kind::Single, t - 50, t + 250, &["K"]));
+            att.push(attempt(Kind::Repeat, t - 50, t + 250, &["K"]));
+        }
+        for i in 0..8u64 {
             let t = 100 + (8 + i) * 300;
             presses.push((&["R3C3"][..], t, 60, 760));
-            att.push(attempt(Kind::Single, t - 50, t + 250, &["T"]));
+            att.push(attempt(Kind::Repeat, t - 50, t + 250, &["T"]));
         }
         let frames = synth(&presses, 100 + 16 * 300 + 300, &p);
         let w = key_index("R3C3").unwrap();
@@ -1878,7 +2024,7 @@ mod tests {
             (&["R4C2", "R3C3"][..], 165, 40, 950),
         ];
         let frames = synth(&presses, 600, &p);
-        let att = vec![attempt(Kind::Chord, 50, 500, &["ST"])];
+        let att = vec![attempt(Kind::Repeat, 50, 500, &["ST"])];
         let t = score(Rule::Board, &frames, &att);
         assert_eq!((t.all.splits, t.all.exact), (1, 1), "{t:?}");
         let d = diagnose(Rule::Board, &frames, &att);
@@ -1891,7 +2037,7 @@ mod tests {
         let presses: Vec<(&[&str], u64, u64, u16)> =
             vec![(&["R3C8"][..], 100, 50, 950), (&["R4C2"][..], 250, 50, 950)];
         let frames = synth(&presses, 500, &p);
-        let att = vec![attempt(Kind::Single, 50, 450, &["-F"])];
+        let att = vec![attempt(Kind::Repeat, 50, 450, &["-F"])];
         let t = score(Rule::Board, &frames, &att);
         assert_eq!(
             (t.phantoms, t.all.extra_strokes, t.all.exact),
@@ -1910,7 +2056,7 @@ mod tests {
             // T lands 20 ms after S and lets go 10 ms after it
             presses.push((&["R4C2"][..], t, 80, 950));
             presses.push((&["R3C3"][..], t + 20, 70, 950));
-            att.push(attempt(Kind::Chord, t - 50, t + 250, &["ST"]));
+            att.push(attempt(Kind::Repeat, t - 50, t + 250, &["ST"]));
         }
         let frames = synth(&presses, 100 + 6 * 300 + 300, &p);
         let m = motion(&frames, &att, &p);
@@ -1943,6 +2089,19 @@ mod tests {
         let (a, b) = done.expect("done");
         assert_eq!(live.strokes, vec![bits("S"), bits("T")]);
         assert!(a < 1_100_000 && b >= 1_350_000 + DONE_QUIET_US, "{a} {b}");
+        // the next prompt counts only once every key has been up a while: a key still held is not its stroke
+        live.next();
+        let held: Vec<(&[&str], u64, u64, u16)> =
+            vec![(&["R4C2"][..], 0, 100, 950), (&["R3C3"][..], 400, 50, 950)];
+        let frames = synth(&held, 1500, &p);
+        let mut done = None;
+        for f in &frames {
+            if let Step::Done(..) = live.step(f, 1, None) {
+                done = Some(live.strokes.clone());
+                break;
+            }
+        }
+        assert_eq!(done, Some(vec![bits("T")]));
         let mut live = Live::new();
         let mut cfg = DepthStrokeCfg::OFF;
         cfg.enabled = true;
@@ -1959,7 +2118,7 @@ mod tests {
         let p = steno(600, 400);
         let presses: Vec<(&[&str], u64, u64, u16)> = vec![(&["R4C2", "R3C3"][..], 100, 60, 950)];
         let frames = synth(&presses, 400, &p);
-        let att = vec![attempt(Kind::Fast, 50, 350, &["ST"])];
+        let att = vec![attempt(Kind::Sentence, 50, 350, &["ST"])];
         let dir = std::env::temp_dir().join(format!("practice-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         save(&dir, &frames, &att, &p, &DepthStrokeCfg::OFF).unwrap();
