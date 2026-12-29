@@ -760,7 +760,12 @@ impl Rig {
             s.tier = plan.tier as u8;
             s.switch_on = self.power.switch_in();
         });
-        WORK.signal(());
+        // The radio task acts on a new plan, on reports while the radio runs, and takes the reports itself without USB;
+        // wired with the radio off it has nothing to do each scan (it still wakes every 20 ms on its own), and waking it
+        // anyway put one more task poll in every scan period
+        if plan.radio || plan != old || !super::USB_TASKS.load(Ordering::Relaxed) {
+            WORK.signal(());
+        }
         false
     }
 }
@@ -1094,8 +1099,12 @@ pub async fn radio_task(uart: BufferedUart<'static>) -> ! {
             // the answer says what changed
             status_at = now.wrapping_sub(STATUS_EVERY_MS - 2);
         }
-        // the scan's pacing (`paced`) waits for this to be taken
-        let _ = super::REPORTS.try_take();
+        // the scan's pacing (`paced`) waits for this to be taken. Only without USB: with the USB tasks running, the
+        // keyboard task takes every report, and one taken here (the radio task is woken on every scan) while it was
+        // still sending the one before would never reach the host (`REPORTS` holds only the newest state)
+        if !super::USB_TASKS.load(Ordering::Relaxed) {
+            let _ = super::REPORTS.try_take();
+        }
         if on {
             if !was_on && newest != NkroReport::default() && KEYS.is_empty() {
                 keyboard = newest;

@@ -265,6 +265,8 @@ fn usb_setup(packet: [u8; 8]) {
 }
 
 static BOOT_PROTOCOL: AtomicBool = AtomicBool::new(false);
+/// The USB device and its report tasks were started (USB 5 V at boot): `hid_task` is the one that takes `REPORTS`.
+static USB_TASKS: AtomicBool = AtomicBool::new(false);
 static SCAN_CYCLES: AtomicU32 = AtomicU32::new(0);
 static SCAN_ERRORS: AtomicU32 = AtomicU32::new(0);
 /// Mirror of `Shared::debug.enabled()`, so the scan and USB tasks pay one relaxed load when it is off.
@@ -705,6 +707,7 @@ fn start_usb(
     builder.handler(USB_EVENTS.init(UsbEvents));
 
     let usb = builder.build();
+    USB_TASKS.store(true, Ordering::Relaxed);
 
     spawner.spawn(usb_task(usb).unwrap());
     spawner.spawn(hid_task(kb).unwrap());
