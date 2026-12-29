@@ -460,10 +460,8 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
                 A::Switch(self.switch_state(now))
             }
             R::Dry { mode } => {
-                if mode < 2 {
-                    self.dry.set(mode == 1, now);
-                }
-                ack(c::DRY, Status::Ok, u16::from(self.dry.is_on(now)))
+                let detail = self.dry.request(mode, now);
+                ack(c::DRY, Status::Ok, detail)
             }
             R::GameMode { mode } => {
                 if mode < 2 {

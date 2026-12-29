@@ -74,7 +74,7 @@ progress { width: 100%; height: 10px; }
 <body>
 <main>
 <h1>lykboard live view and calibration</h1>
-<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration. Everything on this page is live: it connects by itself once the board has been allowed, and keeps status, layers, calibration and profile up to date without a refresh. While this tab is connected and in front the board is in dry mode: it works as usual (layers, Fn, depth, LEDs) but sends no keys, mouse or steno to the computer; it types again when you switch away.</p>
+<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration. Everything on this page is live: it connects by itself once the board has been allowed, and keeps status, layers, calibration and profile up to date without a refresh. The keyboard types as normal until you type a letter into this page; then the board is in dry mode: it works as usual (layers, Fn, depth, LEDs) but sends no keys, mouse or steno to the computer. Esc five times or Fn five times leaves it, and so does switching away.</p>
 
 <div id="unsupported" class="card err" hidden></div>
 
@@ -275,25 +275,33 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-// ---- dry: the board works as usual but sends nothing to the computer while this tab is connected, visible and focused
-// (lib.js DryFollow). Nothing about the keys changes: layers, Fn and the legends follow the board live.
-const dry = new lib.DryFollow(() => { dm = new lib.DryMode(board, timers, renderDry); return dm; }, (e, what) => {
-  showError((what === 'start' ? 'Dry mode could not start: ' : 'Leaving dry mode failed: ') + (e.message || e) + '. ' +
-    (what === 'start' ? 'The keyboard types normally.' : 'The keyboard types again ' + timeoutS + ' s after this page stops.'));
-});
-const wantDry = () => !!board && document.visibilityState === 'visible' && document.hasFocus();
-// Calibration runs inside dry mode, so nothing may switch it off meanwhile.
-function applyDry() { return dry.set(busy ? !!board : wantDry()); }
+// ---- dry: the board works as usual but sends nothing to the computer (lib.js DryMode). Nothing turns it on but a key
+// typed into this page (lib.deliberateKey), so switching to the tab never takes the keyboard; blur, a hidden tab and
+// leaving the page give it back at once, and Esc x5 / Fn x5 end it on the board itself. Layers, Fn and the legends
+// follow the board live either way.
+const DRY_TEXT = 'Dry: the board sends nothing to the PC. Esc x5 or Fn x5 to leave';
+const front = () => document.visibilityState === 'visible' && document.hasFocus();
+// keys pressed to calibrate may come through as it ends: they are not typing
+let armAfter = 0;
+function armDry(ev) {
+  if (!dm || busy || Date.now() < armAfter || !front() || !lib.deliberateKey(ev)) return;
+  dm.arm().then(() => showError(''), (e) => showError('Dry mode could not start: ' + (e.message || e) + '. The keyboard types normally.'));
+}
+function dropDry() { if (dm) dm.drop(); }
 function renderDry() {
   const pill = $('dry'), txt = $('testtext');
   pill.hidden = !board;
-  if (!board) { txt.hidden = true; return; }
-  const on = !!(dm && dm.running);
-  let t = '';
+  if (!board || !dm) { txt.hidden = true; return; }
+  const on = dm.state === 'on';
+  let t;
   if (on && dm.error) t = 'Lost contact with the board: the keyboard types again ' + timeoutS + ' s after the last answer.';
-  pill.textContent = on && dm.active && !dm.error ? 'dry: keyboard sends nothing' : on ? 'dry: starting' : 'keyboard typing';
+  else if (on) t = DRY_TEXT;
+  else if (dm.left === 'gesture') t = 'Dry was left by Esc x5 / Fn x5: the keyboard types again. Type a letter here to go dry again.';
+  else t = (dm.left ? 'The board ended dry mode by itself. ' : '') + 'The keyboard types normally. Type a letter here to go dry.';
+  pill.textContent = on && !dm.error ? 'dry: keyboard sends nothing' : dm.state === 'starting' ? 'dry: starting' : 'keyboard typing';
   pill.className = 'pill' + (on ? ' dry' : '');
-  txt.textContent = t; txt.hidden = !t;
+  if (txt.textContent !== t) txt.textContent = t;
+  txt.hidden = false;
 }
 
 const CLICK_HINT = 'Click a key for its numbers; click it again or press Esc to let go.';
@@ -597,10 +605,10 @@ async function attach(dev) {
     throw e;
   }
   device = dev; board = b;
+  dm = new lib.DryMode(b, timers, renderDry);
   setState('connected: ' + dev.productName, 'ok');
   mode = 'live';
   buttons(); renderTable(true);
-  await applyDry();
   startPoller();
   dirty = true;
 }
@@ -616,7 +624,7 @@ async function connect() {
 async function disconnect() {
   connector.manualDisconnect();
   if (poller) { poller.stop(); poller = null; }
-  await dry.set(false);
+  dropDry();
   dm = null;
   const d = device;
   if (d && inputHandler) d.removeEventListener('inputreport', inputHandler);
@@ -653,8 +661,7 @@ async function calibrate() {
     },
   };
   try {
-    // The board sends nothing while it calibrates, and dry mode stays on meanwhile.
-    await dry.set(true); renderDry();
+    // The board sends nothing while it calibrates; dry mode stays as it was.
     const r = await lib.calibrate(board, io);
     statuses = r.statuses;
     if (r.kept) {
@@ -676,7 +683,8 @@ async function calibrate() {
   }
   busy = false; $('bar').hidden = true; $('cancel').textContent = 'Cancel'; buttons(); dirty = true;
   mode = 'live';
-  if (board) { startPoller(); applyDry(); }
+  armAfter = Date.now() + 1000;
+  if (board) startPoller();
 }
 
 // ---- "No switch fitted" in a key's details (protocol 10): the key gets the fixed calibration, or goes back to learning
@@ -725,13 +733,12 @@ $('connect').addEventListener('click', connect);
 $('disconnect').addEventListener('click', disconnect);
 $('calibrate').addEventListener('click', calibrate);
 $('cancel').addEventListener('click', () => { cancel = true; $('step').textContent = $('cancel').textContent === 'Partial save' ? 'Saving what finished...' : 'Cancelling...'; });
-document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') select(null); });
-document.addEventListener('visibilitychange', applyDry);
-window.addEventListener('focus', applyDry);
-window.addEventListener('blur', applyDry);
-// Leaving the page: put the key modes back without waiting for an answer (the 3 s heartbeat timeout is the net).
-window.addEventListener('pagehide', () => { if (dm) dm.stopFast(); });
-window.addEventListener('beforeunload', () => { if (dm) dm.stopFast(); });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') select(null); armDry(ev); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') dropDry(); });
+window.addEventListener('blur', dropDry);
+// Leaving the page: the off goes out without waiting (the board's 2 s heartbeat timeout is the net).
+window.addEventListener('pagehide', dropDry);
+window.addEventListener('beforeunload', dropDry);
 
 buildMap();
 renderSettings();

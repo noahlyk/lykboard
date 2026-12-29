@@ -16,6 +16,7 @@ use steno_common::calib::{
     ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, Kept, MIN_SPAN, NO_SWITCH_BOTTOM_MV, NO_SWITCH_MARGIN,
     NO_SWITCH_REST_MV, NOISY_REST_P2P, Phase,
 };
+use steno_common::dry::{detail as dry_detail, mode as dry_mode};
 use steno_common::extras::WasdMode;
 use steno_common::hid::VENDOR_REPORT_LEN;
 use steno_common::keymap::Sub;
@@ -91,6 +92,11 @@ fn constants() -> Value {
         "min_span": MIN_SPAN,
         "heartbeat_timeout_ms": HEARTBEAT_TIMEOUT_MS,
         "dry_timeout_ms": steno_common::dry::TIMEOUT_MS,
+        "dry_mode": {
+            "off": dry_mode::OFF, "on": dry_mode::ON, "ask": dry_mode::ASK, "beat": dry_mode::BEAT,
+            "on_typed": dry_mode::ON_TYPED,
+        },
+        "dry_detail": { "on": dry_detail::ON, "escaped": dry_detail::ESCAPED },
         "key_mode": {
             "normal": KeyMode::Normal as u8,
             "stream": KeyMode::Stream as u8,
@@ -736,20 +742,26 @@ fn sessions() -> Value {
         ),
     ];
 
-    // 6. dry mode: on, the heartbeat that keeps it on (the same answer every time), then off
+    // 6. dry mode: on after typing, the beat that keeps it on (the same answer every time), then off
     let dry_ack = |detail: u16| km::Response::Ack {
         cmd: ev::DRY,
         status: Status::Ok,
         detail,
     };
     let dry = vec![
-        km_step(km::Request::Dry { mode: 1 }, &dry_ack(1)),
-        km_sticky(km::Request::Dry { mode: 1 }, &dry_ack(1)),
+        km_step(km::Request::Dry { mode: 4 }, &dry_ack(1)),
+        km_sticky(km::Request::Dry { mode: 3 }, &dry_ack(1)),
         km_step(km::Request::Dry { mode: 0 }, &dry_ack(0)),
+    ];
+    // left on the board by Esc x5 / Fn x5: the beat says so, and the next typed key turns it on again
+    let dry_escaped = vec![
+        km_step(km::Request::Dry { mode: 4 }, &dry_ack(1)),
+        km_step(km::Request::Dry { mode: 3 }, &dry_ack(2)),
+        km_step(km::Request::Dry { mode: 4 }, &dry_ack(1)),
     ];
     // 7. the board does not know the command (older firmware): the page says so and the keyboard types
     let dry_refused = vec![km_step(
-        km::Request::Dry { mode: 1 },
+        km::Request::Dry { mode: 4 },
         &km::Response::Ack {
             cmd: ev::DRY,
             status: Status::UnknownCommand,
@@ -768,7 +780,7 @@ fn sessions() -> Value {
 
     json!({
         "plover_read": plover_read,
-        "dry": dry, "dry_refused": dry_refused,
+        "dry": dry, "dry_refused": dry_refused, "dry_escaped": dry_escaped,
         "clean": clean, "partial": partial, "give_up": give_up, "no_switch": no_switch,
         "cancel_press": cancel_press, "cancel_lean": cancel_lean, "cancel_rest": cancel_rest, "refused": refused, "missing": missing,
         "wrong_table": [step(Request::Info, &{
@@ -894,6 +906,8 @@ fn vectors() -> Value {
         ("get_layers_2", km::Request::GetLayers { slot: 2 }),
         ("dry_on", km::Request::Dry { mode: 1 }),
         ("dry_off", km::Request::Dry { mode: 0 }),
+        ("dry_beat", km::Request::Dry { mode: 3 }),
+        ("dry_on_typed", km::Request::Dry { mode: 4 }),
         (
             "set_key_modes_raw_all",
             km::Request::SetKeyModes {

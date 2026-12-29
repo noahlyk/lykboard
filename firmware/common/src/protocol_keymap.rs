@@ -102,8 +102,8 @@ pub enum Request {
     KeymapDefaults {
         slot: u8,
     },
-    /// Dry mode (`dry`): byte 1 = 0 off, 1 on (also refreshes the 2 s countdown), 2 only ask. Answers an `Ack` with
-    /// `Ok` and detail 1 when dry is on afterwards, 0 when off. RAM only.
+    /// Dry mode (`dry`): byte 1 is a `dry::mode` (0 off, 1 on, 2 only ask, 3 beat, 4 on after typing). Answers an
+    /// `Ack` with `Ok` and the `dry::detail` bits (1 on, 2 left by the escape gesture). RAM only.
     Dry {
         mode: u8,
     },
@@ -395,7 +395,7 @@ impl Request {
             }
             cmd::KEYMAP_DEFAULTS => Self::KeymapDefaults { slot: slot()? },
             cmd::DRY => match at(1)? {
-                m @ 0..=2 => Self::Dry { mode: m },
+                m @ 0..=4 => Self::Dry { mode: m },
                 _ => return Err((Status::BadArgument, 0)),
             },
             cmd::GAME_MODE => match at(1)? {

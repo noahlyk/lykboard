@@ -1067,7 +1067,7 @@ async fn scan_task(
             }
             s.profiles.dry.quiet(ms)
         });
-        let (calibrating, reports, unsettled) = with_shared(|s| {
+        let (calibrating, reports, unsettled, gesture_keys) = with_shared(|s| {
             s.calibrator.feed(&keys);
             let calibrating = matches!(
                 s.calibrator.phase(),
@@ -1299,7 +1299,14 @@ async fn scan_task(
                 }
             }
             // for the dry hold-off: a finger on a key, or a tap still to come from one
-            (calibrating, reports, any_down || s.kb.pending())
+            // for the dry escape gesture: the Esc key and the Fn layer
+            let gesture_keys = (physical[steno_common::dry::ESC_KEY], s.kb.fn_held());
+            (
+                calibrating,
+                reports,
+                any_down || s.kb.pending(),
+                gesture_keys,
+            )
         });
         if let Some(f) = frame {
             STREAM.signal(f);
@@ -1312,7 +1319,11 @@ async fn scan_task(
         let mut m = MouseReport::ZERO;
         let mut wake = false;
         // Nothing goes out while dry, nor after it until every finger is up (`dry::Dry::suppress`)
-        let quiet = with_shared(|s| s.profiles.dry.suppress(ms, unsettled));
+        let quiet = with_shared(|s| {
+            let (esc, func) = gesture_keys;
+            s.profiles.dry.watch(esc, func, &held.keyboard, ms);
+            s.profiles.dry.suppress(ms, unsettled)
+        });
         let r = if calibrating || quiet {
             steno::interrupt();
             pad = GamepadReport::ZERO;

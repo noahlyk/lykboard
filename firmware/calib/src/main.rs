@@ -71,6 +71,7 @@ use steno_common::calib::{
     ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, Kept, NO_SWITCH_BOTTOM_MV, NO_SWITCH_MARGIN,
     NO_SWITCH_REST_MV, NOISY_REST_P2P, Phase, counts_to_mv, no_switch_rest_below,
 };
+use steno_common::dry;
 use steno_common::keymap::{BASE, legend};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS, TABLE_HASH};
 use steno_common::learn::LearnState;
@@ -92,7 +93,8 @@ commands:
   diag         faults and counters: ADC timeouts, DMA restarts, late scans, report drops, boot self-test, reset cause,
                stack, USB core and PHY, SOF lock, suspend, save stall (protocol 7); `diag suspend [keep|gate]`
   dry on|off|status   dry mode (RAM only): the board keeps working (layers, depth, LEDs) but sends nothing to the host;
-               `dry on [--seconds N]` keeps it on while it runs (the board ends dry 2 s after the last beat)
+               `dry on [--seconds N]` keeps it on while it runs (the board ends dry 2 s after the last beat, and at
+              once on Esc x5 or Fn x5)
   calibrate    rest (hands off the board), then press every key to the bottom and lean on it for a second; saves to flash
   calibrate save   partial save of a running calibration (also one started on the web page): every key's rest once
                the hands-off phase is done, the bottom of each key pressed and leant on; the others keep theirs.
@@ -1675,7 +1677,7 @@ fn run(cmd_: Command) -> Result<(), String> {
                     status: Status::Ok,
                     detail,
                     ..
-                } => Ok(detail == 1),
+                } => Ok(detail),
                 other => Err(format!(
                     "unexpected answer {other:?} (firmware without dry mode?)"
                 )),
@@ -1691,9 +1693,22 @@ fn run(cmd_: Command) -> Result<(), String> {
                         f64::from(ms) / 1000.0
                     ))
                 );
+                if on(ask(dry::mode::ON))? & dry::detail::ON == 0 {
+                    return Err(
+                        "the board did not turn dry on (just left by Esc x5 / Fn x5? wait 5 s)"
+                            .into(),
+                    );
+                }
                 loop {
-                    if !on(ask(1))? {
-                        return Err("the board did not turn dry on".into());
+                    let d = on(ask(dry::mode::BEAT))?;
+                    if d & dry::detail::ESCAPED != 0 {
+                        println!("dry: left on the board (Esc x5 or Fn x5)");
+                        return Ok(());
+                    }
+                    if d & dry::detail::ON == 0 {
+                        return Err(
+                            "the board ended dry (USB reset, suspend or a missed beat)".into()
+                        );
                     }
                     if millis
                         .is_some_and(|ms| start.elapsed() >= Duration::from_millis(u64::from(ms)))
@@ -1702,10 +1717,11 @@ fn run(cmd_: Command) -> Result<(), String> {
                     }
                     sleep(Duration::from_millis(500));
                 }
-                let now = on(ask(0))?;
+                let now = on(ask(dry::mode::OFF))? & dry::detail::ON != 0;
                 println!("dry: {}", if now { "on" } else { "off" });
             } else {
-                println!("dry: {}", if on(ask(mode))? { "on" } else { "off" });
+                let now = on(ask(mode))? & dry::detail::ON != 0;
+                println!("dry: {}", if now { "on" } else { "off" });
             }
         }
         Command::Suspend(policy) => match b.call(Request::SuspendPolicy { policy })? {

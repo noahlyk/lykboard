@@ -27,7 +27,7 @@
     clippy::missing_const_for_fn
 )]
 
-use steno_common::dry::{Dry, TIMEOUT_MS};
+use steno_common::dry::{Dry, ESC_KEY, GESTURE_MS, LOCKOUT_MS, TIMEOUT_MS, detail, mode};
 use steno_common::hid::key;
 use steno_common::keymap::{Action, BoardEvent, Keyboard, Reports};
 use steno_common::keymaps::Keymap;
@@ -39,6 +39,9 @@ const KA: usize = 0;
 const KB: usize = 1;
 const KC: usize = 2;
 const KP: usize = 3;
+const KE: usize = 4;
+const KF: usize = 5;
+const KT: usize = 6;
 
 fn keymap() -> Keymap {
     let mut m = Keymap::plain();
@@ -47,6 +50,11 @@ fn keymap() -> Keymap {
     m.layers[1][KB] = Action::Key(key::B);
     m.layers[0][KC] = Action::ModTap(key::C, key::LSHIFT);
     m.layers[0][KP] = Action::Profile(2, 0);
+    m.layers[0][KE] = Action::Key(key::ESC);
+    m.layers[0][KF] = Action::Fn;
+    m.layers[0][KT] = Action::ModTap(key::ESC, key::LCTRL);
+    // the Esc key itself does nothing in this map (as in the steno profile)
+    m.layers[0][ESC_KEY] = Action::NoOp;
     m
 }
 
@@ -105,7 +113,13 @@ impl Rig {
             }
         }
         let fingers = self.down.iter().any(|&d| d);
-        let out = if self.svc.dry.suppress(self.ms, fingers) {
+        let kb = self.kb.reports().keyboard;
+        self.svc
+            .dry
+            .watch(self.down[ESC_KEY], self.kb.fn_held(), &kb, self.ms);
+        // a queued tap counts as unsettled, as in the scan task
+        let unsettled = fingers || self.kb.pending();
+        let out = if self.svc.dry.suppress(self.ms, unsettled) {
             Reports::default()
         } else {
             self.kb.reports()
@@ -234,7 +248,7 @@ fn the_switch_state_reports_dry() {
         pk::Response::decode(pk::cmd::HOST_HEARTBEAT, &wire),
         Some(pk::Response::Switch(s))
     );
-    assert!(pk::Request::decode_checked(&[pk::cmd::DRY, 3]).is_err());
+    assert!(pk::Request::decode_checked(&[pk::cmd::DRY, 5]).is_err());
 }
 
 #[test]
@@ -244,4 +258,129 @@ fn the_clock_wraps() {
     assert!(d.is_on(u32::MAX));
     assert!(d.is_on(500));
     assert!(!d.is_on(TIMEOUT_MS));
+}
+
+// ---- the escape gesture: Esc x5 or Fn x5 within GESTURE_MS leaves dry on the board itself
+
+/// `n` taps of `k`, one every `every` ms, with the page's beat going.
+fn taps(r: &mut Rig, k: usize, n: usize, every: u32) {
+    for _ in 0..n {
+        r.hold(k, true);
+        r.run(30);
+        r.hold(k, false);
+        r.run(every - 30);
+        r.dry(mode::BEAT);
+    }
+}
+
+fn answer(r: &mut Rig, m: u8) -> u16 {
+    match r.dry(m) {
+        pk::Response::Ack { detail, .. } => detail,
+        a => panic!("{a:?}"),
+    }
+}
+
+fn dry_rig() -> Rig {
+    let mut r = Rig::new();
+    r.run(5);
+    r.dry(mode::ON_TYPED);
+    r.run(5);
+    r
+}
+
+#[test]
+fn five_esc_or_five_fn_leave_dry_and_the_fifth_press_is_not_sent() {
+    // the Esc key (even unbound), an Esc usage, a tap-Esc on a mod-tap, Fn
+    for k in [ESC_KEY, KE, KT, KF] {
+        let mut r = dry_rig();
+        taps(&mut r, k, 4, 200);
+        assert_eq!(answer(&mut r, mode::ASK), detail::ON, "key {k}: four");
+        r.hold(k, true);
+        r.run(30);
+        r.hold(k, false);
+        r.run(100);
+        assert_eq!(answer(&mut r, mode::ASK), detail::ESCAPED, "key {k}: five");
+        assert!(r.sent.is_empty(), "key {k}: {:?}", r.sent);
+        // and the keyboard types again
+        r.hold(KB, true);
+        r.run(5);
+        assert!(r.last.keyboard.contains(key::A));
+    }
+}
+
+#[test]
+fn the_fifth_press_counts_only_within_the_window() {
+    let mut r = dry_rig();
+    taps(&mut r, KE, 8, GESTURE_MS / 4 + 50);
+    assert_eq!(answer(&mut r, mode::ASK), detail::ON, "too slow");
+    // four quick ones after that, and the window slides
+    taps(&mut r, KE, 5, 100);
+    assert_eq!(answer(&mut r, mode::ASK), detail::ESCAPED);
+}
+
+#[test]
+fn another_key_in_between_starts_again() {
+    let mut r = dry_rig();
+    for k in [KE, KF] {
+        for _ in 0..3 {
+            taps(&mut r, k, 2, 100);
+            taps(&mut r, KB, 1, 60);
+        }
+    }
+    // Esc and Fn do not add up
+    for _ in 0..3 {
+        taps(&mut r, KE, 1, 100);
+        taps(&mut r, KF, 1, 100);
+    }
+    assert_eq!(answer(&mut r, mode::ASK), detail::ON);
+}
+
+#[test]
+fn outside_dry_the_keys_count_for_nothing() {
+    let mut r = Rig::new();
+    taps(&mut r, KE, 12, 100);
+    taps(&mut r, KF, 12, 100);
+    assert_eq!(answer(&mut r, mode::ASK), 0);
+    assert!(!r.sent.is_empty(), "typed as ever");
+    // nor do they carry into the next dry
+    taps(&mut r, KE, 4, 100);
+    r.dry(mode::ON_TYPED);
+    taps(&mut r, KE, 1, 100);
+    assert_eq!(answer(&mut r, mode::ASK), detail::ON);
+}
+
+#[test]
+fn after_the_gesture_on_is_refused_until_a_typed_key_or_the_lock_out() {
+    let mut r = dry_rig();
+    taps(&mut r, KE, 5, 100);
+    assert_eq!(answer(&mut r, mode::ON), detail::ESCAPED, "refused");
+    assert_eq!(answer(&mut r, mode::BEAT), detail::ESCAPED);
+    assert_eq!(
+        answer(&mut r, mode::ON_TYPED),
+        detail::ON,
+        "typed into the page"
+    );
+
+    taps(&mut r, KF, 5, 100);
+    r.run(LOCKOUT_MS);
+    // a beat from a page that never noticed still turns nothing on
+    assert_eq!(answer(&mut r, mode::BEAT), detail::ESCAPED);
+    assert_eq!(answer(&mut r, mode::ON), detail::ON);
+}
+
+#[test]
+fn a_usb_reset_ends_the_lock_out() {
+    let mut r = dry_rig();
+    taps(&mut r, KE, 5, 100);
+    r.svc.dry.reset();
+    assert_eq!(answer(&mut r, mode::ON), detail::ON);
+}
+
+#[test]
+fn a_beat_never_turns_dry_on() {
+    let mut r = Rig::new();
+    assert_eq!(answer(&mut r, mode::BEAT), 0);
+    r.dry(mode::ON_TYPED);
+    r.run(TIMEOUT_MS + 5);
+    assert_eq!(answer(&mut r, mode::BEAT), 0, "expired stays expired");
 }

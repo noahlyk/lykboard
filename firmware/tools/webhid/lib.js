@@ -48,7 +48,8 @@ function makeLib(K) {
     getStroke: (slot) => req(C.GET_STROKE, slot),
     // Protocol 5: the host is there (answers the switch state), and the per-key modes (Request::SetKeyModes: slot, mode, bitmap)
     heartbeat: () => req(C.HOST_HEARTBEAT),
-    // Dry mode (RAM only): 1 on (and the beat that keeps it on), 0 off, 2 only ask; the answer's detail is 1 while dry is on
+    // Dry mode (RAM only), K.dry_mode: off, on, ask, beat (keeps it on, never turns it on), on_typed; the answer's
+    // detail has the K.dry_detail bits
     dry: (mode) => req(C.DRY, mode),
     getKeyModes: (slot) => req(C.GET_KEY_MODES, slot),
     getKeymap: (slot, layer, first) => req(C.GET_KEYMAP, slot, layer, first),
@@ -622,8 +623,9 @@ function makeLib(K) {
     return f < METER_FLOOR ? 0 : f;
   }
 
-  // ---- dry mode: the board runs as usual (layers, Fn, mod-taps, profiles, LEDs, depth) but sends nothing to the computer
-  // while the page looks at it. The board ends it by itself dry_timeout_ms after the last beat (and on a USB reset), so a
+  // ---- dry mode: the board runs as usual (layers, Fn, mod-taps, profiles, LEDs, depth) but sends nothing to the computer.
+  // Only a key typed into the page turns it on (never load or focus), and leaving the page turns it off; on the board Esc
+  // x5 or Fn x5 ends it even if this page hangs. The board ends it by itself dry_timeout_ms after the last beat (and on a USB reset), so a
   // page that dies cannot leave the keyboard mute. RAM only: nothing is saved, no key mode changes.
   // timers: { setInterval(fn, ms), clearInterval(id) }, so a test can drive the clock.
   const DRY_BEAT_MS = Math.floor(K.dry_timeout_ms / 3);
@@ -632,87 +634,88 @@ function makeLib(K) {
       this.board = board;
       this.timers = timers;
       this.onChange = onChange || (() => {});
-      this.state = 'off'; // off, starting, on, stopping
-      this.active = false; // the board says it is dry
+      this.state = 'off'; // off, starting, on
+      this.left = null; // why the board ended dry on its own: 'gesture' (Esc x5 / Fn x5) or 'board'
       this.error = null; // the last beat failed: the board types again within dry_timeout_ms
       this.timer = null;
       this.beating = false;
+      this.gen = 0; // bumped on every leave: an answer of an older turn is ignored
     }
-    get running() { return this.state === 'starting' || this.state === 'on'; }
     emit() { this.onChange(this); }
     async ask(mode) {
       const a = await this.board.call(enc.dry(mode));
-      if (a.type !== 'ack' || a.status !== 0) throw new Error('board refused dry mode: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
-      return a.detail === 1;
+      if (a.type !== 'ack' || a.status !== 0) {
+        if (a.type === 'ack' && a.status === K.status_names.indexOf('BadArgument')) {
+          throw new Error('this firmware has no Esc x5 escape: flash the current firmware');
+        }
+        throw new Error('board refused dry mode: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
+      }
+      return a.detail;
     }
-    async start() {
+    // Only for a key the user just typed into the page (`deliberateKey`): nothing else turns dry on.
+    async arm() {
       if (this.state !== 'off') return;
-      this.state = 'starting'; this.active = false; this.error = null;
+      const turn = ++this.gen;
+      this.state = 'starting'; this.left = null; this.error = null;
       this.emit();
       try {
-        this.active = await this.ask(1);
-        this.timer = this.timers.setInterval(() => this.beat(), DRY_BEAT_MS);
-        this.state = 'on';
+        const d = await this.ask(K.dry_mode.on_typed);
+        if (turn !== this.gen) { this.sendOff(); return; } // left while it was starting
+        if (!(d & K.dry_detail.on)) throw new Error('the board did not turn dry on');
       } catch (e) {
-        this.state = 'off'; this.active = false;
-        this.emit();
+        if (turn !== this.gen) return;
+        this.state = 'off'; this.emit();
         throw e;
       }
+      this.state = 'on';
+      this.timer = this.timers.setInterval(() => this.beat(), DRY_BEAT_MS);
       this.emit();
     }
     async beat() {
       if (this.beating || this.state !== 'on') return;
       this.beating = true;
-      try { this.active = await this.ask(1); this.error = null; } catch (e) { this.active = false; this.error = e; }
-      this.beating = false;
-      if (this.state === 'on') this.emit();
+      const turn = this.gen;
+      try {
+        const d = await this.ask(K.dry_mode.beat);
+        if (turn === this.gen) {
+          this.error = null;
+          if (!(d & K.dry_detail.on)) {
+            this.gen++; this.clear(); this.state = 'off';
+            this.left = d & K.dry_detail.escaped ? 'gesture' : 'board';
+          }
+          this.emit();
+        }
+      } catch (e) {
+        if (turn === this.gen) { this.error = e; this.emit(); }
+      } finally { this.beating = false; }
     }
     clear() { if (this.timer !== null) { this.timers.clearInterval(this.timer); this.timer = null; } }
-    // The Off button and Disconnect: stop the beat, tell the board.
-    async stop() {
-      if (this.state === 'off') return;
-      this.state = 'stopping'; this.clear(); this.emit();
-      try { await this.ask(0); } catch (_) { /* the board ends dry by itself */ } finally {
-        this.state = 'off'; this.active = false; this.emit();
-      }
+    // Sent at once, past the request queue, and no answer is waited for.
+    sendOff() {
+      try { Promise.resolve(this.board.t.send(enc.dry(K.dry_mode.off))).catch(() => {}); } catch (_) { /* gone */ }
     }
-    // pagehide / beforeunload: send the off without waiting for any answer.
-    stopFast() {
+    // Blur, hidden, pagehide, Disconnect: the keyboard types again now.
+    drop() {
       if (this.state === 'off') return;
-      this.clear();
-      try { Promise.resolve(this.board.t.send(enc.dry(0))).catch(() => {}); } catch (_) { /* gone */ }
-      this.state = 'off'; this.active = false;
+      this.gen++; this.clear(); this.state = 'off';
+      this.sendOff();
+      this.emit();
     }
     // The board is gone: nothing can be sent.
-    abandon() { this.clear(); this.state = 'off'; this.active = false; }
+    abandon() { this.gen++; this.clear(); this.state = 'off'; }
   }
 
-  // ---- dry follows the page. `want` is true while the page is connected, visible and focused; the keyboard then sends
-  // nothing, and types normally again as soon as it is false. One start or stop at a time; whatever `want` is when
-  // one finishes decides the next.
-  class DryFollow {
-    constructor(make, onError) {
-      this.make = make; // () => DryMode, a new one per start
-      this.onError = onError || (() => {});
-      this.dm = null; this.want = false; this.working = false;
-    }
-    get running() { return !!this.dm && this.dm.running; }
-    async set(want) {
-      this.want = want;
-      if (this.working) return;
-      this.working = true;
-      try {
-        while (this.want !== this.running) {
-          if (this.want) {
-            this.dm = this.make();
-            try { await this.dm.start(); } catch (e) { this.onError(e, 'start'); this.want = false; }
-          } else {
-            try { await this.dm.stop(); } catch (e) { this.onError(e, 'stop'); }
-            if (this.running) break;
-          }
-        }
-      } finally { this.working = false; }
-    }
+  // ---- the key that turns dry on: typed into the page on purpose. Not a modifier or a shortcut (that is how one
+  // switches windows: Alt, Tab, Super), not Esc (pressing it again after Esc x5 must not go dry), not a held key
+  // repeating, not Space or Enter working a button, nothing a script made.
+  const TYPING_KEYS = ['Enter', 'Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+  function deliberateKey(ev) {
+    if (ev.isTrusted === false || ev.repeat || ev.ctrlKey || ev.altKey || ev.metaKey) return false;
+    const printable = typeof ev.key === 'string' && Array.from(ev.key).length === 1;
+    if (!printable && !TYPING_KEYS.includes(ev.key)) return false;
+    const tag = ev.target && ev.target.tagName;
+    if ((ev.key === ' ' || ev.key === 'Enter') && ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'A'].includes(tag)) return false;
+    return true;
   }
 
 
@@ -1013,7 +1016,7 @@ function makeLib(K) {
     manualDisconnect() { this.manualOff = true; this.dev = null; }
   }
 
-  return { enc, decode, isEvent, statusName, Board, learnState, learnWords, learnRows, learnSummary, travelNow, travelMm100, mmText, noiseMm, springMm, wipe, wipeTargets, wipeSwitched, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
+  return { enc, decode, isEvent, statusName, Board, learnState, learnWords, learnRows, learnSummary, travelNow, travelMm100, mmText, noiseMm, springMm, wipe, wipeTargets, wipeSwitched, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, deliberateKey, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };

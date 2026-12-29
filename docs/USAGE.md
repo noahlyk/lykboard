@@ -863,12 +863,20 @@ whatever layer is on; `—` is a key that does nothing. A command key reads "PC 
 what it runs is set on the computer. Key positions (`R3C12`) are only in the details and the tables. Long legends shrink to fit the cap; hover a key for the full text, click it for the details. Legend
 text cannot be selected.
 
-While you are connected and the tab is in front, the board is in **dry mode** (yellow pill "dry: keyboard sends
-nothing"): it works exactly as normal, layers, Fn, mod-taps, profile switches, LEDs and the live view all update, but it
-sends no keys, mouse or steno to the computer, so you can press everything without typing. The pill reads "keyboard
-typing" when you switch to another tab or window, disconnect or leave the page. If the tab crashes, the board ends dry
-mode by itself 2 s after the last beat, and a USB reset or replug clears it. Dry mode is RAM only and changes no key
-settings. From a terminal: `lykboard-calib dry on [--seconds N]`, `dry off`, `dry status`. **Calibrate** starts at
+**Dry mode** turns on only when you type a letter (or Enter, Backspace, an arrow) into the page; loading it, clicking
+it or alt-tabbing into it never takes the keyboard (modifiers, Tab, Esc and shortcuts do not count). While dry the yellow
+pill reads "dry: keyboard sends nothing" and the page says "Dry: the board sends nothing to the PC. Esc x5 or Fn x5 to
+leave": the board works exactly as normal, layers, Fn, mod-taps, profile switches, LEDs and the live view all update,
+but it sends no keys, mouse or steno to the computer. Ways out:
+
+- **Esc five times, or Fn five times, within 2 s** (no other key in between). The board does this itself, so it works
+  with a hung page. It then refuses a plain "on" for 5 s; the page goes dry again only on your next typed letter.
+- **Switch away** (alt-tab, another tab, minimise), Disconnect or leave the page: the page sends "off" at once.
+- A tab that crashes or hangs: dry ends 2 s after the last beat. A USB reset or replug clears it too.
+
+Dry mode is RAM only and changes no key settings. It needs firmware with the Esc x5 escape; on older firmware the page
+says so and stays live without going dry. From a terminal: `lykboard-calib dry on [--seconds N]`, `dry off`,
+`dry status`. **Calibrate** starts at
 once, with no dialog: hands off for 3 s, then every key to the bottom. **Cancel** works during the 3 s countdown and the
 rest measurement: it tells the board to stop and nothing is saved ("Cancelled, nothing saved"). After that the button
 reads **Partial save**: it keeps every key's rest and the bottom of each key pressed and leant on, says so, and every

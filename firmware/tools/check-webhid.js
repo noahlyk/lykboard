@@ -5,9 +5,9 @@
 //   - its JavaScript codec writes the requests and reads the answers byte for byte as the Rust encoder/decoder
 //   - its calibration flow, run against a mock board that replays Rust-encoded exchanges, sends the same requests
 //     in the same order as the CLI and ends the same way
-//   - its test mode (keys not typing while the page watches), run against a mock board that replays Rust-encoded sessions:
-//     the modes read, every key set raw, the heartbeat, the exact previous modes put back, the wait for released keys
-//   - the meter on each key (fraction of calibrated or learned travel), automatic quiet (focus, blur, visibility)
+//   - dry mode: the sessions replayed from Rust (on after typing, beat, off, left on the board by Esc x5 / Fn x5), and
+//     the page's own script on a stub DOM: nothing on load, focus or alt-tab, on after a typed key, off on blur
+//   - the meter on each key (fraction of calibrated or learned travel)
 //   (The page no longer reads or writes the settings file: the board is the only source, `lykboard-calib config` the editor.)
 //   node firmware/tools/check-webhid.js [page.html]
 // What it cannot check: WebHID itself, the page's drawing and buttons (a browser and a board are needed).
@@ -24,6 +24,7 @@ const grab = (id) => {
   return m[1];
 };
 const assert = require('assert');
+const vm = require('vm');
 let failures = 0, checks = 0;
 const test = async (name, fn) => {
   checks++;
@@ -77,7 +78,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     set_socd: () => E.setSocd(1, 5, { key_a: 3, key_b: 70, mode: K.socd_modes.indexOf('depth'), hysteresis: 150 }),
     set_extras: () => E.setExtras(3, 1, [4, 5, 6, 7], 0x0102),
     get_keymap_2_1_14: () => E.getKeymap(2, 1, 14), get_layers_2: () => E.getLayers(2),
-    host_heartbeat: () => E.heartbeat(), dry_on: () => E.dry(1), dry_off: () => E.dry(0), get_key_modes_2: () => E.getKeyModes(2),
+    host_heartbeat: () => E.heartbeat(), dry_on: () => E.dry(1), dry_off: () => E.dry(0), dry_beat: () => E.dry(3), dry_on_typed: () => E.dry(4), get_key_modes_2: () => E.getKeyModes(2),
     set_key_modes_raw_all: () => E.setKeyModes(1, K.key_mode.raw, Array.from({ length: K.num_keys }, (_, i) => i)),
     set_key_modes_stream_some: () => E.setKeyModes(3, K.key_mode.stream, [0, 9, 75]),
   };
@@ -429,7 +430,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     const board = new lib.Board(m.t, { timeoutMs: 300 });
     const f = fakeTimers();
     const changes = [];
-    const dmode = new lib.DryMode(board, f.t, (x) => changes.push(x.state + (x.active ? '+active' : '')));
+    const dmode = new lib.DryMode(board, f.t, (x) => changes.push(x.state));
     return { m, board, f, dmode, changes };
   };
   const reqs = (name) => golden.sessions[name].map((s) => s.req);
@@ -438,63 +439,74 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.ok(lib.DRY_BEAT_MS * 2 < K.dry_timeout_ms);
     assert.ok(K.dry_timeout_ms <= 2000, 'a crashed page leaves the board mute for 2 s at most');
   });
-  await test('dry: on, beats, off; no key mode is ever read or set', async () => {
+  const M = K.dry_mode;
+  await test('dry: on after typing, beats that never turn it on, off; no key mode is ever read or set', async () => {
     const { m, f, dmode, changes } = dmRun('dry');
-    await dmode.start();
+    await dmode.arm();
     assert.strictEqual(dmode.state, 'on');
-    assert.strictEqual(dmode.active, true);
     assert.strictEqual(f.ms, lib.DRY_BEAT_MS);
     assert.strictEqual(f.set, 1);
     await f.fn(); await f.fn();
-    assert.strictEqual(dmode.active, true);
-    const before = m.st.sent.length;
-    await dmode.stop();
+    assert.strictEqual(dmode.state, 'on');
+    dmode.drop();
     assert.strictEqual(f.cleared, 1);
     assert.strictEqual(f.fn, null, 'the beat timer must be gone');
     assert.strictEqual(dmode.state, 'off');
     assert.ok(m.done(), 'the page did not replay the whole Rust session');
-    const sent = m.st.sent;
-    assert.ok(sent.slice(0, before).every((h) => h === hex(E.dry(1))));
-    assert.deepStrictEqual(sent.slice(before), [hex(E.dry(0))], 'one off, no beat after it');
-    for (const h of sent) assert.ok(![K.cmd.SET_KEY_MODES, K.cmd.GET_KEY_MODES].includes(unhex(h)[0]), 'no per-key mode request');
-    assert.ok(changes.includes('on+active'));
+    assert.deepStrictEqual(m.st.sent, [E.dry(M.on_typed), E.dry(M.beat), E.dry(M.beat), E.dry(M.off)].map(hex));
+    assert.ok(changes.includes('on'));
     assert.strictEqual(changes[changes.length - 1], 'off');
+  });
+  await test('dry: left on the board by Esc x5 / Fn x5: said so, no more beats, the next typed key turns it on again', async () => {
+    const { m, f, dmode } = dmRun('dry_escaped');
+    await dmode.arm();
+    await f.fn();
+    assert.strictEqual(dmode.state, 'off');
+    assert.strictEqual(dmode.left, 'gesture');
+    assert.strictEqual(f.fn, null);
+    await dmode.arm();
+    assert.strictEqual(dmode.state, 'on');
+    assert.strictEqual(dmode.left, null);
+    assert.ok(m.done());
   });
   await test('dry: a board that does not know the command is reported and the keyboard keeps typing', async () => {
     const { m, f, dmode } = dmRun('dry_refused');
-    await assert.rejects(dmode.start(), /refused dry mode: UnknownCommand/);
+    await assert.rejects(dmode.arm(), /refused dry mode: UnknownCommand/);
     assert.strictEqual(dmode.state, 'off');
     assert.strictEqual(f.set, 0, 'no beat timer after a failed start');
     assert.ok(m.done());
   });
-  await test('dry: leaving the page sends the off without waiting, once, and stops the beat', async () => {
+  await test('dry: leaving while it starts ends off, with no beat', async () => {
     const { m, f, dmode } = dmRun('dry');
-    await dmode.start();
-    const before = m.st.sent.length;
-    dmode.stopFast();
-    assert.strictEqual(f.fn, null);
+    const p = dmode.arm();
+    dmode.drop(); // alt-tab before the board has answered
+    await p;
     assert.strictEqual(dmode.state, 'off');
-    assert.deepStrictEqual(m.st.sent.slice(before), [hex(E.dry(0))]);
-    dmode.stopFast(); // pagehide, then beforeunload: nothing more
-    assert.strictEqual(m.st.sent.length, before + 1);
+    assert.strictEqual(f.set, 0);
+    assert.strictEqual(m.st.sent[m.st.sent.length - 1], hex(E.dry(M.off)), 'the last word to the board is off');
   });
   await test('dry: a board that is gone sends nothing more', async () => {
     const { m, f, dmode } = dmRun('dry');
-    await dmode.start();
+    await dmode.arm();
     const n = m.st.sent.length;
     dmode.abandon();
     assert.strictEqual(f.fn, null);
     assert.strictEqual(m.st.sent.length, n);
   });
-  await test('dry: a failed beat is reported, not thrown, and clears the active flag', async () => {
+  await test('dry: a failed beat is reported, not thrown', async () => {
     const { m, f, dmode } = dmRun('dry');
-    await dmode.start();
+    await dmode.arm();
     await f.fn();
-    assert.strictEqual(dmode.active, true);
     m.t.send = async () => { throw new Error('gone'); };
     await f.fn();
-    assert.strictEqual(dmode.active, false);
     assert.ok(dmode.error && /gone/.test(dmode.error.message));
+  });
+  await test('dry: only a key typed on purpose counts', () => {
+    const k = (key, over) => lib.deliberateKey(Object.assign({ key, target: { tagName: 'BODY' }, isTrusted: true }, over));
+    for (const key of ['a', 'Z', '1', ' ', ';', 'Enter', 'Backspace', 'ArrowUp']) assert.ok(k(key), key);
+    for (const key of ['Alt', 'Tab', 'Meta', 'OS', 'Super', 'Shift', 'Control', 'AltGraph', 'CapsLock', 'Escape', 'F5', 'Unidentified', 'AudioVolumeUp']) assert.ok(!k(key), key);
+    for (const over of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }, { repeat: true }, { isTrusted: false }]) assert.ok(!k('a', over), JSON.stringify(over));
+    assert.ok(!k('Enter', { target: { tagName: 'BUTTON' } }) && !k(' ', { target: { tagName: 'INPUT' } }));
   });
 
   // ---- the meter on a key
@@ -524,40 +536,79 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.ok(c.learned && !c.calibrated && c.span === 1000);
     assert.ok(!lib.keyCal(key(250, K.flag.CALIBRATED)).learned);
   });
-  // ---- dry follows connected + visible + focused
-  const fakeDm = () => {
-    const log = [];
-    const mk = () => ({ state: 'off', get running() { return this.state === 'on'; },
-      async start() { log.push('start'); await Promise.resolve(); this.state = 'on'; },
-      async stop() { log.push('stop'); await Promise.resolve(); this.state = 'off'; } });
-    return { log, mk };
+  // ---- the page itself, run against a stub DOM: what turns dry on and off
+  const runPage = () => {
+    const listeners = {};
+    const on = (who) => (type, fn) => { (listeners[who + ':' + type] = listeners[who + ':' + type] || []).push(fn); };
+    const fire = async (who, type, ev) => { for (const fn of listeners[who + ':' + type] || []) fn(ev || {}); for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+    const el = () => {
+      const e = { textContent: '', innerHTML: '', hidden: false, className: '', children: [], style: {}, dataset: {},
+        setAttribute() {}, addEventListener() {}, appendChild(c) { e.children.push(c); return c; },
+        querySelector: () => el(), querySelectorAll: () => [] };
+      return e;
+    };
+    const ids = {};
+    const document = { visibilityState: 'visible', focused: true, hasFocus: () => document.focused, addEventListener: on('doc'),
+      createElement: el, createElementNS: el,
+      getElementById: (id) => ids[id] || (ids[id] = el()) };
+    ids.data = { textContent: grab('data') };
+    const window = { addEventListener: on('win') };
+    const sent = [];
+    const dryMode = { sent, escaped: false };
+    const ctx = { document, window, navigator: {}, requestAnimationFrame() {}, console, Date, Promise, Uint8Array, DataView, JSON, Math,
+      setTimeout, clearTimeout, setInterval: (fn) => { dryMode.beat = fn; return 1; }, clearInterval: () => { dryMode.beat = null; } };
+    vm.createContext(ctx);
+    vm.runInContext(grab('lib') + '\n' + grab('app') + '\n;globalThis.__connect = (t) => { board = new lib.Board(t, { timeoutMs: 300 }); dm = new lib.DryMode(board, timers, renderDry); buttons(); };', ctx);
+    let cb = null;
+    ctx.__connect({ onReport: (f) => { cb = f; }, send: async (b) => {
+      sent.push(b[1]);
+      const r = new Uint8Array(K.report_len);
+      r[0] = K.cmd.DRY; r[2] = dryMode.escaped ? K.dry_detail.escaped : b[1] === K.dry_mode.off ? 0 : K.dry_detail.on;
+      cb(r);
+    } });
+    const key = (k, over) => fire('doc', 'keydown', Object.assign({ key: k, target: { tagName: 'BODY' }, isTrusted: true }, over));
+    return { fire, key, ids, document, dryMode, sent };
   };
-  await test('dry: on while wanted, off when not, no double starts', async () => {
-    const { log, mk } = fakeDm();
-    const q = new lib.DryFollow(mk);
-    await q.set(true); await q.set(true);
-    assert.deepStrictEqual(log, ['start']);
-    await q.set(false); // blur / hidden / disconnect
-    assert.deepStrictEqual(log, ['start', 'stop']);
-    await q.set(true); // focus again
-    assert.deepStrictEqual(log, ['start', 'stop', 'start']);
+  await test('page: load, focus and alt-tab into it send nothing; a letter goes dry and says how to leave', async () => {
+    const p = runPage();
+    await p.fire('win', 'focus'); await p.fire('doc', 'visibilitychange');
+    await p.key('Alt'); await p.key('Tab', { altKey: true }); await p.key('Tab'); await p.key('Meta', { metaKey: true }); await p.key('Escape');
+    await p.fire('win', 'focus');
+    assert.deepStrictEqual(p.sent, []);
+    assert.strictEqual(p.ids.dry.textContent, 'keyboard typing');
+    await p.key('a');
+    assert.deepStrictEqual(p.sent, [K.dry_mode.on_typed]);
+    assert.strictEqual(p.ids.testtext.textContent, 'Dry: the board sends nothing to the PC. Esc x5 or Fn x5 to leave');
+    assert.strictEqual(p.ids.dry.textContent, 'dry: keyboard sends nothing');
   });
-  await test('dry: a blur during the start ends with it stopped; quick flapping settles on the last value', async () => {
-    const { log, mk } = fakeDm();
-    const q = new lib.DryFollow(mk);
-    await Promise.all([q.set(true), q.set(false), q.set(true), q.set(false)]);
-    assert.ok(!q.running);
-    assert.strictEqual(log.filter((x) => x === 'start').length, log.filter((x) => x === 'stop').length);
+  await test('page: blur and a hidden tab send dry off and stop the beat; coming back does not go dry', async () => {
+    for (const leave of [(p) => p.fire('win', 'blur'), (p) => { p.document.visibilityState = 'hidden'; return p.fire('doc', 'visibilitychange'); }, (p) => p.fire('win', 'pagehide')]) {
+      const p = runPage();
+      await p.key('a');
+      assert.ok(p.dryMode.beat);
+      await leave(p);
+      assert.deepStrictEqual(p.sent, [K.dry_mode.on_typed, K.dry_mode.off]);
+      assert.strictEqual(p.dryMode.beat, null);
+      p.document.visibilityState = 'visible';
+      await p.fire('doc', 'visibilitychange'); await p.fire('win', 'focus');
+      assert.strictEqual(p.sent.length, 2);
+    }
   });
-  await test('dry: a failed start is reported and leaves the keyboard typing', async () => {
-    const errs = [];
-    const q = new lib.DryFollow(() => ({ state: 'off', running: false, async start() { throw new Error('nope'); }, async stop() {} }), (e, w) => errs.push(w));
-    await q.set(true);
-    assert.deepStrictEqual(errs, ['start']);
-    assert.ok(!q.running);
+  await test('page: after Esc x5 / Fn x5 it says dry was left by the gesture, and only a new letter goes dry', async () => {
+    const p = runPage();
+    await p.key('a');
+    p.dryMode.escaped = true;
+    await p.dryMode.beat();
+    await p.fire('win', 'focus');
+    assert.ok(/left by Esc x5 \/ Fn x5/.test(p.ids.testtext.textContent), p.ids.testtext.textContent);
+    await p.key('Escape');
+    assert.deepStrictEqual(p.sent, [K.dry_mode.on_typed, K.dry_mode.beat]);
+    p.dryMode.escaped = false;
+    await p.key('b');
+    assert.strictEqual(p.sent[2], K.dry_mode.on_typed);
   });
-  await test('dry: the page wires focus, blur and visibility, uses no raw key modes, says "dry" everywhere, and the pill is the only yellow', () => {
-    for (const s of ["addEventListener('visibilitychange'", "addEventListener('focus'", "addEventListener('blur'", 'document.hasFocus()']) assert.ok(html.includes(s), s);
+  await test('dry: the page uses no raw key modes, says "dry" everywhere, and the pill is the only yellow', () => {
+    assert.ok(!/addEventListener\('focus'/.test(grab('app')), 'focus must not turn anything on');
     assert.ok(/\.pill\.dry/.test(html));
     assert.ok(!/quiet/i.test(html), 'a "quiet" label is left');
     assert.ok(!/setKeyModes|getKeyModes|TestMode|key_mode\.raw/.test(grab('app')), 'the page still touches key modes');
@@ -967,7 +1018,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
         case K.cmd.LEARN_STATUS: return a('learn_status_' + b[1]);
         case K.cmd.CAL_WIPE: { wipes.push(b[1]); const r = new Uint8Array(K.report_len); r[0] = b[0]; r[2] = b[1]; return r; }
         case K.cmd.GET_LAYERS: { const r = a('layers'); r[2] = b[1]; r[4 + K.num_layers] = layerOn; return r; }
-        case K.cmd.DRY: { const r = new Uint8Array(K.report_len); r[0] = b[0]; r[2] = b[1] === 1 ? 1 : 0; return r; }
+        case K.cmd.DRY: { const r = new Uint8Array(K.report_len); r[0] = b[0]; r[2] = b[1] === K.dry_mode.off ? 0 : K.dry_detail.on; return r; }
         case K.cmd.CAL_ABORT: case K.cmd.CAL_REST: case K.cmd.CAL_PRESS: { const r = new Uint8Array(K.report_len); r[0] = b[0]; return r; }
         // the rest is done at the first poll, then twelve keys are done (the press phase)
         case K.cmd.CAL_PROGRESS: { const r = a('progress_press'); r[2] = progressPolls++ ? K.phase.Press : K.phase.RestDone; return r; }
@@ -1010,6 +1061,10 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.strictEqual(key0.querySelector('text').textContent, 'a', 'the legend shows the Fn layer, live');
     assert.ok(!ids.connect.hidden, 'connect exists');
     assert.ok(ids.connect.disabled, 'connect is greyed out while connected');
+    // opening does not go dry: only a typed key does
+    assert.ok(!sentCmds.includes(K.cmd.DRY), 'dry was requested without a key');
+    assert.strictEqual(ids.dry.textContent, 'keyboard typing');
+    doc._l.keydown.forEach((f) => f({ key: 'a', target: { tagName: 'BODY' } })); await settle(100);
     // dry mode, not raw keys: the board was asked for dry, never for key modes, and the pill says so
     assert.ok(sentCmds.includes(K.cmd.DRY), 'dry was requested');
     assert.ok(!sentCmds.includes(K.cmd.SET_KEY_MODES) && !sentCmds.includes(K.cmd.GET_KEY_MODES), 'no key mode requests');
