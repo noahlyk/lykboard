@@ -285,3 +285,30 @@ fn only_the_answer_to_the_step_in_flight_counts() {
     );
     assert!(team.take_report().is_some(), "the begin's answer");
 }
+
+/// keymux's window is open (it takes the strokes) and its next request comes while a frame is clocked: judged by the
+/// link task's earlier clock keymux is not gone, and its window not closed.
+#[test]
+fn keymux_is_not_gone_for_a_request_taken_while_a_frame_is_clocked() {
+    use steno_protocol::tagteam::{self as tt, caps, cmd};
+    let (mut team, mut link) = up();
+    team.host_seen(100);
+    let hello = tt::Hello {
+        version: tt::TAGTEAM_VERSION,
+        caps: caps::STENO_ON_BOARD | caps::STROKE_HANDOFF | caps::STROKE_CAPTURE,
+        blob_id: 0,
+        dict_version: 0,
+        board_fw: b"keymux",
+        brain_fw: &[],
+    }
+    .encode();
+    ask(&mut team, &mut link, hello, 100);
+    let mut capture = [0u8; REPORT_LEN];
+    capture[0] = cmd::CAPTURE;
+    capture[1] = 1;
+    ask(&mut team, &mut link, capture, 100);
+    assert!(team.handing_off(true, 100));
+    team.host_seen(101);
+    team.poll(&mut link, 100);
+    assert!(team.handing_off(true, 101), "the window is still open");
+}

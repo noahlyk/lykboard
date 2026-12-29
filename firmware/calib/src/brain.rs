@@ -1551,6 +1551,25 @@ mod tests {
         assert!(flash.parts[Part::Lexicon as usize][..img.len()] == img[..]);
     }
 
+    /// A brain without a lexicon (none pushed yet, or one of another format: its solver reads nothing): a stroke no
+    /// dictionary has is typed as its outline, as keymux writes an untranslated stroke, never handed elsewhere or
+    /// left to the keys as plain letters; the board stays in steno and the brain up.
+    #[test]
+    fn without_a_lexicon_an_unknown_stroke_is_typed_as_its_outline() {
+        let sim = Sim::new(true, 0);
+        sim.caps.set(steno_brain_core::caps(true, false));
+        sim.run_until_up();
+        assert_eq!(sim.type_stroke("T-EFT"), "T-EFT");
+        assert_eq!(sim.type_stroke("KAT"), " cat");
+        assert_eq!(sim.type_stroke("PHRUP"), " PHR-UP");
+        assert_eq!(sim.type_stroke("T-EFT"), " T-EFT");
+        let now = *sim.now.borrow();
+        assert!(sim.hands.borrow().alive(now) && sim.hands.borrow().takes_strokes(now));
+        assert!(!sim.hands.borrow().diverting(), "no stroke left to keymux");
+        assert!(sim.tt.borrow_mut().take_report().is_none());
+        assert_eq!(sim.reboots.get(), 0);
+    }
+
     /// A step taken while a frame is clocked, the brain's flash slow: the same for the app image and a dictionary.
     #[test]
     fn pushes_complete_with_requests_taken_while_a_frame_is_clocked() {
