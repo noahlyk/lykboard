@@ -263,8 +263,8 @@ fn the_host_is_never_sent_more_than_its_queue_takes() {
             worst = worst.max(within);
         }
         assert!(
-            worst <= 63,
-            "{worst} events in 15 ms: the kernel's queue is 63"
+            worst <= usize::from(steno_hands::typing::HOST_EVENTS),
+            "{worst} events in 15 ms: the kernel's queue is 63, keymux counts on 48"
         );
         eprintln!(
             "{} characters: at most {worst} events in 15 ms",

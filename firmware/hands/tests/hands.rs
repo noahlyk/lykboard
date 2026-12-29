@@ -178,37 +178,125 @@ fn a_capital_survives_a_host_mod_tap_on_its_key() {
     assert_eq!(through_mod_tap(&reports), " A- AO-EU a");
 }
 
-#[test]
-fn paced_typing_gives_one_new_report_a_millisecond() {
-    let mut fast = Typer::new();
-    fast.text("AO- a").unwrap();
-    let (mut want, _) = drain(&mut fast);
-    want.dedup();
-    let mut t = Typer::new();
-    t.text("AO- a").unwrap();
-    // Eight scans a millisecond, every report taken at once: (ms, report) at each change
+/// `text` through the paced typer, eight scans a millisecond and every report taken at once: the scan each new
+/// report came at, and the report.
+fn paced(t: &mut Typer, text: &str) -> Vec<(u32, NkroReport)> {
+    t.text(text).unwrap();
     let mut changes: Vec<(u32, NkroReport)> = Vec::new();
-    let mut reports = Vec::new();
-    for scan in 0..1000u32 {
-        let ms = scan / 8;
-        match t.poll_paced(true, ms) {
+    for scan in 0..400_000u32 {
+        match t.poll_paced(true, scan / 8) {
             Some((r, _)) => {
-                if reports.last() != Some(&r) {
-                    changes.push((ms, r));
+                if changes.last().map_or_else(NkroReport::default, |c| c.1) != r {
+                    changes.push((scan, r));
                 }
-                reports.push(r);
             }
             None if t.idle() => break,
             None => {}
         }
     }
-    let got: Vec<NkroReport> = changes.iter().map(|&(_, r)| r).collect();
-    assert_eq!(got, want, "the same reports in the same order");
+    assert!(t.idle());
+    changes
+}
+
+#[test]
+fn paced_typing_gives_the_same_reports_in_the_same_order() {
+    for text in [
+        "AO- a",
+        "the Quick brown fff ssss Jumps over lazzy dogs 00112 xX ",
+    ] {
+        let mut fast = Typer::new();
+        fast.text(text).unwrap();
+        let (mut want, _) = drain(&mut fast);
+        want.dedup();
+        let changes = paced(&mut Typer::new(), text);
+        let got: Vec<NkroReport> = changes.iter().map(|&(_, r)| r).collect();
+        assert_eq!(got, want);
+        assert_eq!(typed(&got), text);
+    }
+}
+
+#[test]
+fn a_short_word_is_typed_at_the_scan_rate() {
+    // Seven characters fit the host's budget: fourteen reports in fourteen scans, under 2 ms
+    let changes = paced(&mut Typer::new(), " steno ");
+    assert_eq!(changes.len(), 14);
+    assert!(changes.last().unwrap().0 - changes[0].0 < 16, "{changes:?}");
+}
+
+#[test]
+fn paced_typing_never_sends_more_than_the_host_keeps_unread() {
+    use steno_hands::typing::{HOST_EVENTS, host_events};
+    // Small letters, capitals (the dearest: two keys go down in one report), and both with runs
+    let long = "the quick brown fox jumps over the lazy dog, aaa bbb 0011! ".repeat(4);
+    let capitals = "ABCDEFGH IJKLMNOP QRSTUVWX YZ AAAA BBBB ".repeat(4);
+    for text in [
+        long.as_str(),
+        capitals.as_str(),
+        "aAaAaAaA bBbBbBbB cCcCcCcC dDdD ",
+    ] {
+        let changes = paced(&mut Typer::new(), text);
+        let mut before = NkroReport::default();
+        let cost: Vec<(u32, u16)> = changes
+            .iter()
+            .map(|&(scan, r)| {
+                let e = host_events(&before, &r);
+                before = r;
+                (scan, e)
+            })
+            .collect();
+        // Any 15 ms (120 scans), from every report on
+        let worst = (0..cost.len())
+            .map(|i| {
+                cost[i..]
+                    .iter()
+                    .take_while(|c| c.0 < cost[i].0 + 120)
+                    .map(|c| c.1)
+                    .sum::<u16>()
+            })
+            .max()
+            .unwrap();
+        assert!(worst <= HOST_EVENTS, "{worst} events in 15 ms");
+        // And no slower than it must be: at least 40 events in every full 16 ms of a long text
+        let total: u32 = cost.iter().map(|c| u32::from(c.1)).sum();
+        let ms = (cost.last().unwrap().0 - cost[0].0) / 8;
+        assert!(total * 16 >= 40 * ms, "{total} events in {ms} ms");
+    }
+}
+
+#[test]
+fn a_wait_still_takes_a_millisecond_a_report() {
+    // A character US QWERTY lacks, entered with Ctrl+Shift+U: the host needs its moments (`unicode::SETTLE`)
+    let env = Env {
+        mode: UnicodeMode::Linux,
+        ..Typer::new().env
+    };
+    let mut fast = Typer::new();
+    fast.env = env;
+    fast.text("é").unwrap();
+    let (reports, _) = drain(&mut fast);
+    // Reports that change nothing are the waits
+    let waits = u32::try_from(reports.windows(2).filter(|w| w[0] == w[1]).count()).unwrap();
+    assert!(waits >= 10, "{waits}");
+    let mut t = Typer::new();
+    t.env = env;
+    t.text("é").unwrap();
+    let (mut first, mut last) = (None, 0);
+    for scan in 0..80_000u32 {
+        match t.poll_paced(true, scan / 8) {
+            Some(_) => {
+                first.get_or_insert(scan);
+                last = scan;
+            }
+            None if t.idle() => break,
+            None => {}
+        }
+    }
+    let ms = (last - first.unwrap()) / 8;
+    assert!(ms >= waits, "{ms} ms for {waits} reports of waiting");
     assert!(
-        changes.windows(2).all(|w| w[0].0 != w[1].0),
-        "two new reports in one millisecond"
+        ms <= waits + 20,
+        "{ms} ms: the keys between the waits go at the scan rate"
     );
-    assert_eq!(typed(&reports), "AO- a");
 }
 
 #[test]

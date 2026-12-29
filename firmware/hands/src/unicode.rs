@@ -333,12 +333,12 @@ const MOD_SHIFT: u8 = 1 << (k::LSHIFT - k::LCTRL);
 
 /// Reports to wait where the host needs a moment: 10 ms, QMK's `UNICODE_TYPE_DELAY`.
 ///
-/// The typer gives one report a millisecond (`Typer::poll_paced`). It was 80 when it gave one every 8 kHz scan, and
-/// became 80 ms a character entered with `Ctrl+Shift+U` when the pacing came.
+/// The typer gives the reports of a wait a millisecond apart (`Typer::poll_paced`), whatever its pace for keys. It
+/// was 80 when it gave one every 8 kHz scan.
 pub const SETTLE: u16 = 10;
 /// Reports of silence after a request to keymux, for it to type the character before what follows: 160 ms.
 ///
-/// At the typer's one report a millisecond that is room for keymux's helper; kept from the 8 kHz days (when it was
+/// At a report of a wait a millisecond that is room for keymux's helper; kept from the 8 kHz days (when it was
 /// 20 ms) on purpose: a character typed out of order is worse than a slow one.
 pub const KEYMUX_PAUSE: u16 = 160;
 
@@ -423,6 +423,11 @@ impl Seq {
     /// Put the op just taken back.
     pub const fn untake(&mut self) {
         self.at -= 1;
+    }
+
+    /// The next op is a wait.
+    pub const fn next_is_wait(&self) -> bool {
+        !self.done() && matches!(self.ops[self.at], Op::Wait(_))
     }
 
     /// Every sequence built here fits [`SEQ`] (tested for the longest), so nothing is ever cut in the middle.

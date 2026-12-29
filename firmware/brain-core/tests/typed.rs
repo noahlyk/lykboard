@@ -352,11 +352,16 @@ fn the_radio_task_takes_no_report_on_a_cable() {
 fn a_report_taken_by_the_radio_task_is_a_letter_missing_on_screen() {
     const WORD: &str = "xavlegbmaofffassssitimiwoamndutroabcwapwaeiippohfffx";
     let inject = Inject {
-        radio_every: 40,
+        radio_every: 150,
         radio_unguarded: true,
         ..Inject::default()
     };
-    let mut sim = Sim::new(brain(), ID, Timing::default(), inject);
+    // The board's own endpoint: a poll every 125 us
+    let timing = Timing {
+        poll_us: 125,
+        ..Timing::default()
+    };
+    let mut sim = Sim::new(brain(), ID, timing, inject);
     sim.hold(strokes("TKPWHR")[0], 5_000_000);
     assert!(sim.settle(60_000_000));
     let faults = sim.check();
@@ -377,8 +382,14 @@ fn a_report_taken_by_the_radio_task_is_a_letter_missing_on_screen() {
     assert!(faults.taken_by_radio > 0, "{faults:?}");
     assert_eq!(faults.overwritten, 0, "the old counter saw nothing");
     assert!(!short.is_empty(), "letters are missing");
-    // A letter or two at a time, never a cut word
-    assert!(short.iter().all(|&n| n <= 6), "{short:?}");
+    // A letter for a report taken at most (a release taken between two different letters costs none), one or two
+    // in a word, never a cut word
+    assert!(
+        short.iter().sum::<usize>() <= faults.taken_by_radio,
+        "{short:?}"
+    );
+    assert!(short.iter().any(|&n| n == 1 || n == 2), "{short:?}");
+    assert!(short.iter().all(|&n| n < WORD.len() / 2), "{short:?}");
 }
 
 fn held_word(word: &str, poll_us: u64) {
@@ -409,7 +420,7 @@ fn held_word_with(word: &str, poll_us: u64, inject: Inject) {
         got.len()
     );
     assert!(bad.is_empty(), "words cut: {:?}", &bad[..bad.len().min(3)]);
-    // About 110 ms a word (53 characters, a report a millisecond): the repeats follow the typing
+    // About 110 ms a word (53 characters at the host's event budget): the repeats follow the typing
     assert!(
         words.len() >= 40,
         "the repeats keep up with the typing: {}",

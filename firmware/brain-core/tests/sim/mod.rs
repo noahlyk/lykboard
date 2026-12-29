@@ -3,7 +3,7 @@
 //! Keys go down and up on the board (`steno_hands::scankeys`, lyk's map), strokes go over the SPI link
 //! (`HandsLink`, every frame encoded and decoded) to the brain (`Session` and `Brain`, as `brain/src/main.rs` runs
 //! them), its answers come back and the typer (`steno_hands::typing`) turns them into keyboard reports, paced as the
-//! app paces them (`Typer::poll_paced`, one new report a millisecond, only once the last one was taken) and handed to a
+//! app paces them (`Typer::poll_paced`, within the host's event budget, only once the last one was taken) and handed to a
 //! modelled USB endpoint that the host polls. The host is a US QWERTY Linux desktop: it keeps the text on screen, takes
 //! `Ctrl+Shift+U` hex entry as IBus does, and records every key it saw go down and up.
 //!

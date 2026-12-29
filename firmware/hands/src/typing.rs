@@ -5,8 +5,8 @@
 //! only plays the result.
 //!
 //! Everything is queued as steps; [`Typer::poll`] gives one keyboard report per call (the scan task calls
-//! [`Typer::poll_paced`] once a scan, so a tap is two reports, a shifted one three, a millisecond each) but only once
-//! the last report it gave has been taken by the USB
+//! [`Typer::poll_paced`] once a scan, so a tap is two reports, a shifted one three) but only once the last report it
+//! gave has been taken by the USB
 //! side: the report the scan task hands over is a latest-value signal, and a host polling every millisecond would
 //! never see the presses and releases written over in between. The same key twice in a row gets its release in
 //! between. While the typer has something going its report is the whole keyboard report, so keys held by hand
@@ -17,10 +17,15 @@
 //! the owner's home-row mods) sees Shift still down when it types the key. Released together, the kernel reports
 //! Shift up first (the modifier byte leads the report) and the remapper typed `a` for `A`.
 //!
-//! [`Typer::poll_paced`] gives at most one new report a millisecond: a remapper that grabs the board (keymux) reads
-//! it through the kernel's 64-event queue and paces its own output to 48 events in 15 ms; a board typing at the
-//! scan rate (8 kHz) outruns both, and what overflows is lost: dropped characters, and a release lost after the
-//! last key leaves it held, so the host repeats it (`A-------`).
+//! [`Typer::poll_paced`] gives the host no more than its readers can hold unread. Whoever reads the keyboard (the
+//! compositor, a remapper that grabs it) reads through the kernel's queue of 63 input events per reader, and when
+//! one more arrives the kernel throws that reader's whole queue away: ten characters and more gone at once, or a
+//! release lost and its key repeated (`A-------`). A report costs a scan code and a key event for every key that
+//! changed and one event to end it, so a tap is 6 events and a capital 11. keymux's own typing counts on a reader
+//! that is back within 15 ms and sends at most 48 events in that time (`SAFE_EVENTS`, `UNREAD_WINDOW`); the typer
+//! keeps to the same budget ([`HOST_EVENTS`] in any [`HOST_WINDOW_MS`]): up to 7 characters go out at the scan rate
+//! (2 ms), a long text at about 500 characters a second, and never more unread than a 64-event queue holds. A
+//! report a millisecond, as it was, put 55 events into 15 ms with capitals and made a short word wait 16 ms.
 //!
 //! The brain counts the characters it asked to type; the screen gets what the typer spelled (`...` for `\u{2026}`,
 //! nothing for a character with no spelling), so the typer remembers how many characters each one made
@@ -104,6 +109,87 @@ pub const HISTORY: usize = 256;
 /// the text (a host that resumes sees only the last report).
 pub const STALL_SCANS: u16 = 2000;
 
+/// The most input events the host is given in any [`HOST_WINDOW_MS`]: what a reader of the keyboard may have unread
+/// when it comes back, of the 63 the kernel keeps for it (keymux's `SAFE_EVENTS`).
+pub const HOST_EVENTS: u16 = 48;
+/// How long an event counts as possibly unread: keymux's `UNREAD_WINDOW` of 15 ms, and one more because the
+/// typer's clock counts whole milliseconds.
+pub const HOST_WINDOW_MS: u32 = 16;
+/// The room a new report needs: the events of the dearest step of plain text, a shifted key going down (two keys:
+/// two scan codes, two key events, the end of the report).
+const STEP_EVENTS: u16 = 5;
+/// Reports the pacer remembers: none costs less than 3 events, so no more than these fit the budget.
+const PACED: usize = (HOST_EVENTS / 3) as usize;
+
+/// The kernel's input events for a report that follows `before`.
+///
+/// A scan code and a key event for every key that changed, and one for the end of the report; none when nothing
+/// changed (the report is not sent).
+pub fn host_events(before: &NkroReport, after: &NkroReport) -> u16 {
+    let changed: u32 = before
+        .0
+        .iter()
+        .zip(after.0.iter())
+        .map(|(a, b)| (a ^ b).count_ones())
+        .sum();
+    if changed == 0 {
+        0
+    } else {
+        (2 * changed + 1) as u16
+    }
+}
+
+/// What was sent in the last [`HOST_WINDOW_MS`]: when, and how many events.
+#[derive(Clone, Copy)]
+struct Pace {
+    at: [u32; PACED],
+    cost: [u8; PACED],
+    head: usize,
+    len: usize,
+    used: u16,
+}
+
+impl Pace {
+    const fn new() -> Self {
+        Self {
+            at: [0; PACED],
+            cost: [0; PACED],
+            head: 0,
+            len: 0,
+            used: 0,
+        }
+    }
+
+    /// Whether another report may go at `ms`: what is still unread, at worst, leaves room for it.
+    const fn room(&mut self, ms: u32) -> bool {
+        while self.len > 0 && ms.wrapping_sub(self.at[self.head]) >= HOST_WINDOW_MS {
+            self.used -= self.cost[self.head] as u16;
+            self.head = (self.head + 1) % PACED;
+            self.len -= 1;
+        }
+        self.len < PACED && self.used + STEP_EVENTS <= HOST_EVENTS
+    }
+
+    /// A report of `events` went at `ms`.
+    const fn sent(&mut self, ms: u32, events: u16) {
+        if events == 0 {
+            return;
+        }
+        let events = if events > 255 { 255 } else { events as u8 };
+        if self.len == PACED {
+            // Never with `room` asked first: counted with the newest
+            let newest = (self.head + PACED - 1) % PACED;
+            self.cost[newest] = self.cost[newest].saturating_add(events);
+        } else {
+            let slot = (self.head + self.len) % PACED;
+            self.at[slot] = ms;
+            self.cost[slot] = events;
+            self.len += 1;
+        }
+        self.used += events as u16;
+    }
+}
+
 /// Steps queued past which no more strokes go to the brain (`HandsLink::set_hold_strokes`).
 ///
 /// Room is left for an answer as long as the longest translation of a few hundred characters, so text the brain
@@ -146,6 +232,10 @@ pub struct Typer {
     lifting: u8,
     /// The millisecond [`Self::poll_paced`] last gave a new report in
     stepped: Option<u32>,
+    /// What the host was sent lately ([`Self::poll_paced`])
+    pace: Pace,
+    /// The report last given was part of a wait: the next one comes a millisecond later too
+    timed: bool,
     /// Reports left to wait
     pause: u16,
     /// A report was given and not yet seen taken (see [`Self::poll`])
@@ -189,6 +279,8 @@ impl Typer {
             releasing: false,
             lifting: 0,
             stepped: None,
+            pace: Pace::new(),
+            timed: false,
             pause: 0,
             unconfirmed: false,
             waited: 0,
@@ -334,19 +426,29 @@ impl Typer {
         report
     }
 
-    /// [`Self::poll`], at most one new report in a millisecond (`ms`): a report already given this millisecond is
-    /// given again, and the queue waits for the next one (see the module notes).
+    /// [`Self::poll`], as fast as the host's readers take it and no faster (see the module notes): a new report only
+    /// while the events sent in the last [`HOST_WINDOW_MS`] leave room for it. The reports of a wait come a
+    /// millisecond apart (`ms`), as a wait is counted. Until then the report last given is given again and the queue
+    /// waits.
     pub fn poll_paced(&mut self, delivered: bool, ms: u32) -> Option<(NkroReport, Option<char>)> {
         if delivered {
             self.unconfirmed = false;
         }
-        if !self.unconfirmed && self.stepped == Some(ms) && (self.running || !self.idle()) {
+        // The next report is one of a wait (`Op::Wait`: so many reports, a millisecond each)
+        let waits = !self.releasing && (self.pause > 0 || self.seq.next_is_wait());
+        if !self.unconfirmed
+            && (self.running || !self.idle())
+            && (((waits || self.timed) && self.stepped == Some(ms)) || !self.pace.room(ms))
+        {
             return Some((self.last, None));
         }
         let fresh = !self.unconfirmed;
+        let before = self.last;
         let report = self.poll(delivered);
-        if fresh && report.is_some() {
+        if fresh && let Some((r, _)) = report {
             self.stepped = Some(ms);
+            self.timed = waits;
+            self.pace.sent(ms, host_events(&before, &r));
         }
         report
     }
@@ -508,6 +610,7 @@ impl Typer {
         self.releasing = false;
         self.lifting = 0;
         self.stepped = None;
+        self.timed = false;
         self.pause = 0;
         self.unconfirmed = false;
         self.waited = 0;
