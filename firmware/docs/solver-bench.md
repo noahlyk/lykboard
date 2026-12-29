@@ -105,6 +105,101 @@ readings that go on with different sounds from the same positions (a third of th
 quad mode at 80 MHz if the board's flash is wired for it (a line in 1.1 us instead of about 2), the PSRAM at 80 MHz,
 the solver on the second core.
 
+## Where the time goes, and what was taken out (2026-12-29, evening)
+
+The board after format 3, the trie in RAM and the slices (brain `11d0f02`, `lykboard-calib brain status`, 69 solver strokes
+of the owner's typing): half within 50 ms, 95 % within 1,500 ms, the longest 2,260 ms; 26 of 69 read in more than one go;
+the longest hold-up of the brain's loop 235 ms; 65,535+ transfers with no frame. An order of magnitude from the target
+(95 % under 40 ms, 99 % under 100 ms, the longest under 150 ms), and ten times what the estimate above gave.
+
+`brain-bench` (`brain-tools`) is the host's model of it: every stroke through `steno_brain_core`'s `Brain` as the brain's loop
+drives it, the lexicon and the dictionary read through counting pages laid out as the brain lays them out (5.6 MB in
+PSRAM, 14 MB mapped whole, 64 and 32 pages of window), the ESP32-S3's data cache (64 KB, 8 ways, 32 B lines) in front
+of all of it **and of the heap's PSRAM region**, the heap as esp-alloc lays it out (first fit over its regions in
+order, the holes each call walks counted), and the solver's budgets on a clock that is the sum of what was counted:
+
+```text
+time = reads * (this machine's ns per read * 60)      the core's own work (--slowdown; --read-ns fixes the product)
+     + lines from PSRAM * 1.14 us + from flash * 2.32 us     (both measured on the board, brain status)
+     + page remaps * 30 us                                   (unmeasured: --remap-us)
+     + heap calls * 0.4 us + holes walked * 0.05 us          (estimates)
+
+cargo run --release -p steno-brain-tools --bin brain-bench -- --lexicon LEXICON --dict DICT \
+    --runs .../lyk-steno-theory/out/lyk/02-lyk-backups.json --step 6000 [--slips 30] [--heap tlsf --internal 72,160] [--ahead 30]
+```
+
+LEXICON and DICT are `steno-lexicon-pack`'s and `steno-dict-pack`'s images of lyk's `out/lyk` (the backups left out of
+the dictionary: they are the solver's). The strokes: a dictionary word, then a backup's run stroke by stroke, one
+stream; `--slips` toggles one key of one stroke in that share of the runs. Generated data, never a tape. Every pass
+must type what the pass without deadlines types (a digest per stroke; the tool fails otherwise). A block the heap puts
+in the PSRAM is charged its lines once, when it is filled: what reading it back misses is not seen, so the heap's
+share is a lower bound. Only the two line prices are the chip's own numbers; the core's factor of 60 is the estimate
+it always was. The model says where to look, the status pages below say what is so.
+
+**What it found** (backups every 6,000th: 3,856 strokes, 2,185 of them the solver's; first fit, 160 KB internal):
+
+| Where | Per solver stroke, before | Root cause |
+|---|---|---|
+| The heap | 9,264 calls, 1.4 MB asked for (1.0 MB of it landing in PSRAM), 790,000 holes walked: half the modelled time, and 2 s of a 2.5 s stroke | (1) The engine's whole history (100 translations, their actions, their strings) was copied **before every stroke**, dictionary strokes too, and again for every slice, to have something to put back if the solver ran out: half of all heap calls. (2) The beam's lists: the list a stroke's readings gather in grew by doubling to thousands of positions every stroke (19,097 at most, 382 KB); the beam and its slot table, once grown for one long beam (8,430 positions, a 262 KB table), stayed that size **in the PSRAM for good**, so every later step probed and copied through the 64 KB data cache and pushed the trie out of it. (3) esp-alloc's default heap is first fit: with the remembered readings on it, every call walks its holes |
+| Reading back | a sixth of the heap calls | A reading cut short was turned into text (the keys read back as sounds: every reading of the stroke listed again) though the stroke was about to be read again and the text thrown away |
+| The loop | longest single go 301 ms (235 ms seen on the board) | Every question of a stroke had its own 30 ms; a stroke of several questions held the loop for all of them, and the strokes that had waited behind a slow one were all read in one call |
+| The link | 65,535+ transfers with no frame | A busy brain held its line low for as long as it read (up to seconds): the F723 clocked transfer after transfer into a slave that was reading, not armed. And after every transfer the line was still low for the 50 us the brain needs to see the transfer's end: the F723 clocked again at once, into nothing; a stroke or a key that went out in such a transfer was sent again 30 ms later (100 ms while the brain was busy) |
+| The core itself | 55 ms mean at the factor of 60 | The beam: `read_stroke` and the walk 34 % of this machine's time, the skips 20 %, the slot table 16 % (`perf`). Not touched: it must stay lyk's beam at 512 |
+
+**What changed**, each step held to the typing of `main` before it (`883a921`: 0 of 33,886 strokes differ, and 0 of 21,499
+with a key slipped in 40 % of the runs and undo strokes between; the equivalence tests against lyk's blob; `brain-bench`
+0 differ in every row below):
+
+- **A stroke given up costs nothing to take back.** The translator asks every question of a stroke before it changes
+  anything; a reader that gives the stroke up (`Reader::gave_up`) makes it stop there, the history, the screen and
+  the redo list as they were (`steno-engine/tests/give_up.rs`). No copy of the history before a stroke any more (only
+  where a mode is on or the stroke is a repeat). Dictionary strokes: 10.8 -> 0.3 ms in the model.
+- **The beam's lists have a home.** The beam, its two lists for the skips and the slot table keep the size they are
+  reserved at and go to a spare when a beam outgrows it (one step in fourteen), back home for the next; a step's result
+  comes from seven lists kept and used again; the list a stroke gathers in is the working memory's own. The brain makes
+  them before anything else is on its heap: 72 KB the bootloader gave back (`dram2_seg`, unused until now) and
+  160 KB as before, 222 KB of lists in internal RAM, which no cache stands in front of.
+- **TLSF** instead of first fit (`ESP_ALLOC_CONFIG_HEAP_ALGORITHM`): no holes walked.
+- **No answer is made of a reading that is thrown away**; the questions of one go share one budget; strokes that
+  waited are read one a call. Longest single go 301 -> 59 ms.
+- **The brain's line**: a busy brain asks once, until the F723 has a frame that says so, then lets go until it has
+  something to send; and it lets go as soon as it sees the F723 clocking, not 50 us after the end. The F723 takes
+  the line as a request only once it was let go since the last transfer (or 3 ms passed).
+- **Strokes are read ahead.** The keyboard chip already tells the brain of a chord when its first key comes up (the
+  first-up question). The brain now reads that stroke on the time until the last key is up (`Brain::read_ahead`, goes
+  of 10 ms between transfers): every question asked, nothing typed, the stroke taken back; when the stroke comes its
+  readings are remembered, or the walk cut short is there to go on from. A chord that becomes another stroke costs
+  at most a go.
+
+| Build (model: 559 ns a read, backups every 6,000th) | Stroke to answer, mean / p50 / p90 / p95 / p99 / max, ms | Heap calls a stroke | Longest go | Dictionary strokes |
+|---|---|---|---|---|
+| `883a921` (first fit, 160 KB) | 140 / 73 / 351 / 486 / 787 / 2,502 | 9,264 | 301 ms | 10.8 ms |
+| no copy of the history | 113 / 57 / 281 / 389 / 786 / 2,637 | 4,660 | 443 ms | 0.4 ms |
+| + lists at home, no reading back, one budget a go | 65 / 40 / 160 / 211 / 310 / 472 | 1,833 | 177 ms | 0.4 ms |
+| + TLSF, 72 + 160 KB internal (this branch) | **68 / 42 / 170 / 223 / 321 / 516** | 1,964 | **59 ms** | **0.3 ms** |
+| + read ahead for 30 ms | **38 / 1.1 / 133 / 189 / 285 / 486** | | 60 ms | 0.1 ms |
+| + read ahead for 60 ms | 26 / 1.0 / 104 / 160 / 258 / 443 | | 54 ms | 0.1 ms |
+
+(The third row was run at 477 ns a read, the rest at 559: the machine was busy; its heap column is first fit.) With a
+key slipped in 30 % of the runs (every 3,000th backup, 4,426 solver strokes): 67 / 40 / 170 / 221 / 316 / 518, and
+32 / 1.0 / 126 / 178 / 272 / 478 read ahead for 40 ms. What is left is the core's own work, 81 % of the modelled time:
+the target's median is met where a chord's keys take 30 ms to come up, its 95 % (40 ms) is **not**, on the board alone.
+
+**On the chip it is still unmeasured.** `lykboard-calib brain status` now prints two more lines from the brain's own
+clock (two pages of `steno_protocol::dict::Detail`, asked for like the overlay's status, relayed whole: no F723 update
+needed for them): per solver stroke the mean from first go to answer, of that inside the solver, around it (the
+dictionary, the engine) and between goes; strokes by goes (1, 2, 3-4, 5-8, more) and why a first go ran out (one
+question or several); questions and how many remembered readings answered; beam steps, reads and remaps of both page
+windows; strokes that waited behind another and for how long; the longest go; strokes read ahead and how many to the
+end before they came. And the link and the memory: how long the slave is not armed after a transfer, how long the F723
+takes to clock a frame the line asked for, how many of the solver's 12 lists lie in internal RAM, the heap's kind and
+what the start left free. `brain-bench` prints the same page for its own pass, to read one against the other.
+
+**Next, in the order the numbers point:** the solver's own steps (the skips' second and third round, the count
+blocks' decoding, a slot table probe per child matched); keymux, when it is there, has every stroke's reading in two
+milliseconds: asked first instead of after the brain's own (`SOLVER_OFFLOAD`, which keymux does not answer yet), a
+solver stroke is a round trip; the PSRAM at 80 MHz; the F723's link task woken by a stroke instead of its 1 ms tick.
+
 ## Flash and address space
 
 | Image | Size |
