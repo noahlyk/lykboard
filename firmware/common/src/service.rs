@@ -34,7 +34,7 @@ use crate::socd::MAX_SOCD_PAIRS;
 use crate::stream;
 use crate::switch::{Event, Refused, Source, Switcher};
 
-const GAMING: usize = 0;
+pub const GAMING: usize = 0;
 const TYPING: usize = 1;
 const STENO: usize = 2;
 
@@ -56,6 +56,8 @@ pub enum Handled {
 pub struct ProfileService<K = [Keymap; NUM_SLOTS]> {
     pub engine: Engine,
     boot_slot: u8,
+    /// The save under way asked to boot into gaming (`Request::SaveGamingBoot`).
+    save_gaming_boot: bool,
     page_error: u8,
     /// Every slot's keymap (RAM; `SaveProfile` stores the slot's).
     ///
@@ -169,6 +171,7 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
             rt_gen: 0,
             synced_slot: (set.boot_slot as usize).min(NUM_SLOTS - 1),
             boot_slot: set.boot_slot,
+            save_gaming_boot: false,
             before_raw: TYPING as u8,
             raw_gesture: RawGesture::new(),
             engine: Engine::new(set),
@@ -759,7 +762,12 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
                 Ok(()) => ack(cmd::LOAD_DEFAULTS, Status::Ok, 0),
                 Err(e) => refused(cmd::LOAD_DEFAULTS, e),
             },
+            Request::SaveGamingBoot => {
+                self.save_gaming_boot = true;
+                return Handled::Save { slot: GAMING };
+            }
             Request::SaveProfile { slot } => {
+                self.save_gaming_boot = false;
                 return if (slot as usize) < NUM_SLOTS {
                     Handled::Save {
                         slot: slot as usize,
@@ -773,19 +781,20 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
     }
 
     /// The page to write for saving `slot`: `base` (the page stored now, `None` if there is no valid one, which
-    /// stands for the defaults) with `slot` replaced by its RAM contents, booting into the slot active now.
+    /// stands for the defaults) with `slot` replaced by its RAM contents, booting into the slot active now. The game
+    /// mode is transient: gaming being active boots as typing, unless the save asked for it (`SaveGamingBoot`).
     pub fn plan_save(&self, slot: usize, base: Option<ProfileSet>) -> Result<ProfileSet, Response> {
         let live = self
             .engine
             .slot(slot)
             .ok_or_else(|| ack(cmd::SAVE_PROFILE, Status::BadSlot, 0))?;
-        ProfileSet::saved(
-            base.unwrap_or_default(),
-            slot,
-            live,
-            self.engine.active_slot(),
-        )
-        .map_err(|e| refused(cmd::SAVE_PROFILE, e))
+        let boot = match self.engine.active_slot() {
+            _ if self.save_gaming_boot && slot == GAMING => GAMING,
+            GAMING => TYPING,
+            active => active,
+        };
+        ProfileSet::saved(base.unwrap_or_default(), slot, live, boot)
+            .map_err(|e| refused(cmd::SAVE_PROFILE, e))
     }
 
     /// Records a page that was written and read back correctly.

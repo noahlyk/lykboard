@@ -202,11 +202,8 @@ fn example_session() {
     );
     assert_eq!(b.erases, 0, "nothing above wrote flash");
     assert!(ProfileSet::deserialize(&b.flash).is_err());
-    // save slot 0: flash written once, boots into slot 0
-    assert_eq!(
-        b.req(Request::SaveProfile { slot: 0 }),
-        ok(cmd::SAVE_PROFILE, 0)
-    );
+    // save gaming by name: flash written once, boots into slot 0
+    assert_eq!(b.req(Request::SaveGamingBoot), ok(cmd::SAVE_PROFILE, 0));
     assert_eq!(b.erases, 1);
     let i = info(&mut b);
     assert_eq!((i.active, i.boot, i.page_error), (0, 0, 0));
@@ -492,4 +489,45 @@ fn hostile_host_traffic_never_panics_the_service_or_the_engine() {
         }
     }
     assert!(applied > 5_000, "{applied}");
+}
+
+fn boot_after_power_cycle(b: &Board) -> (u8, bool) {
+    let mut b = Board::new(&b.flash);
+    (info(&mut b).boot, b.svc.game_mode())
+}
+
+#[test]
+fn the_game_mode_never_becomes_the_boot_slot() {
+    // gaming from the host (keymux), from the board's profile key and from Fn + top-left
+    let enter: [fn(&mut Board); 3] = [
+        |b| {
+            b.req(Request::ActivateProfile {
+                slot: 0,
+                focus: true,
+            });
+        },
+        |b| b.svc.board_toggle(0),
+        |b| b.svc.toggle_game(),
+    ];
+    // every save that does not name gaming as the boot slot: the gaming slot too (settings sync, `config apply`)
+    for enter in enter {
+        for slot in 0..4 {
+            let mut b = Board::blank();
+            enter(&mut b);
+            b.req(Request::SaveProfile { slot });
+            assert_eq!(info(&mut b).active, 0, "game mode stays on while running");
+            assert_eq!(boot_after_power_cycle(&b), (1, false), "save {slot}");
+        }
+    }
+}
+
+#[test]
+fn only_saving_gaming_by_name_boots_into_gaming() {
+    let mut b = Board::blank();
+    b.req(Request::SaveGamingBoot);
+    assert_eq!(boot_after_power_cycle(&b).0, 0);
+    // a later save that does not ask for it, with gaming still in front, goes back to typing
+    let mut c = Board::new(&b.flash);
+    c.req(Request::SaveProfile { slot: 0 });
+    assert_eq!(boot_after_power_cycle(&c), (1, false));
 }

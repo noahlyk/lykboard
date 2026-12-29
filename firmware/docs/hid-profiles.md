@@ -154,7 +154,9 @@ An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
 - **SaveProfile**: writes slot `slot` **and its keymap** as they are in RAM into the store, keeps the other slots as they are stored
   (or their defaults if no valid page is stored; unsaved live edits to other slots are not written), and records the
   slot that is **active at that moment** as the boot slot. To make slot 2 the boot profile: `ActivateProfile 2`, then
-  `SaveProfile 2`.
+  `SaveProfile 2`. The game mode is transient: gaming being active (keymux, a profile key, Fn + top-left) is saved as
+  boot slot `typing`, whichever slot is being saved. Only `SaveProfile 0` with byte 2 = 1 (`lykboard-calib profile save
+  gaming`, the slot named) makes the board boot into gaming, until the next save without it.
 - **LoadDefaults** resets slot `slot` to its named default, SOCD off. RAM only.
 
 ### Status codes
@@ -188,7 +190,7 @@ lykboard-calib profile list                                   # which slot is ac
 lykboard-calib profile activate gaming                        # now, RAM only
 lykboard-calib profile set gaming --keys R3C4,R3C5 --actuation 200 --release-point 160
 lykboard-calib socd set gaming 0 R3C4 R3C5 last               # SOCD on one pair, this slot
-lykboard-calib profile save                                   # active slot to flash; boots into gaming
+lykboard-calib profile save                                   # active slot to flash; boots into typing (gaming is transient)
 lykboard-calib profile get gaming --json                      # everything, machine readable
 ```
 

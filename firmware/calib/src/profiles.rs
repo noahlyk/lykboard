@@ -843,11 +843,21 @@ pub fn run(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
             })
         }
         Cmd::Profile(ProfileCmd::Save { slot }) => {
-            let slot = match slot {
-                Some(s) => *s,
-                None => info(link)?.active,
+            // Gaming named by the owner is the one way to boot into it
+            let req = match slot {
+                Some(s) if usize::from(*s) == steno_common::service::GAMING => {
+                    Request::SaveGamingBoot
+                }
+                Some(s) => Request::SaveProfile { slot: *s },
+                None => Request::SaveProfile {
+                    slot: info(link)?.active,
+                },
             };
-            ack(link, Request::SaveProfile { slot })?;
+            let slot = match req {
+                Request::SaveProfile { slot } => slot,
+                _ => steno_common::service::GAMING as u8,
+            };
+            ack(link, req)?;
             let i = info(link)?;
             Ok(if json {
                 format!("{{\"ok\":true,\"saved\":{slot},\"boot\":{}}}\n", i.boot)

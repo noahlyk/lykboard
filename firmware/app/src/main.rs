@@ -1947,6 +1947,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
         | Request::SetKeyParams { .. }
         | Request::SetSocd { .. }
         | Request::SaveProfile { .. }
+        | Request::SaveGamingBoot
         | Request::LoadDefaults { .. }
         | Request::GetExtras { .. }
         | Request::SetExtras { .. }

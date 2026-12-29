@@ -316,11 +316,14 @@ pub enum Request {
         pair: u8,
         cfg: SocdPair,
     },
-    /// Write a slot (and the currently active slot as the boot slot) to flash. The only command that writes the
-    /// profile page.
+    /// Write a slot (and the currently active slot as the boot slot, gaming counting as typing) to flash. With
+    /// `SaveGamingBoot`, the only command that writes the profile page.
     SaveProfile {
         slot: u8,
     },
+    /// `SaveProfile` of the gaming slot that also makes it the boot slot (byte 2 = 1): the owner asked for it by
+    /// name. Nothing else ever boots into gaming.
+    SaveGamingBoot,
     /// Reset a slot to its named default. RAM only.
     LoadDefaults {
         slot: u8,
@@ -485,6 +488,11 @@ impl Request {
             }
             Self::SaveProfile { slot } => {
                 b[1] = slot;
+                cmd::SAVE_PROFILE
+            }
+            Self::SaveGamingBoot => {
+                b[1] = crate::service::GAMING as u8;
+                b[2] = 1;
                 cmd::SAVE_PROFILE
             }
             Self::LoadDefaults { slot } => {
@@ -787,7 +795,10 @@ impl Request {
             cmd::STREAM => Self::Stream {
                 every: u16::from_le_bytes([at(1)?, at(2)?]),
             },
-            cmd::SAVE_PROFILE => Self::SaveProfile { slot: slot()? },
+            cmd::SAVE_PROFILE => match (slot()?, at(2)?) {
+                (s, 1) if usize::from(s) == crate::service::GAMING => Self::SaveGamingBoot,
+                (slot, _) => Self::SaveProfile { slot },
+            },
             cmd::LOAD_DEFAULTS => Self::LoadDefaults { slot: slot()? },
             cmd::DEBUG_CONFIG => {
                 let flags = at(1)?;
