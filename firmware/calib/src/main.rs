@@ -808,6 +808,14 @@ impl Board {
         }
     }
 
+    /// The USB power page; `None` from a firmware without it.
+    fn diag_power(&self) -> Option<steno_common::diag::DiagPower> {
+        match self.call(Request::Diag { page: 3 }) {
+            Ok(Response::DiagPower(p)) => Some(p),
+            _ => None,
+        }
+    }
+
     fn progress(&self) -> Result<protocol::Progress, String> {
         match self.call(Request::CalProgress)? {
             Response::Progress(p) => Ok(p),
@@ -1015,6 +1023,36 @@ fn format_diag_leds(l: &steno_common::diag::DiagLeds) -> String {
         l.burst_capped
     );
     s
+}
+
+/// The USB power page of the fault report as text.
+fn format_diag_power(p: steno_common::diag::DiagPower) -> String {
+    use steno_common::diag::power_flags as f;
+    let phase = match p.phase {
+        0 => "waiting for the host (low power)",
+        1 => "coming up",
+        2 => "up",
+        _ => "on the cell",
+    };
+    let grant = match p.grant {
+        1 => "500 mA configuration",
+        2 => "100 mA configuration (LEDs off)",
+        _ if p.host != 0 => "not configured",
+        _ => "no host seen",
+    };
+    let on = |bit, name| if p.flags & bit != 0 { name } else { "-" };
+    format!(
+        "usb power     {phase}; {grant}; on: {} {} {}{}  about {} mA (estimate, without charging the cell)\n",
+        on(f::SENSORS, "sensors"),
+        on(f::BRAIN, "brain"),
+        on(f::LEDS, "leds"),
+        if p.flags & f::LOW_CLOCK != 0 {
+            "  half clock"
+        } else {
+            ""
+        },
+        p.estimate_ma
+    )
 }
 
 fn format_info(i: &Info) -> String {
@@ -1739,6 +1777,9 @@ fn run(cmd_: Command) -> Result<(), String> {
                 print!("{}", format_diag(&f, &u));
                 if let Some(l) = b.diag_leds() {
                     print!("{}", format_diag_leds(&l));
+                }
+                if let Some(p) = b.diag_power() {
+                    print!("{}", format_diag_power(p));
                 }
             }
             None => {

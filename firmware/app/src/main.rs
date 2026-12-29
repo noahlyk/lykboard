@@ -65,7 +65,7 @@ mod store;
 mod wireless;
 
 use core::cell::{Cell, RefCell};
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
@@ -128,6 +128,7 @@ use steno_common::settings::{BOOT_REST_SAMPLES, CAL_REST_SAMPLES, CROSSTALK_K_Q1
 use steno_common::stream::{self, STREAM_REPORT_DESCRIPTOR, STREAM_REPORT_LEN};
 use steno_common::suspend::{Policy, Suspend};
 use steno_common::timing::{REPORT_PERIOD_NS, full_scan_ns};
+use steno_common::usbpower::Grant;
 use steno_common::{clocks, usb_ids, winusb};
 use steno_hands::scankeys::KeymapLayers;
 use steno_leds::engine::Alert;
@@ -249,6 +250,20 @@ fn with_suspend<R>(f: impl FnOnce(&mut Suspend) -> R) -> R {
 }
 /// A USB reset or suspend clears dry mode (`steno_common::dry`): set by the bus handler, taken by the scan.
 static DRY_CLEAR: AtomicBool = AtomicBool::new(false);
+/// The configuration the host set (`usbpower::Grant`), 0 after a bus reset.
+static USB_GRANT: AtomicU8 = AtomicU8::new(0);
+/// A host has sent a SETUP since power-up (a charger never does).
+static USB_HOST: AtomicBool = AtomicBool::new(false);
+
+/// Every SETUP packet, before the USB stack handles it.
+fn usb_setup(packet: [u8; 8]) {
+    USB_HOST.store(true, Ordering::Relaxed);
+    if let Some(g) = Grant::from_setup(packet) {
+        USB_GRANT.store(g as u8, Ordering::Relaxed);
+    }
+    steno::usb_setup(packet);
+}
+
 static BOOT_PROTOCOL: AtomicBool = AtomicBool::new(false);
 static SCAN_CYCLES: AtomicU32 = AtomicU32::new(0);
 static SCAN_ERRORS: AtomicU32 = AtomicU32::new(0);
@@ -349,6 +364,10 @@ async fn main(spawner: Spawner) {
     {
         wireless::load_flags(store.flags());
         wireless::off_at_boot(usb_up);
+        // Under 100 mA until the host has configured the board (`steno_common::usbpower`): half clock from here on
+        if usb_up {
+            lykboard_board::clocks::set_low(true);
+        }
     }
 
     // Rest levels and rest noise at power-up (keys untouched), used when there is no valid calibration page: a key
@@ -533,7 +552,8 @@ fn start_usb(
 ) {
     static EP_OUT_BUF: StaticCell<[u8; 256]> = StaticCell::new();
     let mut driver = Driver::new(otg, Irqs, EP_OUT_BUF.init([0; 256]));
-    driver.observe_setup(steno::usb_setup);
+    driver.observe_setup(usb_setup);
+    driver.offer_low_power();
 
     let mut config = embassy_usb::Config::new(usb_ids::VID, usb_ids::PID_APP);
     config.manufacturer = Some(usb_ids::MANUFACTURER);
@@ -756,6 +776,7 @@ impl Handler for UsbEvents {
         leds::USB_CONFIGURED.store(false, Ordering::Relaxed);
         // embassy-usb leaves the suspend on a reset without calling `suspended(false)`; the typer waits on this flag
         SUSPENDED.store(false, Ordering::Relaxed);
+        USB_GRANT.store(0, Ordering::Relaxed);
         diag::BUS_RESETS.fetch_add(1, Ordering::Relaxed);
         with_suspend(|s| s.bus(false, now_ms()));
         steno::bus_reset();
@@ -1644,6 +1665,8 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             return match page {
                 0 => Response::DiagFaults(diag::faults()),
                 1 => Response::DiagBus(diag::bus()),
+                #[cfg(feature = "wireless")]
+                3 => Response::DiagPower(wireless::diag_power()),
                 _ => Response::DiagLeds(leds::diag()),
             };
         }

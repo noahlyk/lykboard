@@ -37,6 +37,39 @@ pub fn config_battery() -> Config {
     config_with(PllPDiv::DIV4, APBPrescaler::DIV2, APBPrescaler::DIV1)
 }
 
+/// Half the core clock and back while USB runs, on [`config`]'s tree only (`steno_common::usbpower`).
+///
+/// Only the AHB and APB prescalers move: the PLL, the flash wait states, APB1 (54 MHz, its timers 108: the time
+/// driver), APB2 (108 MHz: ADC, SPI) stay as they are. APB2's timers halve with it (only the LED timer of `led-stb`
+/// boards, off then), and delays counted in core cycles double. HCLK stays over the 30 MHz the OTG HS core needs.
+/// Each write keeps both APB clocks at or under their limits.
+#[cfg(feature = "wireless")]
+pub fn set_low(low: bool) {
+    use embassy_stm32::pac::RCC;
+    let settle = || {
+        cortex_m::asm::dsb();
+        cortex_m::asm::delay(32);
+    };
+    critical_section::with(|_| {
+        if low {
+            RCC.cfgr().modify(|w| w.set_hpre(AHBPrescaler::DIV2));
+            settle();
+            RCC.cfgr().modify(|w| {
+                w.set_ppre1(APBPrescaler::DIV2);
+                w.set_ppre2(APBPrescaler::DIV1);
+            });
+        } else {
+            RCC.cfgr().modify(|w| {
+                w.set_ppre1(APBPrescaler::DIV4);
+                w.set_ppre2(APBPrescaler::DIV2);
+            });
+            settle();
+            RCC.cfgr().modify(|w| w.set_hpre(AHBPrescaler::DIV1));
+        }
+        settle();
+    });
+}
+
 fn config_with(divp: PllPDiv, apb1: APBPrescaler, apb2: APBPrescaler) -> Config {
     let mut config = Config::default();
     config.rcc.hse = Some(Hse {

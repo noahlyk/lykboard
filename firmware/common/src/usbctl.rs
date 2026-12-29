@@ -21,6 +21,10 @@
 //! speed (`usbfs::FsClamp`, as the configuration itself is at full speed). The full-speed rewrite of the configuration
 //! descriptor lives here too.
 //!
+//! **A second, 100 mA configuration** ([`Control::offer_low_power`], `usbpower`). embassy-usb has one configuration.
+//! The wrapper says there are two, answers for the second with the first's descriptor under another number and
+//! bMaxPower, and hands SET_CONFIGURATION of it to the stack as the first: the same interfaces and endpoints.
+//!
 //! The board's USB driver wraps its control pipe in this (`board/src/usb.rs`); `tests/winusb.rs` drives it on the
 //! host with a scripted driver.
 
@@ -33,11 +37,15 @@ use embassy_sync::waitqueue::AtomicWaker;
 use embassy_usb::driver::{ControlPipe, EndpointError};
 
 use crate::usbfs::{FS_MAX_PACKET, FsClamp};
+use crate::usbpower::{LOW_CONFIGURATION, LOW_MA};
 
 /// bDescriptorType values (USB 2.0 table 9-5).
 const CONFIGURATION: u8 = 2;
 const OTHER_SPEED_CONFIGURATION: u8 = 7;
+const DEVICE: u8 = 1;
 const GET_DESCRIPTOR: u8 = 6;
+const GET_CONFIGURATION: u8 = 8;
+const SET_CONFIGURATION: u8 = 9;
 /// bmRequestType of a standard device-to-host request to the device.
 const STANDARD_DEVICE_IN: u8 = 0x80;
 
@@ -130,6 +138,10 @@ pub trait Ep0 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Answer {
     Other,
+    /// GET_DESCRIPTOR(device), with two configurations offered.
+    Device,
+    /// GET_CONFIGURATION while the second configuration is set.
+    Selected,
     /// GET_DESCRIPTOR(configuration).
     Configuration,
     /// GET_DESCRIPTOR(other-speed configuration), asked of the stack as the configuration.
@@ -145,6 +157,12 @@ pub struct Control<'d, C, E> {
     /// `events.seq()` when the current transfer's SETUP was taken.
     seen: u32,
     answer: Answer,
+    /// The 100 mA configuration is offered.
+    two: bool,
+    /// The descriptor asked for is the second configuration's.
+    second: bool,
+    /// The host set the second configuration.
+    selected_second: bool,
     clamp: FsClamp,
     /// Bit n: IN endpoint n is larger than a full-speed packet.
     big_in: u16,
@@ -158,9 +176,19 @@ impl<'d, C: ControlPipe, E: Ep0> Control<'d, C, E> {
             events,
             seen: events.seq(),
             answer: Answer::Other,
+            two: false,
+            second: false,
+            selected_second: false,
             clamp: FsClamp::new(big_in),
             big_in,
         }
+    }
+
+    /// Offers the second, 100 mA configuration.
+    #[must_use]
+    pub const fn offer_low_power(mut self, on: bool) -> Self {
+        self.two = on;
+        self
     }
 
     fn abandoned(&mut self) {
@@ -179,7 +207,22 @@ impl<C: ControlPipe, E: Ep0> ControlPipe for Control<'_, C, E> {
         // after the driver handed it out: this SETUP's own interrupt is counted, a later one is not
         self.seen = self.events.seq();
         self.ep0.observe(s);
+        self.second = false;
+        if self.two {
+            let config = matches!(s[3], CONFIGURATION | OTHER_SPEED_CONFIGURATION);
+            if s[0] == STANDARD_DEVICE_IN && s[1] == GET_DESCRIPTOR && config && s[2] == 1 {
+                self.second = true;
+                s[2] = 0;
+            } else if s[0] == 0 && s[1] == SET_CONFIGURATION {
+                self.selected_second = s[2] == LOW_CONFIGURATION;
+                if self.selected_second {
+                    s[2] = 1;
+                }
+            }
+        }
         self.answer = match (s[0], s[1], s[3]) {
+            (STANDARD_DEVICE_IN, GET_DESCRIPTOR, DEVICE) if self.two => Answer::Device,
+            (STANDARD_DEVICE_IN, GET_CONFIGURATION, _) if self.selected_second => Answer::Selected,
             (STANDARD_DEVICE_IN, GET_DESCRIPTOR, CONFIGURATION) => Answer::Configuration,
             (STANDARD_DEVICE_IN, GET_DESCRIPTOR, OTHER_SPEED_CONFIGURATION) => {
                 s[3] = CONFIGURATION;
@@ -214,11 +257,13 @@ impl<C: ControlPipe, E: Ep0> ControlPipe for Control<'_, C, E> {
         let clamp = match self.answer {
             Answer::Configuration => full_speed,
             Answer::OtherSpeed => !full_speed,
-            Answer::Other => false,
+            Answer::Other | Answer::Device | Answer::Selected => false,
         };
         let retype = first && self.answer == Answer::OtherSpeed;
         let mut piece = [0u8; FS_MAX_PACKET as usize];
-        let data = if clamp || retype {
+        let patch =
+            first && (self.second || matches!(self.answer, Answer::Device | Answer::Selected));
+        let data = if clamp || retype || patch {
             // endpoint 0 packets are at most 64 bytes, and embassy-usb hands them over one at a time
             debug_assert!(data.len() <= piece.len());
             let n = data.len().min(piece.len());
@@ -228,6 +273,23 @@ impl<C: ControlPipe, E: Ep0> ControlPipe for Control<'_, C, E> {
             }
             if retype && n > 1 {
                 piece[1] = OTHER_SPEED_CONFIGURATION;
+            }
+            if patch {
+                match self.answer {
+                    // bNumConfigurations
+                    Answer::Device if n >= 18 => piece[17] = 2,
+                    Answer::Selected if n >= 1 && piece[0] == 1 => piece[0] = LOW_CONFIGURATION,
+                    // bConfigurationValue and bMaxPower (2 mA units)
+                    Answer::Configuration | Answer::OtherSpeed if self.second => {
+                        if n > 5 {
+                            piece[5] = LOW_CONFIGURATION;
+                        }
+                        if n > 8 {
+                            piece[8] = (LOW_MA / 2) as u8;
+                        }
+                    }
+                    _ => {}
+                }
             }
             &piece[..n]
         } else {

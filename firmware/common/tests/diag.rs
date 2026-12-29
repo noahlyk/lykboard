@@ -98,6 +98,7 @@ fn diag_requests_round_trip() {
         Request::Diag { page: 0 },
         Request::Diag { page: 1 },
         Request::Diag { page: 2 },
+        Request::Diag { page: 3 },
         Request::SuspendPolicy { policy: None },
         Request::SuspendPolicy {
             policy: Some(Policy::KeepSensors),
@@ -110,7 +111,7 @@ fn diag_requests_round_trip() {
     }
     assert_eq!(Request::Diag { page: 0 }.encode()[0], cmd::DIAG);
     let mut b = Request::Diag { page: 0 }.encode();
-    b[1] = 3;
+    b[1] = 4;
     assert_eq!(Request::decode_checked(&b), Err(Status::BadArgument));
     let mut b = Request::SuspendPolicy { policy: None }.encode();
     b[1] = 7;
@@ -130,6 +131,16 @@ fn diag_pages_round_trip_exactly() {
     let l = Response::DiagLeds(leds());
     assert_eq!(Response::decode(cmd::DIAG, &l.encode()), Some(l));
     assert_eq!(l.encode()[3], 2);
+    let p = Response::DiagPower(steno_common::diag::DiagPower {
+        phase: 2,
+        grant: 2,
+        host: 1,
+        flags: 7,
+        budget_ma: 100,
+        estimate_ma: 323,
+    });
+    assert_eq!(Response::decode(cmd::DIAG, &p.encode()), Some(p));
+    assert_eq!(p.encode()[3], 3);
     // the stop's detail byte (a brown-out with the LEDs at 118 mA)
     let mut d = faults();
     d.stop = StopReason(StopReason::BROWN_OUT);

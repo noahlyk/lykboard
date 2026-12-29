@@ -14,7 +14,7 @@
 //! Nothing here has run on hardware.
 
 use core::cell::{Cell, RefCell};
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use embassy_futures::select::select;
 use embassy_stm32::usart::{BufferedUart, Config};
@@ -39,6 +39,7 @@ use radio_link::update;
 use radio_link::vendor::{DeviceStatus, HostsAnswer, Request, UpdateAnswer, bench, result};
 use steno_common::blanking::Blanking;
 use steno_common::clocks;
+use steno_common::diag::{DiagPower, power_flags};
 use steno_common::hid::{NkroReport, VENDOR_REPORT_LEN};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::knob::Knobs;
@@ -48,6 +49,7 @@ use steno_common::power::{
     SENSOR_SETTLE_US, Source, Tier, WAKE_DEPTH,
 };
 use steno_common::settings::TRAVEL_FULL;
+use steno_common::usbpower::{Budget, Grant, Phase, Stages};
 use steno_common::vbus::Cable;
 use steno_leds::engine::{Alert, HostState};
 
@@ -83,6 +85,15 @@ static PLAN_SOURCE: AtomicU32 = AtomicU32::new(0);
 static LEDS_ALLOWED: AtomicBool = AtomicBool::new(false);
 /// The steno brain may run (the wired board: always).
 pub static BRAIN_WANTED: AtomicBool = AtomicBool::new(true);
+static STAGES: Mutex<ThreadModeRawMutex, Cell<Stages>> = Mutex::new(Cell::new(Stages {
+    phase: Phase::Cell,
+    low_clock: false,
+    sensors: true,
+    brain: true,
+    leds: true,
+}));
+/// The last configuration granted (`usbpower::Grant`), for the diagnostics.
+static GRANTED: AtomicU8 = AtomicU8::new(0);
 static STATUS: Mutex<ThreadModeRawMutex, Cell<DeviceStatus>> =
     Mutex::new(Cell::new(DeviceStatus {
         mode: Mode::Ble,
@@ -251,6 +262,28 @@ pub fn indicating() -> bool {
 }
 
 /// The keyboard is wired: the USB state decides the LEDs and the typing, as on the wired board.
+pub fn staged() -> Stages {
+    STAGES.lock(Cell::get)
+}
+
+/// The USB power page of the diagnostics.
+pub fn diag_power() -> DiagPower {
+    let s = staged();
+    let flag = |on: bool, bit: u8| if on { bit } else { 0 };
+    let grant = Grant::from_u8(GRANTED.load(Ordering::Relaxed));
+    DiagPower {
+        phase: s.phase as u8,
+        grant: grant as u8,
+        host: u8::from(super::USB_HOST.load(Ordering::Relaxed)),
+        flags: flag(s.low_clock, power_flags::LOW_CLOCK)
+            | flag(s.sensors, power_flags::SENSORS)
+            | flag(s.brain, power_flags::BRAIN)
+            | flag(s.leds, power_flags::LEDS),
+        budget_ma: grant.budget_ma(),
+        estimate_ma: s.estimate_ma(),
+    }
+}
+
 pub fn wired() -> bool {
     PLAN_SOURCE.load(Ordering::Relaxed) == Source::Wired as u32
 }
@@ -382,6 +415,9 @@ impl RadioKeys {
 
 /// The scan task's power state.
 pub struct Rig {
+    /// The USB power budget: what may be on, in stages (`usbpower`).
+    budget: Budget,
+    stages: Stages,
     power: Power,
     plan: Plan,
     gain: GateGain<NUM_KEYS>,
@@ -416,7 +452,16 @@ impl Rig {
             hw::stop_init();
         }
         let now = super::now_ms();
+        if usb_boot {
+            STAGES.lock(|s| s.set(Stages::WAITING));
+        }
         Self {
+            budget: Budget::new(),
+            stages: if usb_boot {
+                Stages::WAITING
+            } else {
+                Budget::new().step(now, false, Grant::None, false)
+            },
             power: Power::new(),
             plan: Plan {
                 source: if usb_boot {
@@ -625,7 +670,23 @@ impl Rig {
             activity: moving,
             flash_busy,
         });
+        let stages = self.budget.step(
+            ms,
+            self.usb_boot,
+            Grant::from_u8(super::USB_GRANT.load(Ordering::Relaxed)),
+            super::USB_HOST.load(Ordering::Relaxed),
+        );
+        if stages.low_clock != self.stages.low_clock {
+            lykboard_board::clocks::set_low(stages.low_clock);
+        }
+        self.stages = stages;
+        STAGES.lock(|s| s.set(stages));
+        GRANTED.store(self.budget.grant() as u8, Ordering::Relaxed);
         if plan.shut_down {
+            // the off loop counts its times in core cycles at full speed
+            if stages.low_clock {
+                lykboard_board::clocks::set_low(false);
+            }
             // the host sees the keyboard unplugged and a Bluetooth host loses the link: both release every key
             hw::power_off();
         }
@@ -657,7 +718,7 @@ impl Rig {
         // USB suspend with the sensors gated (policy `GateSensors`): the power plan, slowed and gated
         let plan = super::with_suspend(|s| {
             s.bus(super::SUSPENDED.load(Ordering::Relaxed), ms);
-            s.plan(plan)
+            stages.apply(s.plan(plan))
         });
         super::diag::GATED.store(
             u8::from(plan.gate_sensors && plan.source == Source::Wired),

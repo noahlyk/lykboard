@@ -431,6 +431,31 @@ pub struct DiagLeds {
     pub burst_capped: u32,
 }
 
+/// Page 3: the USB power budget (`usbpower`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiagPower {
+    /// `usbpower::Phase`.
+    pub phase: u8,
+    /// `usbpower::Grant`: 0 not configured yet, 1 the 500 mA configuration, 2 the 100 mA one.
+    pub grant: u8,
+    /// A host has sent a SETUP since power-up.
+    pub host: u8,
+    /// On now: [`power_flags`].
+    pub flags: u8,
+    /// bMaxPower of the granted configuration, mA (100 before one is set).
+    pub budget_ma: u16,
+    /// Estimated draw, not measured, without the cell's charge current, mA.
+    pub estimate_ma: u16,
+}
+
+/// [`DiagPower::flags`].
+pub mod power_flags {
+    pub const LOW_CLOCK: u8 = 1 << 0;
+    pub const SENSORS: u8 = 1 << 1;
+    pub const BRAIN: u8 = 1 << 2;
+    pub const LEDS: u8 = 1 << 3;
+}
+
 /// Margin over the wire time before a transfer counts as slow ([`DiagLeds::slow_sends`]), and the wait after it before
 /// a wake-up does ([`DiagLeds::slow_wakes`]), microseconds.
 pub const SLOW_SEND_US: u32 = 50;

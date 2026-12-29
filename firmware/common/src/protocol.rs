@@ -8,7 +8,9 @@ use crate::debug::{
     Config as DebugConfig, Counters, DrainKind, REPORTS_PER_DRAIN, ReportStamp, SAMPLES_PER_DRAIN,
     STAMPS_PER_DRAIN, Sample, Select, Stamp,
 };
-use crate::diag::{DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, ResetCause, SelfTest, StopReason};
+use crate::diag::{
+    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, DiagPower, ResetCause, SelfTest, StopReason,
+};
 use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMode};
 use crate::keytable::NUM_KEYS;
 use crate::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileError, field};
@@ -387,7 +389,8 @@ pub enum Request {
     DebugDrain {
         kind: DrainKind,
     },
-    /// Fault page `page` (0: faults and counters, 1: bus, SOF lock, suspend, saves, 2: the LED chain).
+    /// Fault page `page` (0: faults and counters, 1: bus, SOF lock, suspend, saves, 2: the LED chain, 3: the
+    /// USB power budget).
     Diag {
         page: u8,
     },
@@ -822,7 +825,7 @@ impl Request {
             }
             cmd::DEBUG_STATUS => Self::DebugStatus,
             cmd::DIAG => match at(1)? {
-                page @ 0..=2 => Self::Diag { page },
+                page @ 0..=3 => Self::Diag { page },
                 _ => return Err(Status::BadArgument),
             },
             cmd::SUSPEND_POLICY => Self::SuspendPolicy {
@@ -1077,6 +1080,7 @@ pub enum Response {
     DiagFaults(DiagFaults),
     DiagBus(DiagBus),
     DiagLeds(DiagLeds),
+    DiagPower(DiagPower),
     DebugSamples {
         count: u8,
         items: [Sample; SAMPLES_PER_DRAIN],
@@ -1357,6 +1361,18 @@ impl Response {
                 put32(&mut b, 36, d.slow_wakes);
                 put32(&mut b, 40, d.max_wake_us);
             }
+            Self::DiagPower(d) => {
+                b[0] = cmd::DIAG;
+                b[1] = Status::Ok as u8;
+                b[2] = DIAG_VERSION;
+                b[3] = 3;
+                b[4] = d.phase;
+                b[5] = d.grant;
+                b[6] = d.host;
+                b[7] = d.flags;
+                put16(&mut b, 8, d.budget_ma);
+                put16(&mut b, 10, d.estimate_ma);
+            }
             Self::DiagBus(d) => {
                 b[0] = cmd::DIAG;
                 b[1] = Status::Ok as u8;
@@ -1629,6 +1645,14 @@ impl Response {
                         burst_capped: get32(b, 32),
                         slow_wakes: get32(b, 36),
                         max_wake_us: get32(b, 40),
+                    }),
+                    3 => Self::DiagPower(DiagPower {
+                        phase: b[4],
+                        grant: b[5],
+                        host: b[6],
+                        flags: b[7],
+                        budget_ma: get16(b, 8),
+                        estimate_ma: get16(b, 10),
                     }),
                     _ => return None,
                 }

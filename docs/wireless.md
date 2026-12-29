@@ -677,6 +677,21 @@ No CC sensing. Charge current 400 mA fixed, CE tied on.
 Radio module (E73) side: RXD P0.13, TXD P0.24, WAKE in P1.09, IRQ out P0.05, nRESET P0.18, SWD, crystal on P0.00 / P0.01.
 USB pins unused, VBUS open, VDDH = VDD = +3V3.
 
+#### Bus-powered hubs
+
+A bus-powered hub gives each port 100 mA, and Linux does not set a configuration that asks for more, so the board
+offers two: 500 mA first, 100 mA second (LEDs off). Until one is set it runs at half clock with the sensors and LEDs off
+and the brain in reset, then comes up in steps (`steno_common::usbpower`; `lykboard-calib diag`, line `usb power`).
+Estimates, not measured: under 100 mA before configuration (87), about 320 mA in the 100 mA configuration, so it
+declares far less than it draws and works only while the hub's other ports leave that much.
+
+Firmware cannot change what the charger takes: USB500 is strapped, so with a cell that wants charge the input takes up
+to 500 mA from plug-in (the charger backs off only once its input sags to 4.5 V, VIN-DPM). Hardware change: EN1
+(U700.6, off R703) and CE (U700.4, off ground) to two MCU pins that are low at reset: USB100 until configured, then
+USB500 on a 500 mA grant only, charging off on a 100 mA one. Inrush is not the suspect: VBUS carries 2 uF (C330, C700;
+USB allows 10 uF) and the rest sits behind the charger's limited input (not measured). The bootloader still asks for
+500 mA only: update the board from a direct or powered port.
+
 ### 9.3 Power
 
 - `VBUS` = F1 -> TVS -> BQ24075 IN only. `SYS` (its OUT) feeds U301, U402 and the LED switch U500. Cell: J700 -> Q700 ->

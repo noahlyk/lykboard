@@ -457,25 +457,22 @@ mod task {
         USART2 => usart::InterruptHandler<peripherals::USART2>;
     });
 
-    /// Until the USB budget allows the brain: USB 2.0 allows 100 mA until the host configures the device (9.1.1.6,
-    /// 7.2.1), and the brain is about 100 mA of the board's estimated 330 (`pcb/README.md` 5.4). It stays in reset
-    /// (EN low since power-up) until the host has configured the board, or `power::ENUMERATE_MS` went by without one
-    /// (a charger: no host to keep a budget for), or the board is not on USB at all (wireless, on the cell). Usually a
-    /// few hundred milliseconds after plug-in.
+    /// Until the USB budget allows the brain (`steno_common::usbpower`): it stays in reset (EN low since power-up)
+    /// until the host has configured the board (or no host showed up: a charger), then comes up after the sensors.
+    /// On the cell the power plan alone decides.
     async fn wait_for_usb_budget() {
-        let start = super::super::now_ms();
-        loop {
-            let configured =
-                crate::leds::USB_CONFIGURED.load(core::sync::atomic::Ordering::Relaxed);
-            #[cfg(feature = "wireless")]
-            let usb = crate::wireless::wired();
-            #[cfg(not(feature = "wireless"))]
-            let usb = true;
-            let waited = super::super::now_ms().wrapping_sub(start);
-            if configured || !usb || waited >= steno_common::power::ENUMERATE_MS {
-                return;
-            }
+        #[cfg(feature = "wireless")]
+        while !crate::wireless::staged().brain {
             Timer::after_millis(10).await;
+        }
+        #[cfg(not(feature = "wireless"))]
+        {
+            let start = super::super::now_ms();
+            while !crate::leds::USB_CONFIGURED.load(core::sync::atomic::Ordering::Relaxed)
+                && super::super::now_ms().wrapping_sub(start) < steno_common::power::ENUMERATE_MS
+            {
+                Timer::after_millis(10).await;
+            }
         }
     }
 

@@ -318,6 +318,11 @@ fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
 }
 
 fn usb_state() -> Usb {
+    // not in this stage of the USB power budget, or the 100 mA configuration
+    #[cfg(feature = "wireless")]
+    if !super::wireless::staged().leds {
+        return Usb::Unconfigured;
+    }
     // Off the cable the LEDs are off unless the user turned them on and the power tier allows it
     #[cfg(feature = "wireless")]
     if !super::wireless::wired() {

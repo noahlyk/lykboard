@@ -83,6 +83,8 @@ struct Script {
     abandon: bool,
     /// The bus runs at full speed.
     full_speed: bool,
+    /// The board's second, 100 mA configuration is offered.
+    two_configurations: bool,
     /// The interrupt misses what the host does after an abandoned transfer (to show the hang it would be).
     blind: bool,
     aborts: u32,
@@ -178,6 +180,7 @@ impl<'a> Driver<'a> for MockDriver {
         Ok(self.endpoint(Direction::In, ep_type, max_packet_size, interval_ms))
     }
     fn start(self, _control_max_packet_size: u16) -> (MockBus, Pipe) {
+        let two = self.script.borrow().two_configurations;
         (
             MockBus(self.script.clone()),
             usbctl::Control::new(
@@ -185,7 +188,8 @@ impl<'a> Driver<'a> for MockDriver {
                 MockEp0(self.script),
                 self.events,
                 self.big_in,
-            ),
+            )
+            .offer_low_power(two),
         )
     }
 }
@@ -1396,4 +1400,43 @@ fn without_the_events_an_abandoned_transfer_hangs_the_device() {
         "only the abandoned descriptor: SET_ADDRESS never answered"
     );
     assert_eq!(s.steps.len(), 1);
+}
+
+/// The second, 100 mA configuration (`usbpower`): two in the device descriptor, the first's interfaces again under
+/// number 2 with bMaxPower 50, and SET_CONFIGURATION(2) accepted. A host with a 100 mA port takes that one.
+#[test]
+fn a_hundred_milliamp_configuration_is_offered_second() {
+    let script = Shared::default();
+    script.borrow_mut().two_configurations = true;
+    let r = run(
+        app_device(&script, Rc::default()),
+        &script,
+        &[
+            get_descriptor(DEVICE, 0, 64),
+            set_address(3),
+            get_descriptor(CONFIGURATION, 0, 255),
+            get_descriptor(CONFIGURATION, 1, 9),
+            get_descriptor(CONFIGURATION, 1, 255),
+            get_descriptor(OTHER_SPEED_CONFIGURATION, 1, 255),
+            set_configuration(2),
+            setup(0x80, 8, 0, 0, 1),
+            set_configuration(1),
+            setup(0x80, 8, 0, 0, 1),
+        ],
+    );
+    assert_eq!(data(&r[0])[17], 2, "bNumConfigurations");
+    let full = data(&r[2]).to_vec();
+    let low = data(&r[4]).to_vec();
+    assert_eq!((full[5], full[8]), (1, 250), "500 mA first");
+    assert_eq!((low[5], low[8]), (2, 50), "100 mA second");
+    assert_eq!(data(&r[3]), &low[..9]);
+    let mut same = low;
+    (same[5], same[8]) = (full[5], full[8]);
+    assert_eq!(same, full, "nothing else differs");
+    assert_eq!(data(&r[5])[1], OTHER_SPEED_CONFIGURATION);
+    assert_eq!((data(&r[5])[5], data(&r[5])[8]), (2, 50));
+    assert_eq!(r[6], Reply::Ack, "SET_CONFIGURATION(2)");
+    assert_eq!(data(&r[7]), [2]);
+    assert_eq!(r[8], Reply::Ack);
+    assert_eq!(data(&r[9]), [1]);
 }
