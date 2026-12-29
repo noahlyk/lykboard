@@ -29,10 +29,29 @@
 //!   machine's time times `SLOWDOWN` (default 60, the ESP32-S3's estimated 50-70). Without it the brain's solver never
 //!   runs out of time, which hid the board typing `STWI` as "stwih" (2026-12-28).
 //!
+//! - `TYPED=1` (any mode but `dict`): what reaches the host, key by key. Each sequence is struck on the board's keys
+//!   through the whole chain with time (`brain-core/tests/sim`: scan, the SPI link, the brain's loop busy for what its
+//!   work costs, its solver's budgets on a clock where every deadline check costs `CHECK_US` (default 2100: a desktop
+//!   core's 35 us times 60), the typer's paced reports, a USB endpoint a Linux host polls every millisecond) and the
+//!   keys the host saw (every backspace, every character, `Ctrl+Shift+U` for what US QWERTY lacks, key combinations)
+//!   and its screen are held to what keymux's translator asked for; a key held long enough to repeat, a report
+//!   written over, a dropped stroke and a lost brain count too. `EVERY_MS` (default 180) is the time from one
+//!   stroke to the next, `HOLD_MS` (50) how long its keys are held. Prints the stroke-to-typed latency (last key up
+//!   to the last report of its typing taken by the host) at p50 / p90 / p95 / p99 / max.
+//!
 //! A sequence stops at its first difference (printed with its strokes, up to 60), so the counts are sequences that
 //! differ. Prints aggregates, outlines and the two outputs of a difference; nothing is written anywhere.
 
-#![allow(clippy::too_many_lines, clippy::cast_possible_truncation)]
+#![allow(
+    clippy::too_many_lines,
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss
+)]
+
+/// The whole keyboard with time and a host (`TYPED=1`): the same simulation `brain-core`'s `tests/typed.rs` runs.
+#[path = "../../../brain-core/tests/sim/mod.rs"]
+mod sim;
 
 use keymux::steno::answer::EngineSetup;
 use keymux::steno::translate::{OutputOp as KOp, StenoOutput, Translator as KTranslator};
@@ -236,11 +255,179 @@ struct Diff<'a> {
     shown: usize,
     kinds: BTreeMap<String, usize>,
     board: Option<BoardPath>,
+    typed: Option<Typed>,
+}
+
+/// `TYPED=1`: what the sim needs to build a fresh board per sequence, and what it found.
+struct Typed {
+    dict: &'static [u8],
+    lexicon: &'static [u8],
+    timing: sim::Timing,
+    strike: sim::Strike,
+    latencies: Vec<u64>,
+    longest_busy_us: u64,
+    faults: sim::Faults,
+    /// Sequences with a stroke the board's keys cannot strike, and those cut at an engine command
+    no_keys: usize,
+    cut: usize,
+}
+
+/// A keymux key (evdev code) as a keyboard-page HID usage (Linux's `hid_keyboard` table, inverted).
+fn usage_of(evdev: u16) -> Option<u8> {
+    const TABLE: [u16; 0x74] = [
+        0, 0, 0, 0, 30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20,
+        22, 47, 17, 45, 21, 44, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 28, 1, 14, 15, 57, 12, 13, 26, 27,
+        43, 0, 39, 40, 41, 51, 52, 53, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88, 99, 70,
+        119, 110, 102, 104, 111, 107, 109, 106, 105, 108, 103, 69, 98, 55, 74, 78, 96, 79, 80, 81,
+        75, 76, 77, 71, 72, 73, 82, 83, 86, 127, 116, 117, 183, 184, 185, 186, 187, 188, 189, 190,
+        191, 192, 193, 194,
+    ];
+    const MODS: [u16; 8] = [29, 42, 56, 125, 97, 54, 100, 126];
+    if let Some(i) = MODS.iter().position(|&c| c == evdev) {
+        return Some(0xE0 + i as u8);
+    }
+    TABLE
+        .iter()
+        .position(|&c| c == evdev && c != 0)
+        .map(|u| u as u8)
+}
+
+fn percentile(sorted: &[u64], p: f64) -> u64 {
+    if sorted.is_empty() {
+        return 0;
+    }
+    let i = ((sorted.len() - 1) as f64 * p).round() as usize;
+    sorted[i]
 }
 
 impl Diff<'_> {
+    /// `TYPED=1`: strike `seq` on a fresh simulated board and hold what the host got to keymux's ops.
+    fn run_typed(&mut self, seq: &[u32]) -> bool {
+        let typed = self.typed.as_mut().expect("typed");
+        self.sequences += 1;
+        if seq.iter().any(|&s| sim::Sim::keys_of(s).is_none()) {
+            typed.no_keys += 1;
+            return true;
+        }
+        let mut keymux = self.fresh.clone();
+        let mut want = sim::Expected::default();
+        let mut struck = Vec::new();
+        for &stroke in seq {
+            let ops = keymux
+                .stroke(stroke)
+                .map_or_else(Vec::new, StenoOutput::into_ops);
+            // An engine command the board's engine runs itself: what follows is its mode's, which keymux's translator
+            // alone does not have
+            if ops.iter().any(|op| matches!(op, KOp::Command(_))) {
+                typed.cut += 1;
+                break;
+            }
+            struck.push(stroke);
+            for op in ops {
+                match op {
+                    KOp::Backspaces(n) => want.backspaces(n),
+                    KOp::Text(t) => want.text(&t),
+                    KOp::Keys(events) => {
+                        let events: Vec<(u8, bool)> = events
+                            .iter()
+                            .filter_map(|&(key, down)| usage_of(key.code()).map(|u| (u, down)))
+                            .collect();
+                        want.events(&events);
+                    }
+                    KOp::Command(_) => {}
+                }
+            }
+        }
+        self.strokes += struck.len();
+        let model =
+            steno_solver::Model::open_whole(typed.lexicon, false).expect("the lexicon opens");
+        let mut solver = Solver::new(Some(model));
+        solver.clock = Some((sim::brain_us as fn() -> u64, SOLVER_BUDGET_US));
+        if std::env::var("NO_SLOW").is_err() {
+            solver.slow_budget = Some(SOLVER_SLOW_BUDGET_US);
+        }
+        let brain = Brain::new(
+            PackedDict::open(typed.dict, false).expect("the dictionary opens"),
+            solver,
+        );
+        let id = steno_brain_core::session::Identity {
+            caps: steno_brain_core::caps(true, true),
+            slot: 0,
+            blob_id: 0,
+            dict_version: 1,
+            fw: "sim",
+            have_dict: true,
+        };
+        let mut board = sim::Sim::new(brain, id, typed.timing, sim::Inject::default());
+        board.strike(&struck, typed.strike);
+        let settled = board.settle(60_000_000);
+        let faults = board.check();
+        typed.latencies.extend(&board.latencies);
+        typed.longest_busy_us = typed.longest_busy_us.max(board.longest_busy_us);
+        let f = &mut typed.faults;
+        f.held_too_long += faults.held_too_long;
+        f.still_down += faults.still_down;
+        f.overwritten += faults.overwritten;
+        f.strokes_dropped += faults.strokes_dropped;
+        f.brain_lost += faults.brain_lost;
+        f.typer_full += faults.typer_full;
+        let at = sim::first_difference(want.taps(), &board.host.taps);
+        let kind = if let Some(at) = at {
+            let backspaces = |taps: &[sim::Tap]| {
+                taps.iter()
+                    .filter(|t| matches!(t, sim::Tap::Key { usage: 0x2A, .. }))
+                    .count()
+            };
+            let (w, g) = (backspaces(want.taps()), backspaces(&board.host.taps));
+            Some(if w == g {
+                format!(
+                    "typed: keys differ (backspaces the same), first at tap {}",
+                    at.min(9)
+                )
+            } else {
+                format!("typed: backspaces {}", if g > w { "more" } else { "fewer" })
+            })
+        } else if board.host.screen != want.screen() {
+            Some("typed: screen differs, keys the same".into())
+        } else if !settled {
+            Some("typed: never settled".into())
+        } else if !faults.clean() {
+            Some(format!("typed: faults {faults:?}"))
+        } else {
+            None
+        };
+        let Some(kind) = kind else {
+            return true;
+        };
+        self.differ += 1;
+        *self.kinds.entry(kind.clone()).or_default() += 1;
+        if self.shown < 60 {
+            self.shown += 1;
+            let strokes: Vec<String> = struck
+                .iter()
+                .map(|&s| self.layout.render_stroke(s))
+                .collect();
+            println!(
+                "DIFF [{kind}] {}
+   keymux {:?}
+   board  {:?}
+   board read again {} (out of time again {}); {}",
+                strokes.join(" "),
+                want.text_now(),
+                board.host.text(),
+                board.brain.read_again,
+                board.brain.read_again_late,
+                board.busy()
+            );
+        }
+        false
+    }
+
     /// Strike `seq` on both from a fresh start; false at the first difference.
     fn run(&mut self, seq: &[u32]) -> bool {
+        if self.typed.is_some() {
+            return self.run_typed(seq);
+        }
         self.sequences += 1;
         self.keymux = self.fresh.clone();
         if self.board.is_some() {
@@ -329,6 +516,25 @@ impl Diff<'_> {
                 board.other_bits
             );
         }
+        if let Some(t) = &self.typed {
+            let mut l = t.latencies.clone();
+            l.sort_unstable();
+            let ms = |us: u64| us as f64 / 1000.0;
+            println!(
+                "  typed: strokes timed {}, stroke to typed p50 {:.1} / p90 {:.1} / p95 {:.1} / p99 {:.1} / max {:.1} ms; \
+                 longest the brain was busy {:.1} ms; sequences with keys the board lacks {}, cut at an engine command {}",
+                l.len(),
+                ms(percentile(&l, 0.5)),
+                ms(percentile(&l, 0.9)),
+                ms(percentile(&l, 0.95)),
+                ms(percentile(&l, 0.99)),
+                ms(l.last().copied().unwrap_or(0)),
+                ms(t.longest_busy_us),
+                t.no_keys,
+                t.cut
+            );
+            println!("  typed faults (all sequences): {:?}", t.faults);
+        }
         for (kind, n) in &self.kinds {
             println!("  {kind}: {n}");
         }
@@ -404,6 +610,38 @@ fn main() {
         PackedDict::open(image.bytes(), true).expect("the dictionary opens"),
         solver,
     );
+    let env_ms = |name: &str, default: u64| {
+        std::env::var(name)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    };
+    let typed = std::env::var("TYPED").is_ok().then(|| {
+        let timing = sim::Timing {
+            check_us: env_ms("CHECK_US", 2_100),
+            ..sim::Timing::default()
+        };
+        println!(
+            "typed: the whole chain with time, a deadline check {} us of the brain's clock, a stroke every {} ms",
+            timing.check_us,
+            env_ms("EVERY_MS", 180)
+        );
+        Typed {
+            dict: image.bytes(),
+            lexicon: lexicon.bytes(),
+            timing,
+            strike: sim::Strike {
+                every_us: env_ms("EVERY_MS", 180) * 1000,
+                hold_us: env_ms("HOLD_MS", 50) * 1000,
+                stagger_us: 2_000,
+            },
+            latencies: Vec::new(),
+            longest_busy_us: 0,
+            faults: sim::Faults::default(),
+            no_keys: 0,
+            cut: 0,
+        }
+    });
 
     let layout = &setup.layout;
     let written = (0..26)
@@ -435,6 +673,7 @@ fn main() {
         shown: 0,
         kinds: BTreeMap::new(),
         board,
+        typed,
     };
     let word = |rng: &mut Rng| entries[rng.below(entries.len())].0.clone();
 
