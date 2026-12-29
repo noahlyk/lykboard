@@ -27,7 +27,12 @@
 //!   `Brain::stroke` and comes back as the link's frames, and the solver has the brain's own budgets
 //!   (`SOLVER_BUDGET_US`, a stroke that runs out read again with `SOLVER_SLOW_BUDGET_US`) on a clock that is this
 //!   machine's time times `SLOWDOWN` (default 60, the ESP32-S3's estimated 50-70). Without it the brain's solver never
-//!   runs out of time, which hid the board typing `STWI` as "stwih" (2026-12-28).
+//!   runs out of time, which hid the board typing `STWI` as "stwih" (2026-12-28). keymux's translator hands some
+//!   commands to its engine, which the board's engine runs itself: `{:outline:last}` and `{:surround:once:...}` are
+//!   run on keymux's side as its engine runs them (`KeymuxCommands`) and what both type is compared;
+//!   `{:add_translation}` and `{:lookup}` open a window in keymux and type a prompt on the board
+//!   (`brain-core/src/prompt.rs`), counted apart; any other command the board runs with nothing typed stops the
+//!   sequence there.
 //!
 //! - `TYPED=1` (any mode but `dict`): what reaches the host, key by key. Each sequence is struck on the board's keys
 //!   through the whole chain with time (`brain-core/tests/sim`: scan, the SPI link, the brain's loop busy for what its
@@ -102,17 +107,13 @@ fn merge(ops: impl IntoIterator<Item = Op>) -> Vec<Op> {
     out
 }
 
-fn keymux_ops(out: Option<StenoOutput>) -> Vec<Op> {
-    merge(
-        out.map_or_else(Vec::new, StenoOutput::into_ops)
-            .into_iter()
-            .map(|op| match op {
-                KOp::Backspaces(n) => Op::Back(n),
-                KOp::Text(t) => Op::Text(t),
-                KOp::Keys(k) => Op::Keys(format!("{k:?}")),
-                KOp::Command(c) => Op::Command(c),
-            }),
-    )
+fn keymux_ops_of(ops: Vec<KOp>) -> Vec<Op> {
+    merge(ops.into_iter().map(|op| match op {
+        KOp::Backspaces(n) => Op::Back(n),
+        KOp::Text(t) => Op::Text(t),
+        KOp::Keys(k) => Op::Keys(format!("{k:?}")),
+        KOp::Command(c) => Op::Command(c),
+    }))
 }
 
 fn board_ops(ops: Vec<BOp>) -> Vec<Op> {
@@ -136,6 +137,144 @@ fn shape(ops: &[Op]) -> String {
             Op::Command(_) => 'C',
         })
         .collect()
+}
+
+/// The commands keymux's engine (`StenoEngine::run_commands`) runs on what its translator typed, which the board's
+/// engine runs itself: `{:outline:last}` (`:keys` too) types the last translation's outline as a word, written as its
+/// tape line was, and `{:surround:once:OPEN:CLOSE}` arms the marks for the next text. `BOARD=1` runs them on keymux's
+/// translator as its engine does, so what both type is held to the same text. Other commands are left in the output.
+struct KeymuxCommands<'a> {
+    notation: &'a keymux::steno::notation::Notation,
+    layout: &'a keymux::steno::layout::Layout,
+    /// The last translation's strokes and how they split, as `StenoEngine::split_of_last` keeps them after a stroke
+    /// that is not a command or a transparent one
+    last_display: Option<(Vec<u32>, Vec<Option<keymux::steno::notation::Split>>)>,
+}
+
+impl KeymuxCommands<'_> {
+    /// After a stroke keymux's translator took: what `{:outline:last}` would write the last outline as.
+    fn after_stroke(&mut self, t: &KTranslator, ops: &[KOp]) {
+        let command_only = !ops.is_empty() && ops.iter().all(|op| matches!(op, KOp::Command(_)));
+        if t.was_transparent() || command_only || self.notation.is_plain() {
+            return;
+        }
+        let strokes = t.last_outline();
+        self.last_display = (!strokes.is_empty()).then(|| {
+            let splits =
+                keymux::steno::preview::splits_of(self.notation, &strokes, t.plugin_groups());
+            (strokes, splits)
+        });
+    }
+
+    /// The ops of a stroke with the commands keymux's engine runs run, and whether a wrap was armed.
+    fn run(&self, t: &mut KTranslator, ops: Vec<KOp>) -> (Vec<KOp>, bool) {
+        use keymux::steno::outline_control::{Style, Verb, verb_of};
+        let (mut rest, mut wrapped) = (Vec::new(), false);
+        for op in ops {
+            let KOp::Command(command) = op else {
+                rest.push(op);
+                continue;
+            };
+            let outline = command.strip_prefix("outline_control:").and_then(verb_of);
+            if let Some((Verb::Last, style, _)) = outline {
+                let strokes = t.last_outline();
+                if strokes.is_empty() {
+                    continue;
+                }
+                let text = if style == Style::Keys {
+                    keymux::steno::notation::Notation::plain(self.layout.clone())
+                        .render_strokes(&strokes)
+                } else {
+                    self.render_display(&strokes)
+                };
+                rest.extend(
+                    t.type_text(&text)
+                        .map_or_else(Vec::new, StenoOutput::into_ops),
+                );
+            } else if let Some(surround) = command.strip_prefix("surround:").and_then(surround_once)
+            {
+                t.arm_surround(&surround);
+                wrapped = true;
+            } else {
+                rest.push(KOp::Command(command));
+            }
+        }
+        (rest, wrapped)
+    }
+
+    /// `StenoEngine::render_display` for the last outline.
+    fn render_display(&self, strokes: &[u32]) -> String {
+        let n = self.notation;
+        if n.is_plain() || n.outline_override(strokes).is_some() {
+            return n.render_strokes(strokes);
+        }
+        let splits = self
+            .last_display
+            .as_ref()
+            .filter(|(shown, _)| shown == strokes)
+            .map_or_else(
+                || keymux::steno::preview::splits_of(n, strokes, None),
+                |(_, splits)| splits.clone(),
+            );
+        strokes
+            .iter()
+            .zip(&splits)
+            .map(|(&bits, split)| {
+                n.render_stroke_pieces_split(bits, split.as_deref())
+                    .into_iter()
+                    .map(|piece| piece.text)
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+}
+
+/// The marks of a `surround:once:OPEN:CLOSE` command's argument (`once:OPEN:CLOSE`), as keymux's `meta::surround_once`
+/// reads them (`\:` and `\\` escaped, one mark for both sides when there is no CLOSE).
+fn surround_once(args: &str) -> Option<keymux::steno::action::Surround> {
+    let (kind, rest) = args.split_once(':')?;
+    if !kind.trim().eq_ignore_ascii_case("once") {
+        return None;
+    }
+    let mut parts = vec![String::new()];
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                let part = parts.last_mut()?;
+                match chars.next() {
+                    Some(escaped @ (':' | '\\')) => part.push(escaped),
+                    Some(other) => {
+                        part.push('\\');
+                        part.push(other);
+                    }
+                    None => part.push('\\'),
+                }
+            }
+            ':' => parts.push(String::new()),
+            other => parts.last_mut()?.push(other),
+        }
+    }
+    let (open, close) = match parts.as_slice() {
+        [open] => (open.clone(), open.clone()),
+        [open, close] => (open.clone(), close.clone()),
+        _ => return None,
+    };
+    (!open.is_empty() || !close.is_empty())
+        .then_some(keymux::steno::action::Surround { open, close })
+}
+
+/// The board's own windows for keymux's (`brain-core`'s `prompt_kind`): `{:add_translation}` and `{:lookup}`, which
+/// keymux opens a window for and the board, with no screen, types a prompt for (`brain-core/src/prompt.rs`).
+fn board_window(command: &str) -> bool {
+    matches!(
+        command,
+        "add_translation"
+            | "lookup"
+            | "overlay_control:lookup:open"
+            | "overlay_control:lookup:toggle"
+    )
 }
 
 struct Rng(u64);
@@ -261,6 +400,8 @@ struct Diff<'a> {
     kinds: BTreeMap<String, usize>,
     board: Option<BoardPath>,
     typed: Option<Typed>,
+    /// What keymux's engine does with its translator's commands (`BOARD=1`)
+    commands: KeymuxCommands<'a>,
 }
 
 /// `TYPED=1`: what the sim needs to build a fresh board per sequence, and what it found.
@@ -459,6 +600,7 @@ impl Diff<'_> {
         }
         self.sequences += 1;
         self.keymux = self.fresh.clone();
+        self.commands.last_display = None;
         if self.board.is_some() {
             // The board's engine runs engine commands itself (an outline or wrap mode stays on): a fresh start
             // has none on
@@ -474,7 +616,10 @@ impl Diff<'_> {
                     .entry("strokes written differently".into())
                     .or_default() += 1;
             }
-            let k = keymux_ops(self.keymux.stroke(stroke));
+            let raw = self
+                .keymux
+                .stroke(stroke)
+                .map_or_else(Vec::new, StenoOutput::into_ops);
             let b = match self.board.as_mut() {
                 None => board_ops(self.brain.engine.translator.stroke(stroke)),
                 Some(board) => {
@@ -496,6 +641,29 @@ impl Diff<'_> {
                     board.drain()
                 }
             };
+            let command =
+                self.board.is_some() && raw.iter().any(|op| matches!(op, KOp::Command(_)));
+            // `{:add_translation}` and `{:lookup}`: keymux opens its window, the board types its prompt
+            if command
+                && raw
+                    .iter()
+                    .any(|op| matches!(op, KOp::Command(c) if board_window(c)))
+                && (b.is_empty() || matches!(b.as_slice(), [Op::Text(t)] if t.ends_with("? ")))
+            {
+                *self
+                    .kinds
+                    .entry("windows the board types its prompt for (sequence stopped there)".into())
+                    .or_default() += 1;
+                return true;
+            }
+            let (ops, wrapped) = if command {
+                self.commands.run(&mut self.keymux, raw)
+            } else {
+                (raw, false)
+            };
+            self.commands.after_stroke(&self.keymux, &ops);
+            let k = keymux_ops_of(ops);
+            let ran = command && !k.iter().any(|op| matches!(op, Op::Command(_)));
             // An engine command keymux's translator hands its engine is run by the board's engine itself: what
             // follows is that mode's, which the translator alone does not have
             if self.board.is_some()
@@ -524,6 +692,17 @@ impl Diff<'_> {
                     );
                 }
                 return false;
+            }
+            // `{:outline:last}` and `{:surround:once:...}` typed the same on both. After a wrap the sequence stops: a
+            // one-shot wrap that is undone before it is used is the engine's to take back
+            if ran {
+                *self
+                    .kinds
+                    .entry("outline and wrap commands typed alike".into())
+                    .or_default() += 1;
+                if wrapped {
+                    return true;
+                }
             }
         }
         true
@@ -716,6 +895,11 @@ fn main() {
         kinds: BTreeMap::new(),
         board,
         typed,
+        commands: KeymuxCommands {
+            notation: &setup.notation,
+            layout: &setup.layout,
+            last_display: None,
+        },
     };
     let word = |rng: &mut Rng| entries[rng.below(entries.len())].0.clone();
 
@@ -846,5 +1030,21 @@ fn main() {
             diff.report("solver");
         }
         other => panic!("unknown mode {other}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::surround_once;
+
+    #[test]
+    fn once_marks_read_as_keymux_reads_them() {
+        let marks = |args| surround_once(args).map(|s| (s.open, s.close));
+        assert_eq!(marks("once:`"), Some(("`".into(), "`".into())));
+        assert_eq!(marks("once:(:)"), Some(("(".into(), ")".into())));
+        assert_eq!(marks("ONCE:\\::\\:"), Some((":".into(), ":".into())));
+        assert_eq!(marks("next:`"), None);
+        assert_eq!(marks("once:a:b:c"), None);
+        assert_eq!(marks("once:"), None);
     }
 }
