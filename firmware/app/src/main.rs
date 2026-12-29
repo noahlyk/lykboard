@@ -1630,6 +1630,10 @@ async fn vendor_task(
         }
         let answer = match Request::decode_checked(&buf) {
             Ok(req) => {
+                // the stack's high-water mark, walked in slices that let the scan run (`diag::measure_stack`)
+                if req == (Request::Diag { page: 0 }) {
+                    diag::measure_stack().await;
+                }
                 let resp = handle(req, &mut store);
                 let a = resp.encode();
                 let _ = writer.write(&a).await;

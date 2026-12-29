@@ -212,11 +212,16 @@ fn paint_stack() {
     }
 }
 
-/// (used, total) bytes of stack. Walks the painted words from the bottom: up to 0.5 ms for an untouched stack, so
-/// only on request.
-fn stack_use() -> (u32, u32) {
+/// The stack's high-water mark found by the last [`measure_stack`], bytes (0 before the first).
+static STACK_USED: AtomicU32 = AtomicU32::new(0);
+
+/// Walks the painted words from the bottom for the stack's high-water mark (`faults` reports it). An untouched
+/// stack is about 25 KB of words to read, which took one stretch of up to 0.5 ms (a late scan at every `diag`), so the
+/// walk yields to the other tasks after every 2 KB. Words used while it waits are not seen until the next walk.
+pub async fn measure_stack() {
     let (lo, top) = stack_bounds();
     let mut a = lo;
+    let mut chunks = 0u32;
     while a < top {
         let mut chunk = [0u32; 64];
         let n = ((top - a) / 4).min(64);
@@ -228,8 +233,18 @@ fn stack_use() -> (u32, u32) {
             break;
         }
         a += 4 * n;
+        chunks += 1;
+        if chunks.is_multiple_of(8) {
+            embassy_futures::yield_now().await;
+        }
     }
-    (((top - a) as u32), (top - lo) as u32)
+    STACK_USED.store((top - a) as u32, Relaxed);
+}
+
+/// (used, total) bytes of stack: the high-water mark of the last [`measure_stack`].
+fn stack_use() -> (u32, u32) {
+    let (lo, top) = stack_bounds();
+    (STACK_USED.load(Relaxed), (top - lo) as u32)
 }
 
 /// 3V3A measured at boot (mV; 0: not measured), the ADC's full scale.
