@@ -48,6 +48,11 @@ pub const HELLO_MS: u32 = 200;
 /// A stroke struck while the brain is lost is kept this long for it to come back ([`HandsLink::take_stale`]): a
 /// restart takes a second or two, a link that lost a few frames in a row less.
 pub const HOLD_FOR_BRAIN_MS: u32 = 3_000;
+/// A stroke that went out unacknowledged before the brain was lost waits this long before it goes to keymux.
+///
+/// See [`HandsLink::take_unsent`]: longer than the brain's longest stall (a slow solver reading has 1.5 s), so
+/// a brain that comes back from one answers it once, and one that restarted (and lost it) has it typed by keymux.
+pub const MAYBE_READ_MS: u32 = 2_000;
 /// While an update runs ([`HandsLink::set_patient`]) the brain may be busy erasing a flash sector (up to 400 ms) or
 /// writing, and answers nothing meanwhile: a frame is sent again after this long ...
 pub const PATIENT_RESEND_MS: u32 = 100;
@@ -605,17 +610,22 @@ impl HandsLink {
     }
 
     /// Strokes the brain never got, oldest first, taken out of the queue: for the caller to type another way when
-    /// the brain is lost. A stroke that went out unacknowledged is not one of them: the brain may have read it and
-    /// types it when it is back (a stall, a lost ack), so typed another way too it would come out twice. It stays
-    /// queued for the brain, which drops it if it read it already, until [`Self::take_stale`] drops it.
-    pub const fn take_unsent(&mut self) -> Option<u32> {
+    /// the brain is lost. A stroke that went out unacknowledged may have been read: a brain that only stalled (a slow
+    /// solver reading, flash work) types it when it is back, so typed another way too it would come out twice. It stays
+    /// queued for the brain (which drops a stroke it already read) until the brain has been lost for
+    /// [`MAYBE_READ_MS`], longer than any stall: then the brain restarted and lost it, and it goes too.
+    pub const fn take_unsent(&mut self, now_ms: u32) -> Option<u32> {
         if self.up {
             return None;
         }
+        let waiting = match self.lost_at {
+            Some(at) => now_ms.wrapping_sub(at) < MAYBE_READ_MS,
+            None => false,
+        };
         let mut i = 0;
         while i < self.queue_len {
             match self.queue[(self.queue_head + i) % STROKES] {
-                Item::Stroke { sent: true, .. } => i += 1,
+                Item::Stroke { sent: true, .. } if waiting => i += 1,
                 Item::Stroke { bits, .. } => {
                     self.remove(i);
                     return Some(bits);

@@ -6,7 +6,9 @@ use steno_common::hid::{NkroReport, key as k};
 use steno_common::keytable::key_index;
 use steno_hands::capture::{Capture, StenoMap, bit};
 use steno_hands::combo;
-use steno_hands::link::{Event, HOLD_FOR_BRAIN_MS, HandsLink, LOST_MS, RESEND_MS, TRIES};
+use steno_hands::link::{
+    Event, HOLD_FOR_BRAIN_MS, HandsLink, LOST_MS, MAYBE_READ_MS, RESEND_MS, TRIES,
+};
 use steno_hands::mode::{Mode, ModeSwitch};
 use steno_hands::typing::{Typer, ascii_key};
 use steno_hands::unicode::{Env, Mode as UnicodeMode};
@@ -557,12 +559,16 @@ fn a_silent_brain_is_lost_and_unsent_strokes_come_back() {
     l.next_frame(t, &mut out);
     // The stroke that went out may have been read: never handed to keymux (it would be typed twice), only the one
     // that never left; it waits for the brain, and is dropped once it is old
-    assert_eq!(l.take_unsent(), Some(2));
-    assert_eq!(l.take_unsent(), None);
+    assert_eq!(l.take_unsent(t), Some(2));
+    assert_eq!(l.take_unsent(t), None);
     assert_eq!(l.pending(), 1);
     assert_eq!(l.take_stale(t), None);
-    assert_eq!(l.take_stale(HOLD_FOR_BRAIN_MS), Some(1));
+    // a brain lost for longer than any stall restarted: then the stroke goes to keymux too
+    assert_eq!(l.take_unsent(t + MAYBE_READ_MS), Some(1));
     assert_eq!(l.pending(), 0);
+    // (a brain that never comes back: the strokes it was kept for are dropped once old)
+    l.stroke(3, 0, t);
+    assert_eq!(l.take_stale(t + HOLD_FOR_BRAIN_MS), Some(3));
     // And with no answer at all it is lost by time too
     let mut l = HandsLink::new(b"x", 0);
     l.next_frame(0, &mut out);
@@ -763,10 +769,8 @@ fn a_brain_that_answers_but_never_takes_a_stroke_is_lost_after_the_tries() {
     l.stroke(1, 0, 0);
     // Every send is answered by a heartbeat that does not acknowledge it: the sessions are out of step
     let mut t = 1;
-    let mut up = 0u32;
-    for _ in 0..=TRIES {
+    for up in 1..=u32::from(TRIES) + 1 {
         l.next_frame(t, &mut out);
-        up += 1;
         l.on_frame(
             t + 1,
             &reply(1, h.seq, &Message::Heartbeat { uptime_ms: up }),

@@ -1138,7 +1138,7 @@ impl TagTeam {
         link.set_divert(self.handing_off(alive, now_ms));
         let lost = self.brain_lost(alive, now_ms);
         // Strokes queued for a brain that was lost go first: they are older
-        while lost && let Some(bits) = link.take_unsent() {
+        while lost && let Some(bits) = link.take_unsent(now_ms) {
             self.push(
                 steno_protocol::dict::HandoffStroke {
                     bits,
