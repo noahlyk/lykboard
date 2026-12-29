@@ -449,10 +449,13 @@ table, the debug-mode flag); the 76-key loops (filter, rapid trigger, key engine
 
 - **`lykboard-calib diag`** (also the end of `status`, and a `board_diag` section in `lykboard-bench scan`): vendor
   command `Diag` 0x53, two pages with a layout version byte, protocol 7. Counters: timeouts per ADC, DMA restarts,
-  late scans (begun more than half a period late), longest scan, reports replaced before USB sent them. Boot readings:
+  late scans (begun more than half a period late), longest scan, reports replaced before USB sent them; page 4 (the
+  scan loop: real scan rate, missed slots of the period grid, the longest late start, per-phase longest and mean
+  times) and page 5 (each executor task's longest poll and polls of 50 us or more, `lykboard_board::tasktime`), added
+  2026-12-29: late scans alone never counted a loop whose work ran past its period. Boot readings:
   self-test word (`common/src/diag.rs`), reset cause (the bootloader leaves what it read from RCC_CSR in the reserved
   RAM word `RESET_CAUSE_ADDR`, because it clears the flags at every reset), 3V3A from the internal reference, stack
-  high-water mark (painted at boot, walked on request: up to 0.5 ms), OTG core ID / PHY / speed once the host
+  high-water mark (painted at boot, walked on request in 2 KB slices that yield to the scan), OTG core ID / PHY / speed once the host
   configures the device, SOF-lock state, suspend counts, flash-save stall (`last`, `longest`: the answer to hardware
   gate 6 and 11's "time it").
 - **`sof_lock`** (cargo feature, off): `common/src/sof.rs` is the pure controller; `board::usb` stamps each SOF in the

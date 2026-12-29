@@ -174,7 +174,8 @@ supply off"). Before 2026-12-28 it reset without a record: `lykboard-calib diag`
 "last stop none recorded", which on this firmware means exactly that guard. `lykboard-calib diag` also prints the LED
 page (`Request::Diag` page 2, `steno_common::diag::DiagLeds`, since boot): frames sent, SPI errors, slow transfers
 (over the wire time + 50 us: the only place a stall inside a frame could hide; timed to the DMA's transfer-complete
-interrupt, `board::leds::DmaDone`) and the longest, the LED task's wake-ups after the DMA (late over 50 us, and the
+interrupt, `board::leds::DmaDone`) and the longest, the LED task's wake-ups after the DMA (late over 175 us, one scan period plus 50 us, since 2026-12-29: over 50 us,
+the earlier mark, was passed by nearly every frame because the transfer's end falls in a scan pass; and the
 longest: the time another task held the executor, with the line low, harmless), LED_EN rises, the worst frame estimate (mA), the worst burst (uC, against
 the 28 uC limit), and how many content frames the cap and the burst limit scaled.
 
