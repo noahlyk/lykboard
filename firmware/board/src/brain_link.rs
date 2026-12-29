@@ -130,6 +130,12 @@ impl<'d> BrainLink<'d> {
         self.irq_in.wait_for_low().await;
     }
 
+    /// Wait for the brain to let go of its IRQ line (high).
+    #[allow(clippy::future_not_send)]
+    pub async fn wait_released(&mut self) {
+        self.irq_in.wait_for_high().await;
+    }
+
     /// Hold the brain in reset (`EN` low).
     pub fn hold_reset(&mut self) {
         self.en.set_low();

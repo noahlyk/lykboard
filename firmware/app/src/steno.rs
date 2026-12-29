@@ -529,6 +529,8 @@ mod task {
         wait_for_usb_budget().await;
         restart(&mut link, false).await;
         let mut watch = BrainWatch::new();
+        // Whether the brain's line was high since the last transfer, and when that was
+        let (mut released, mut clocked_ms) = (true, 0u32);
         // The brain's reset waits for a flash step in flight (at most `power::DRAIN_MAX_MS`)
         #[cfg(feature = "wireless")]
         let mut drain = Drain::new();
@@ -611,14 +613,31 @@ mod task {
                 }
                 s.link.wants_transfer(now)
             });
-            if !due && !link.wants() {
-                // Idle: wake on the brain's IRQ or after a millisecond (heartbeat, resends, new strokes)
-                select(link.wait_irq(), Timer::after(Duration::from_millis(1))).await;
+            // The brain's line asks for a transfer once it has been let go since the last one: the brain lets go when
+            // it has seen the transfer and pulls again with its next frame armed. Still low straight after a transfer
+            // it is the old request (the brain is reading the frame, or a slow stroke): clocking then gets nothing
+            // (its slave is not armed) and throws away whatever this side sent. A line that is never let go counts
+            // again after [`IRQ_STUCK_MS`], so a brain that only ever holds it low is still served.
+            let asked = link.wants() && (released || now.wrapping_sub(clocked_ms) >= IRQ_STUCK_MS);
+            if !due && !asked {
+                // Idle: wake on the brain's line (let go, then pulled) or after a millisecond (heartbeat, resends,
+                // new strokes)
+                if link.wants() {
+                    select(link.wait_released(), Timer::after(Duration::from_millis(1))).await;
+                } else {
+                    released = true;
+                    select(link.wait_irq(), Timer::after(Duration::from_millis(1))).await;
+                }
                 continue;
             }
             exchange(&mut link, tx, rx).await;
+            clocked_ms = super::super::now_ms();
+            released = !link.wants();
         }
     }
+
+    /// The brain's line still low this long after a transfer is taken as a new request (see [`brain_task`]).
+    const IRQ_STUCK_MS: u32 = 3;
 
     /// One frame each way with the brain, and what came back handled: typed text, engine commands, offload
     /// questions, update acks.
