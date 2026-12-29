@@ -285,10 +285,18 @@ fn a_host_that_polls_slower_than_the_scan_still_gets_every_character() {
 fn a_host_that_never_polls_does_not_stall_the_typer_for_good() {
     let mut t = Typer::new();
     t.text("ab").unwrap();
-    // Nothing is ever taken: after a while the typer goes on (the text is lost, but the queue empties)
+    // Nothing is ever taken: after a while the typer gives up (the text is dropped, the queue empty) ...
     for _ in 0..100_000 {
         let _ = t.poll(false);
     }
+    assert_eq!(t.queued(), 0);
+    assert!(t.take_dropped(), "the brain is told");
+    // ... and once the host takes reports again, everything goes up and the typer is idle
+    let mut last = None;
+    while let Some((r, _)) = t.poll(true) {
+        last = Some(r);
+    }
+    assert_eq!(last, Some(steno_common::hid::NkroReport::default()));
     assert!(t.idle());
 }
 

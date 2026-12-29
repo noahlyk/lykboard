@@ -97,8 +97,11 @@ pub const QUEUE: usize = 1024;
 
 /// Characters whose width on screen the typer remembers, for the brain's backspaces.
 pub const HISTORY: usize = 256;
-/// Scans a report may wait to be taken before the typer goes on without (the host is not polling: suspended,
-/// unplugged): 2000 at 8 kHz is 250 ms.
+/// Scans a report may wait to be taken before the typer gives up: 2000 at 8 kHz is 250 ms.
+///
+/// A host that is not polling (suspended, unplugged): it drops what is queued and lets everything up ([`Typer::interrupt`]); going on
+/// instead would write over every press and release until the host polls again, losing characters in the middle of
+/// the text (a host that resumes sees only the last report).
 pub const STALL_SCANS: u16 = 2000;
 
 /// The queue was full: the text was cut.
@@ -145,6 +148,8 @@ pub struct Typer {
     open: u8,
     /// The consumer-control usage down in the report last given (0: none)
     media: u16,
+    /// [`Self::interrupt`] dropped text the brain thinks is on screen ([`Self::take_dropped`])
+    dropped: bool,
 }
 
 impl Default for Typer {
@@ -183,6 +188,7 @@ impl Typer {
             leds: None,
             open: 0,
             media: 0,
+            dropped: false,
         }
     }
 
@@ -279,7 +285,8 @@ impl Typer {
     /// Like [`Self::next_report`], for a caller whose reports go through a latest-value signal: `delivered` says
     /// the last report this gave has been taken. While it has not, the same report is given again (so the caller's
     /// keyboard report stays the typer's and nothing is written over) and the queue does not move. After
-    /// [`STALL_SCANS`] without it the typer goes on regardless (a host that is not polling).
+    /// [`STALL_SCANS`] without it the typer stops (a host that is not polling): what is queued is dropped and
+    /// everything is let up once the host takes reports again, so nothing is written over and no key stays down.
     pub fn poll(&mut self, delivered: bool) -> Option<(NkroReport, Option<char>)> {
         if delivered {
             self.unconfirmed = false;
@@ -289,7 +296,10 @@ impl Typer {
                 self.waited += 1;
                 return Some((self.last, None));
             }
-            self.unconfirmed = false;
+            // Given up: the report waiting is still the host's to take, then the cleanup (everything up)
+            self.interrupt();
+            self.unconfirmed = true;
+            return Some((self.last, None));
         }
         self.waited = 0;
         let report = self.advance();
@@ -447,6 +457,8 @@ impl Typer {
     /// back), to be sent when the typer is polled again. Safe to call repeatedly. (A Windows or macOS `Alt` code
     /// cannot be cancelled: releasing `Alt` ends it with the digits so far.)
     pub fn interrupt(&mut self) {
+        // What the brain asked for and the screen never got: its record of the text is wrong from here
+        self.dropped |= self.len > 0 || !self.seq.done();
         // `last` and `open` say what the host still has: kept until the cleanup has gone out
         let (last, open) = (self.last, self.open);
         let down = last != NONE_DOWN;
@@ -455,8 +467,15 @@ impl Typer {
         self.seq.cleanup(down, open);
     }
 
+    /// Whether [`Self::interrupt`] dropped text since the last call: the brain is to forget the text before the caret
+    /// (`link::keys::FENCE`), as keymux's history does when it cannot know what is there.
+    pub const fn take_dropped(&mut self) -> bool {
+        core::mem::replace(&mut self.dropped, false)
+    }
+
     /// A new session with the host (bus reset): it has released everything itself, so nothing is left to send.
     pub const fn reset(&mut self) {
+        self.dropped |= self.len > 0 || !self.seq.done();
         self.len = 0;
         self.seq.clear();
         self.releasing = false;

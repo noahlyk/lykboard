@@ -172,19 +172,32 @@ pub fn reset_engine() {
     STENO.lock(|s| s.borrow_mut().keys.reset_engine());
 }
 
+/// Text the typer dropped (interrupted, the host gone) is not on screen, though the brain typed it: the brain forgets
+/// the text before the caret, so its next backspaces and spaces do not go by what is not there.
+fn fence_if_dropped(s: &mut Steno) {
+    if s.typer.take_dropped() {
+        let _ = s.link.key(steno_protocol::link::keys::FENCE);
+    }
+}
+
 /// Forgets the chord being held and any text being typed (the scan failed).
 pub fn release_all() {
     STENO.lock(|s| {
         let s: &mut Steno = &mut s.borrow_mut();
         s.keys.clear();
         s.typer.interrupt();
+        fence_if_dropped(s);
         s.typist = Typist::new();
     });
 }
 
 /// The keys' output must not reach the host now (calibration): the typing stops, cleanly.
 pub fn interrupt() {
-    STENO.lock(|s| s.borrow_mut().typer.interrupt());
+    STENO.lock(|s| {
+        let s: &mut Steno = &mut s.borrow_mut();
+        s.typer.interrupt();
+        fence_if_dropped(s);
+    });
 }
 
 /// A SETUP packet on the control endpoint (OS detection).
@@ -200,6 +213,7 @@ pub fn bus_reset() {
     STENO.lock(|s| {
         let s: &mut Steno = &mut s.borrow_mut();
         s.typer.reset();
+        fence_if_dropped(s);
         s.detector.bus_reset(ms);
     });
 }
@@ -283,10 +297,14 @@ pub fn typing(
             let text = s.typer.queued() > 0;
             // What undoes a half-typed sequence waits for the host to be back
             s.typer.interrupt();
+            fence_if_dropped(s);
             return text;
         }
         s.typer.env.mods = report.0[0];
-        if let Some((r, unicode)) = s.typer.poll_paced(delivered, ms) {
+        let typed = s.typer.poll_paced(delivered, ms);
+        // A host that stopped taking reports: the typer gave up on its text
+        fence_if_dropped(s);
+        if let Some((r, unicode)) = typed {
             *report = r;
             if s.typer.media() != 0 {
                 *consumer = s.typer.media();
