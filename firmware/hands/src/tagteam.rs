@@ -204,6 +204,17 @@ pub struct TagTeam {
     capture: bool,
 }
 
+/// Milliseconds from `since` to `now_ms`, 0 when `since` is the later of the two.
+///
+/// The link task reads its clock before it clocks a frame (about 0.2 ms) and handles the frame with that reading;
+/// a request the vendor task took meanwhile carries a later one. The plain wrapping difference of the two is then
+/// 49 days, so a step just asked for timed out at once ("the brain did not answer in time", at random places of
+/// every long push), and keymux counted as gone for that instant.
+const fn elapsed(now_ms: u32, since: u32) -> u32 {
+    let d = now_ms.wrapping_sub(since);
+    if d > u32::MAX / 2 { 0 } else { d }
+}
+
 const fn short(command: u8, st: u8) -> [u8; REPORT_LEN] {
     let mut r = [0u8; REPORT_LEN];
     r[0] = command;
@@ -271,7 +282,7 @@ impl TagTeam {
 
     fn host_here(&self, now_ms: u32) -> bool {
         self.host_seen
-            .is_some_and(|t| now_ms.wrapping_sub(t) < HOST_LOST_MS)
+            .is_some_and(|t| elapsed(now_ms, t) < HOST_LOST_MS)
     }
 
     /// What the board offers keymux now.
@@ -414,7 +425,7 @@ impl TagTeam {
             && (self.update.is_some_and(|u| u.waiting.is_some())
                 || self
                     .flash_asked
-                    .is_some_and(|t| now_ms.wrapping_sub(t) < FLASH_QUIET_MS))
+                    .is_some_and(|t| elapsed(now_ms, t) < FLASH_QUIET_MS))
     }
 
     /// A step that writes the brain's flash has been sent and not answered: an update's begin, chunk or commit (the
@@ -895,15 +906,18 @@ impl TagTeam {
         // store erase stalls the whole F723, a busy executor): the step in flight was not the brain's to answer
         // meanwhile, so its wait starts that much later
         if let Some(prev) = self.last_exchange.replace(now_ms) {
-            let gap = now_ms.wrapping_sub(prev);
+            let gap = elapsed(now_ms, prev);
             if gap >= crate::link::STALL_MS {
+                // Only the part of the gap the step was waiting through: one asked for during the gap starts now,
+                // never later than now (a start in the future reads as a wait of 49 days: an instant time-out)
+                let moved = |since: u32| since.wrapping_add(gap.min(elapsed(now_ms, since)));
                 if let Some(u) = self.update.as_mut()
                     && let Some((w, since)) = u.waiting
                 {
-                    u.waiting = Some((w, since.wrapping_add(gap)));
+                    u.waiting = Some((w, moved(since)));
                 }
                 if let Some((c, id, since)) = self.dict {
-                    self.dict = Some((c, id, since.wrapping_add(gap)));
+                    self.dict = Some((c, id, moved(since)));
                 }
             }
         }
@@ -946,7 +960,7 @@ impl TagTeam {
                 self.brain.slot = slot;
                 self.brain.detail = detail;
             }
-            Event::Ack { code, .. } => self.on_ack(link, code, now_ms),
+            Event::Ack { of_seq, code } => self.on_ack(link, of_seq, code, now_ms),
             Event::Output {
                 backspaces,
                 text,
@@ -1070,9 +1084,14 @@ impl TagTeam {
         self.fail_update(status::NO_BRAIN);
     }
 
-    fn on_ack(&mut self, link: &mut HandsLink, code: u8, now_ms: u32) {
+    fn on_ack(&mut self, link: &mut HandsLink, of_seq: u16, code: u8, now_ms: u32) {
         let Some(mut u) = self.update else { return };
         let Some((w, _)) = u.waiting else { return };
+        // Only the answer to the step in flight: an abort's ack, or a late one to a step given up, taken for it
+        // would move the update a step ahead of the brain (and report a commit done before its check)
+        if link.step_seq() != Some(of_seq) {
+            return;
+        }
         // Not an answer to anything sent: the commit has not gone out yet, or the brain is restarting
         if matches!(w, Wait::SendCommit | Wait::Reconnect) {
             return;
@@ -1119,7 +1138,7 @@ impl TagTeam {
         if let Some((c, id, since)) = self.dict {
             let st = if !alive {
                 Some(status::NO_BRAIN)
-            } else if now_ms.wrapping_sub(since) >= DICT_MS {
+            } else if elapsed(now_ms, since) >= DICT_MS {
                 Some(status::TIMEOUT)
             } else {
                 None
@@ -1170,7 +1189,7 @@ impl TagTeam {
         if let Some(mut u) = self.update
             && let Some((w, since)) = u.waiting
         {
-            let waited = now_ms.wrapping_sub(since);
+            let waited = elapsed(now_ms, since);
             match w {
                 Wait::Commit if !alive => {
                     // The brain restarts into what it checked: wait for it to say so

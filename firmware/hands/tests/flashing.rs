@@ -34,16 +34,52 @@ fn up() -> (TagTeam, HandsLink) {
     (team, link)
 }
 
+/// The step waiting goes out (after what was queued before it, each acknowledged by the brain): its frame number.
+fn sent(link: &mut HandsLink, now: u32) -> u16 {
+    let mut frame = [0u8; FRAME_LEN];
+    for _ in 0..8 {
+        link.next_frame(now, &mut frame);
+        if let Some(seq) = link.step_seq() {
+            return seq;
+        }
+        let (header, _) = sl::decode(&frame).unwrap();
+        Message::Heartbeat { uptime_ms: now }
+            .encode(
+                Header {
+                    seq: 1,
+                    ack: header.seq,
+                    flags: 0,
+                },
+                &mut frame,
+            )
+            .unwrap();
+        let _ = link.on_frame(now, &frame);
+    }
+    panic!("the step never went out");
+}
+
+/// The step waiting goes out and the brain answers it with `code`.
+fn answered(team: &mut TagTeam, link: &mut HandsLink, now: u32, code: u8) {
+    let mut frame = [0u8; FRAME_LEN];
+    let of_seq = sent(link, now);
+    Message::Ack { of_seq, code }
+        .encode(
+            Header {
+                seq: 100 + u16::try_from(now).unwrap(),
+                ack: of_seq,
+                flags: 0,
+            },
+            &mut frame,
+        )
+        .unwrap();
+    let ev = link.on_frame(now, &frame);
+    assert_eq!(ev, Event::Ack { of_seq, code });
+    team.on_event(link, &ev, now);
+}
+
 /// The brain acknowledges the step in flight.
 fn acked(team: &mut TagTeam, link: &mut HandsLink, now: u32) {
-    team.on_event(
-        link,
-        &Event::Ack {
-            of_seq: 0,
-            code: ack::OK,
-        },
-        now,
-    );
+    answered(team, link, now, ack::OK);
 }
 
 fn ask(team: &mut TagTeam, link: &mut HandsLink, r: [u8; REPORT_LEN], now: u32) {
@@ -115,14 +151,7 @@ fn a_failed_step_ends_the_indicator() {
         update(UpdateOp::Begin, 100, &[0; 8]),
         10,
     );
-    team.on_event(
-        &mut link,
-        &Event::Ack {
-            of_seq: 0,
-            code: ack::UNSUPPORTED,
-        },
-        15,
-    );
+    answered(&mut team, &mut link, 15, ack::UNSUPPORTED);
     assert!(!team.flashing(16));
 }
 
@@ -151,4 +180,108 @@ fn the_rom_loader_shows_from_enter_to_exit_and_not_once_abandoned() {
     assert!(team.flashing(40_001));
     ask(&mut team, &mut link, rom(RomOp::Exit), 40_010);
     assert!(!team.flashing(40_011));
+}
+
+/// The link task read its clock, began to clock a frame, and the vendor task took the step meanwhile, a millisecond
+/// later by its own reading: the step has waited no time at all, whichever clock the link task then judges it by.
+#[test]
+fn a_step_taken_while_a_frame_is_clocked_does_not_time_out_at_once() {
+    for op in [UpdateOp::Begin, UpdateOp::Chunk] {
+        let (mut team, mut link) = up();
+        ask(
+            &mut team,
+            &mut link,
+            update(UpdateOp::Begin, 1000, &[0; 8]),
+            10,
+        );
+        if op == UpdateOp::Chunk {
+            acked(&mut team, &mut link, 12);
+            while team.take_report().is_some() {}
+            // Enough 56-byte pieces to fill a link chunk: the last of them goes to the brain
+            let mut at = 0;
+            let mut frame = [0u8; FRAME_LEN];
+            link.next_frame(19, &mut frame);
+            for _ in 0..5 {
+                ask(
+                    &mut team,
+                    &mut link,
+                    update(UpdateOp::Chunk, at, &[7; 56]),
+                    21,
+                );
+                at += 56;
+            }
+        } else {
+            let mut frame = [0u8; FRAME_LEN];
+            link.next_frame(9, &mut frame);
+        }
+        while team.take_report().is_some() {}
+        // The frame clocked from before the step was taken: nothing in it, handled with the earlier reading
+        let stale = if op == UpdateOp::Chunk { 20 } else { 9 };
+        team.on_event(&mut link, &Event::None, stale);
+        team.poll(&mut link, stale);
+        assert!(team.busy(), "{op:?}: the update is still on");
+        assert!(team.take_report().is_none(), "{op:?}: no time-out reported");
+    }
+}
+
+/// The link task got no turn for a while (a store erase), a step was taken during that gap: its wait starts when it
+/// was taken, not a gap later (in the future), and it still times out in the end.
+#[test]
+fn a_step_taken_during_a_stall_of_this_side_waits_its_full_time() {
+    use steno_hands::tagteam::STEP_MS;
+    let (mut team, mut link) = up();
+    ask(
+        &mut team,
+        &mut link,
+        update(UpdateOp::Begin, 1000, &[0; 8]),
+        400,
+    );
+    team.on_event(&mut link, &Event::None, 401);
+    team.poll(&mut link, 401);
+    assert!(team.busy() && team.take_report().is_none());
+    team.poll(&mut link, 400 + STEP_MS - 1);
+    assert!(team.busy());
+    team.poll(&mut link, 402 + STEP_MS);
+    assert!(!team.busy(), "never answered: given up");
+}
+
+/// An answer that is not the step's own (an abort's ack, a late one to a step given up) does not move the update on.
+#[test]
+fn only_the_answer_to_the_step_in_flight_counts() {
+    let (mut team, mut link) = up();
+    ask(
+        &mut team,
+        &mut link,
+        update(UpdateOp::Begin, 1000, &[0; 8]),
+        10,
+    );
+    // Before the begin has even gone out
+    team.on_event(
+        &mut link,
+        &Event::Ack {
+            of_seq: 77,
+            code: ack::OK,
+        },
+        11,
+    );
+    assert!(team.take_report().is_none(), "not the begin's answer");
+    let seq = sent(&mut link, 12);
+    team.on_event(
+        &mut link,
+        &Event::Ack {
+            of_seq: seq.wrapping_add(5),
+            code: ack::OK,
+        },
+        13,
+    );
+    assert!(team.take_report().is_none(), "another frame's answer");
+    team.on_event(
+        &mut link,
+        &Event::Ack {
+            of_seq: seq,
+            code: ack::OK,
+        },
+        14,
+    );
+    assert!(team.take_report().is_some(), "the begin's answer");
 }

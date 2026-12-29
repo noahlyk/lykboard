@@ -600,6 +600,9 @@ mod task {
         if link.transfer(&tx[..], &mut rx[..]).await.is_err() {
             return;
         }
+        // The clock again: the vendor task may have run during the transfer and taken a request with a later
+        // reading (an update step, keymux's heartbeat); judged by the earlier one its wait would be negative
+        let now = super::super::now_ms();
         STENO.lock(|s| {
             let Steno {
                 link: hands,

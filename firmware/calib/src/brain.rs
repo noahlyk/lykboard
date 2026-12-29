@@ -904,6 +904,9 @@ mod tests {
         read_ms_per_kb: u32,
         /// Microseconds the brain's loop has been held up since the sim last looked
         blocked: Cell<u64>,
+        /// Every `.0`-th erase takes `.1` ms instead (a block at the chip's worst); 0: none does
+        slow_erase: (u32, u32),
+        erases: u32,
         lexicon_writable: bool,
         /// The dictionary overlay's region (NOR: programming clears bits)
         overlay: Vec<u8>,
@@ -918,6 +921,8 @@ mod tests {
                 erase_ms: 0,
                 read_ms_per_kb: 0,
                 blocked: Cell::new(0),
+                slow_erase: (0, 0),
+                erases: 0,
                 lexicon_writable: true,
                 overlay: vec![0xFF; steno_brain_core::overlay::REGION_LEN as usize],
             }
@@ -933,8 +938,14 @@ mod tests {
             part != Part::Lexicon || self.lexicon_writable
         }
         fn erase(&mut self, part: Part, offset: u32) -> Result<(), ()> {
-            self.blocked
-                .set(self.blocked.get() + u64::from(self.erase_ms) * 1000);
+            self.erases += 1;
+            let (every, slow_ms) = self.slow_erase;
+            let ms = if every > 0 && self.erases.is_multiple_of(every) {
+                slow_ms
+            } else {
+                self.erase_ms
+            };
+            self.blocked.set(self.blocked.get() + u64::from(ms) * 1000);
             let p = &mut self.parts[part as usize];
             let end = (offset as usize + 4096).min(p.len());
             p[offset as usize..end].fill(0xFF);
@@ -1142,6 +1153,14 @@ mod tests {
         /// The F723's brain task gets no turn from `.0` to `.1` ms (a busy executor, a flash stall): no transfer,
         /// only the vendor task's `poll`
         starved: Cell<(u32, u32)>,
+        /// The tool's requests reach the board while its link task clocks a frame, as on the board: the vendor
+        /// task takes them with the clock a millisecond on, the link task handles the frame with its earlier
+        /// reading
+        mid_frame: Cell<bool>,
+        asked: RefCell<Option<[u8; REPORT_LEN]>>,
+        /// Whether it was taken in that millisecond, and the answer it had at once, if any
+        taken: Cell<bool>,
+        answered: RefCell<Option<[u8; REPORT_LEN]>>,
     }
 
     impl Sim {
@@ -1193,6 +1212,10 @@ mod tests {
                 ),
                 others: Cell::new(false),
                 starved: Cell::new((0, 0)),
+                mid_frame: Cell::new(false),
+                asked: RefCell::new(None),
+                taken: Cell::new(false),
+                answered: RefCell::new(None),
             }
         }
 
@@ -1274,6 +1297,14 @@ mod tests {
                 session.link.next_frame(up, &mut btx);
             }
             hands.next_frame(now, &mut htx);
+            // The vendor task's turn while the frame is clocked: the tool's request, a millisecond later by the
+            // clock (`vendor_request` in the app: the request, then a poll)
+            if let Some(r) = self.asked.borrow_mut().take() {
+                let a = tt.request(&mut hands, &r, b"board-test", 0, now + 1);
+                tt.poll(&mut hands, now + 1);
+                self.taken.set(true);
+                *self.answered.borrow_mut() = a;
+            }
             *self.frames.borrow_mut() += 1;
             if self.coin() {
                 btx[40] ^= 0x10;
@@ -1389,9 +1420,16 @@ mod tests {
             timeout: Duration,
         ) -> Result<[u8; REPORT_LEN], String> {
             // The host's own pace: a millisecond of the board between reports
+            if self.mid_frame.get() {
+                *self.asked.borrow_mut() = Some(*body);
+            }
             self.step();
             let now = *self.now.borrow();
-            let answer = {
+            // Not taken in that millisecond (no frame was clocked: the link task starved): taken after it
+            *self.asked.borrow_mut() = None;
+            let answer = if self.taken.replace(false) {
+                self.answered.borrow_mut().take()
+            } else {
                 let mut tt = self.tt.borrow_mut();
                 let mut hands = self.hands.borrow_mut();
                 tt.request(&mut hands, body, b"board-test", 0, now)
@@ -1471,6 +1509,63 @@ mod tests {
             sim.starved.set((now + 3_000, now + 7_000));
         })
         .unwrap();
+    }
+
+    /// The lexicon as it is (27.6 MB, 493,000 requests, 115,000 link chunks: more than the link's 65,535 frame
+    /// numbers) through the board to the brain, with what the board does to a push: every request taken while the
+    /// link task clocks a frame (the clocks a millisecond apart), keymux and the web page polling, a frame in 300
+    /// corrupted either way, the brain's flash holding its loop up (10 ms a sector, every 160th erase 2 s: a block at
+    /// the chip's worst), and the F723's link task starved for 4 s twice.
+    #[test]
+    fn a_whole_lexicon_goes_through_a_link_with_stalls_on_both_chips() {
+        let sim = Sim::new(true, 300);
+        sim.run_until_up();
+        sim.others.set(true);
+        sim.settle(1500);
+        sim.mid_frame.set(true);
+        {
+            let mut flash = sim.flash.borrow_mut();
+            flash.parts[Part::Lexicon as usize] = vec![0; 28 << 20];
+            flash.erase_ms = 10;
+            flash.slow_erase = (160, 2_000);
+        }
+        let img = image(27_596_456, 3);
+        let now = *sim.now.borrow();
+        sim.starved.set((now + 20_000, now + 24_000));
+        let mut last = 0;
+        let mut starved_again = false;
+        push(&sim, Part::Lexicon, &img, 0x011d_0f02, &mut |at| {
+            last = at;
+            if !starved_again && at > 20 << 20 {
+                starved_again = true;
+                let now = *sim.now.borrow();
+                sim.starved.set((now + 100, now + 4_100));
+            }
+        })
+        .unwrap();
+        assert_eq!(last, img.len());
+        sim.settle(1500);
+        assert_eq!(sim.reboots.get(), 1, "one restart, into the new lexicon");
+        let flash = sim.flash.borrow();
+        assert_eq!(flash.live[Part::Lexicon as usize], Some(0x011d_0f02));
+        assert!(flash.parts[Part::Lexicon as usize][..img.len()] == img[..]);
+    }
+
+    /// A step taken while a frame is clocked, the brain's flash slow: the same for the app image and a dictionary.
+    #[test]
+    fn pushes_complete_with_requests_taken_while_a_frame_is_clocked() {
+        for part in [Part::Image, Part::Dict] {
+            let sim = Sim::new(true, 0);
+            sim.run_until_up();
+            sim.others.set(true);
+            sim.settle(1500);
+            sim.mid_frame.set(true);
+            sim.flash.borrow_mut().erase_ms = 45;
+            let img = image(700_000, 5);
+            push(&sim, part, &img, 2, &mut |_| {}).unwrap();
+            assert_eq!(sim.flash.borrow().live[part as usize], Some(2));
+            assert!(sim.flash.borrow().parts[part as usize][..img.len()] == img[..]);
+        }
     }
 
     #[test]

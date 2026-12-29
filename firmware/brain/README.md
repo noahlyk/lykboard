@@ -192,6 +192,18 @@ die of the command just sent.
   brain's silence nor against the step; the learner's store saves wait while an update runs; the tool starts a push
   over (up to 3 tries) when a step still runs out of time, and no longer drains the queue before each of a push's
   32,000 steps (that cost it about 7x its speed).
+- The cause of those failures (found 2026-12-29, a host simulation gives the same messages, "Chunk at 168: the brain
+  did not answer in time" and "Begin at N ... (the board took 0 bytes)"): the F723's link task read its clock, clocked a
+  frame (0.2 ms), and judged the update by that reading; a step the vendor task took meanwhile carried a reading one
+  millisecond later, so its wait came out as minus one (49 days, wrapping) and it timed out at once. About one link
+  chunk in a hundred, so no long push got through. Fixed three ways: waits are never negative
+  (`steno_hands::tagteam::elapsed`), the link task reads its clock again after the transfer, and a step taken during
+  a stall of the F723 starts its wait when it was taken. Two more found by the same simulation: only the answer that
+  names the step's own frame number moves an update on (an abort's ack was taken for the next begin's), and a send
+  counts as a try only when the brain answered after it without taking it (a chunk the brain missed once and then
+  took, with a 2 s block erase behind it, ran out of tries the moment the brain was back: "no brain"). Host test:
+  `a_whole_lexicon_goes_through_a_link_with_stalls_on_both_chips` (27.6 MB, `calib/src/brain.rs`). Not run on the
+  board yet.
 - Live dictionary edits: the overlay (`brain-core/src/overlay.rs`, two banks of 28 KB in the `overlay` range) holds
   put / delete records over the packed dictionary, read first by every lookup; requests 0x88-0x8C come relayed by the
   F723 (`lykboard-calib dict put KAT cat`, `docs/board-sync.md`). A block erase (64 KB, about 150 ms) speeds up full

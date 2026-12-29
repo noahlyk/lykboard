@@ -101,9 +101,8 @@ enum Carried {
 struct InFlight {
     what: Carried,
     seq: u16,
+    /// When it last went out: a send the brain answered after, without taking it, is a try used
     sent_ms: u32,
-    /// When it first went out: the brain is lost for want of an ack only if it was heard after this
-    first_ms: u32,
     tries: u8,
 }
 
@@ -207,6 +206,8 @@ pub struct HandsLink {
     lost_at: Option<u32>,
     /// Strokes stay queued, not sent ([`HandsLink::set_hold_strokes`]): the typer has a backlog
     hold: bool,
+    /// The frame number the update step last queued went out with ([`HandsLink::step_seq`]), once it has
+    step_seq: Option<u16>,
 }
 
 /// Sent strokes remembered for [`HandsLink::answered_stroke`] (the brain holds a few behind one keymux reads).
@@ -259,6 +260,14 @@ pub enum Extra {
 }
 
 impl Extra {
+    /// An update step the brain answers with an ack of its own (`Message::Ack`): begin, chunk, commit.
+    pub const fn is_step(&self) -> bool {
+        matches!(
+            self,
+            Self::PartBegin { .. } | Self::PartChunk { .. } | Self::PartCommit { .. }
+        )
+    }
+
     /// An offload answer, `text` cut to what a report carries (on a character boundary).
     pub fn offload_answer(for_seq: u16, text: &str) -> Self {
         let mut t = [0u8; steno_protocol::tagteam::OFFLOAD_TEXT];
@@ -312,6 +321,7 @@ impl HandsLink {
             resumed: false,
             lost_at: None,
             hold: false,
+            step_seq: None,
         }
     }
 
@@ -518,9 +528,20 @@ impl HandsLink {
         if self.extras_len == EXTRAS {
             return false;
         }
+        if extra.is_step() {
+            // The step before it is over: its answer, should it still come, is not this one's
+            self.step_seq = None;
+        }
         self.extras[(self.extras_head + self.extras_len) % EXTRAS] = Some(extra);
         self.extras_len += 1;
         true
+    }
+
+    /// The frame number of the update step (begin, chunk, commit) last queued, once it has gone out: the brain's
+    /// answer to it names that number (`Message::Ack::of_seq`), and no other answer is this step's (an abort's, or
+    /// one to a step that was given up).
+    pub const fn step_seq(&self) -> Option<u16> {
+        self.step_seq
     }
 
     /// Room for this many more extras.
@@ -596,6 +617,7 @@ impl HandsLink {
             self.queue_len = (self.queue_len + 1).min(STROKES);
         }
         // Extras belonged to the brain's old session (an update job, an answer): the caller starts again
+        self.step_seq = None;
         self.extras = [None; EXTRAS];
         self.extras_len = 0;
     }
@@ -707,16 +729,22 @@ impl HandsLink {
                 // step), start again. A brain that answers nothing at all is not lost for want of an ack: it stalled
                 // (a slow solver reading, flash work) and the silence rule (`LOST_MS`) decides; losing it sooner
                 // hands its strokes to keymux while it may still answer them, and the text comes out twice
-                let heard_since = self
+                //
+                // So a send counts as a try only when the brain answered after it and did not take it. Counting every
+                // send, a frame the brain missed once (not armed, a bad CRC) and then took, with a block erase at
+                // the flash's worst (2 s) behind it, ran out of tries the moment the brain was back
+                let answered = self
                     .last_heard_ms
-                    .is_some_and(|h| h.wrapping_sub(f.first_ms) <= u32::MAX / 2 && h != f.first_ms);
-                if f.tries >= self.tries() && heard_since {
+                    .is_some_and(|h| h.wrapping_sub(f.sent_ms) <= u32::MAX / 2 && h != f.sent_ms);
+                if f.tries >= self.tries() && answered {
                     self.errors += 1;
                     self.lose();
                     seq = self.seq.next();
                     self.hello_sent_ms = Some(now_ms);
                 } else {
-                    f.tries = f.tries.saturating_add(1).min(self.tries());
+                    if answered {
+                        f.tries = f.tries.saturating_add(1).min(self.tries());
+                    }
                     f.sent_ms = now_ms;
                     self.in_flight = Some(f);
                     seq = f.seq;
@@ -740,11 +768,15 @@ impl HandsLink {
                     self.sent[self.sent_at] = (seq, bits);
                     self.sent_at = (self.sent_at + 1) % SENT;
                 }
+                if let Carried::Extra(e) = w
+                    && e.is_step()
+                {
+                    self.step_seq = Some(seq);
+                }
                 self.in_flight = Some(InFlight {
                     what: w,
                     seq,
                     sent_ms: now_ms,
-                    first_ms: now_ms,
                     tries: 1,
                 });
                 what = Some(w);
