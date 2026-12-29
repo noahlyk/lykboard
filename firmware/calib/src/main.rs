@@ -53,6 +53,7 @@ mod kc;
 mod keymaps;
 mod knobs;
 mod leds;
+mod practice;
 mod profiles;
 mod radio;
 mod radio_swd;
@@ -129,6 +130,15 @@ see firmware/tools/50-lykboard.rules.";
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
     Info,
+    /// `stroke practice`: the tuning session.
+    Practice {
+        dict: Option<String>,
+        cycles: usize,
+    },
+    /// `stroke practice-report DIR`.
+    PracticeReport {
+        dir: String,
+    },
     Status,
     Diag,
     /// Read (`None`) or set the USB suspend policy (RAM only).
@@ -189,6 +199,35 @@ fn is_version_request(args: &[String]) -> bool {
 }
 
 fn parse_args(args: &[String]) -> Result<Command, String> {
+    if args.first().map(String::as_str) == Some("stroke") {
+        match args.get(1).map(String::as_str) {
+            Some("practice") => {
+                let (mut dict, mut cycles) = (None, 1usize);
+                let mut it = args[2..].iter();
+                while let Some(a) = it.next() {
+                    match a.as_str() {
+                        "--dict" => dict = Some(it.next().ok_or("--dict needs a folder")?.clone()),
+                        "--rounds" => {
+                            cycles = it
+                                .next()
+                                .and_then(|v| v.parse().ok())
+                                .filter(|&v| (1..=10).contains(&v))
+                                .ok_or("--rounds needs 1 to 10 (times through the five rounds)")?;
+                        }
+                        other => return Err(format!("stroke practice: unknown option {other}")),
+                    }
+                }
+                return Ok(Command::Practice { dict, cycles });
+            }
+            Some("practice-report") => {
+                return match &args[2..] {
+                    [dir] => Ok(Command::PracticeReport { dir: dir.clone() }),
+                    _ => Err("stroke practice-report DIR".into()),
+                };
+            }
+            _ => {}
+        }
+    }
     if let Some(group @ ("profile" | "socd" | "wasd" | "bind" | "stroke")) =
         args.first().map(String::as_str)
     {
@@ -1630,8 +1669,31 @@ fn run(cmd_: Command) -> Result<(), String> {
         print!("{}", radio::run(cmd, device(&k), device(&d))?);
         return Ok(());
     }
+    if let Command::PracticeReport { dir } = &cmd_ {
+        // the board's reference frames when it is there (read only), else the defaults
+        let board = Board::open().ok();
+        let (cfg, refs) = board
+            .as_ref()
+            .and_then(|b| {
+                Some((
+                    stroke::read_cfg(b, practice::SLOT).ok()?,
+                    stroke::read_refs(b).ok()?,
+                ))
+            })
+            .unwrap_or((
+                steno_common::strokecfg::DepthStrokeCfg::OFF,
+                steno_common::refs::DEFAULT_REFS,
+            ));
+        print!(
+            "{}",
+            practice::report(std::path::Path::new(dir), &cfg, &refs)?
+        );
+        return Ok(());
+    }
     let b = Board::open()?;
     match cmd_ {
+        Command::Practice { dict, cycles } => practice_session(&b, dict, cycles)?,
+        Command::PracticeReport { .. } => unreachable!(),
         Command::Info => print!("{}", format_info(&b.info()?)),
         Command::Learn => print!("{}", format_learn(&b.learn()?)),
         Command::CalibrateSave => {
@@ -2023,6 +2085,288 @@ fn stream(b: &Board, every: u16, seconds: f32, csv: bool) -> Result<(), String> 
         "{frames} frames in {secs:.1} s ({:.0}/s, {:.2} MB/s), {dropped} skipped (the board drops frames a slow host does not read; `--every N` thins the stream)",
         frames as f64 / secs,
         frames as f64 * STREAM_REPORT_LEN as f64 / secs / 1e6
+    );
+    Ok(())
+}
+
+/// `stroke practice`: the tuning session (`practice`). The board is dry while it runs; settings change in RAM between
+/// rounds; saving asks first.
+#[allow(clippy::too_many_lines)]
+fn practice_session(b: &Board, dict: Option<String>, cycles: usize) -> Result<(), String> {
+    use practice as pr;
+    use std::sync::mpsc;
+    use steno_common::stream::{Frame as StreamFrame, STREAM_REPORT_LEN};
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let dir = dict.map_or_else(
+        || home.join(".config/keymux/steno"),
+        std::path::PathBuf::from,
+    );
+    let dicts: Vec<(String, String)> = pr::dictionary_files(&dir)
+        .iter()
+        .filter_map(|p| {
+            Some((
+                p.file_name()?.to_string_lossy().into_owned(),
+                std::fs::read_to_string(p).ok()?,
+            ))
+        })
+        .collect();
+    let words = pr::word_outlines(&dicts, &pr::WORDS);
+    let (mut params, mut cfg, refs) = pr::read_board(b)?;
+    let (start_params, start_cfg) = (params.clone(), cfg);
+    let session = pr::new_session_dir()?;
+    let api = HidApi::new().map_err(|e| format!("hidapi: {e}"))?;
+    let info = api
+        .device_list()
+        .find(|d| {
+            d.vendor_id() == usb_ids::VID
+                && d.product_id() == usb_ids::PID_APP
+                && (d.usage_page() == 0xFF01
+                    || d.interface_number() == i32::from(usb_ids::IF_STREAM))
+        })
+        .ok_or("no depth stream interface (is the firmware new enough? `lykboard-calib info`)")?;
+    let dev = info
+        .open_device(&api)
+        .map_err(|e| format!("open {}: {e}", info.path().to_string_lossy()))?;
+    let dry_ask = |m: u8| -> Result<u16, String> {
+        match keymaps::KeyLink::call5(b, pk::Request::Dry { mode: m })? {
+            pk::Response::Ack {
+                status: Status::Ok,
+                detail,
+                ..
+            } => Ok(detail),
+            other => Err(format!(
+                "unexpected answer {other:?} (firmware without dry mode?)"
+            )),
+        }
+    };
+    if dry_ask(dry::mode::ON)? & dry::detail::ON == 0 {
+        return Err("the board did not go dry (just left by Esc x5 / Fn x5? wait 5 s)".into());
+    }
+    b.expect_ok(Request::Stream { every: 1 })?;
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            if tx.send(line.unwrap_or_default()).is_err() {
+                break;
+            }
+        }
+    });
+    println!(
+        "Tuning session: {} rounds of drills{}, about {} minutes. The board is dry (it types nothing) while this runs.\n\
+         Write each prompt as it says (x6: six times), at your own pace, then lift your hands; it moves on by itself.\n\
+         Enter alone skips a prompt, q then Enter ends the session. Esc x5 on the board also ends dry.\n\
+         Settings change on the board in RAM between rounds; nothing is saved unless you say so at the end.\n\
+         Recording (depths and key states only, owner-only): {}",
+        pr::ROUNDS.len() * cycles,
+        if words.is_empty() {
+            " (no dictionaries found: no word round)"
+        } else {
+            " and one of real words"
+        },
+        2 * cycles + 2,
+        session.display()
+    );
+    let mut frames: Vec<pr::Frame> = Vec::new();
+    let mut attempts: Vec<pr::Attempt> = Vec::new();
+    let mut rounds: Vec<(String, pr::Tally)> = Vec::new();
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64);
+    let mut rng = pr::Rng::new(seed);
+    let mut live = pr::Live::new();
+    let (mut last_raw, mut base) = (None::<u32>, 0u64);
+    let mut last_beat = Instant::now();
+    let mut buf = [0u8; STREAM_REPORT_LEN];
+    let result = (|| -> Result<(), String> {
+        let mut n = 0;
+        for _ in 0..cycles {
+            for round in pr::ROUNDS {
+                n += 1;
+                let prompts = pr::round_prompts(round, &words, &mut rng);
+                if prompts.is_empty() {
+                    continue;
+                }
+                println!("\n== round {n}: {} ==", round.name());
+                let first = attempts.len();
+                for (i, p) in prompts.iter().enumerate() {
+                    print!("  {:>2}/{}  {}   ", i + 1, prompts.len(), p.shown);
+                    let _ = std::io::stdout().flush();
+                    live.next();
+                    loop {
+                        if last_beat.elapsed() >= Duration::from_millis(500) {
+                            last_beat = Instant::now();
+                            let mut d = dry_ask(dry::mode::BEAT)?;
+                            if d & dry::detail::ESCAPED != 0 {
+                                println!("\nEsc x5 on the board: the session ends");
+                                return Ok(());
+                            }
+                            // the fit between rounds takes a moment: dry ended 2 s after the last beat, so again
+                            if d & dry::detail::ON == 0 {
+                                d = dry_ask(dry::mode::ON)?;
+                            }
+                            if d & dry::detail::ON == 0 {
+                                return Err(
+                                    "the board left dry mode (a USB reset, or Esc x5 just before)"
+                                        .into(),
+                                );
+                            }
+                        }
+                        match rx.try_recv() {
+                            Ok(l) if l.trim() == "q" => return Ok(()),
+                            Ok(_) => {
+                                println!("skipped");
+                                break;
+                            }
+                            Err(_) => {}
+                        }
+                        match dev.read_timeout(&mut buf, 50) {
+                            Ok(len) if len == STREAM_REPORT_LEN => {}
+                            Ok(_) => continue,
+                            Err(e) => return Err(format!("read: {e}")),
+                        }
+                        let Some(sf) = StreamFrame::decode(&buf) else {
+                            continue;
+                        };
+                        if let Some(prev) = last_raw {
+                            base += u64::from(sf.time_us.wrapping_sub(prev));
+                        }
+                        last_raw = Some(sf.time_us);
+                        let mut down = 0u128;
+                        for (k, d) in sf.down.iter().enumerate() {
+                            if *d {
+                                down |= 1 << k;
+                            }
+                        }
+                        let f = pr::Frame {
+                            t: base,
+                            depth: sf.depths,
+                            down,
+                        };
+                        let step =
+                            live.step(&f, p.strokes.len(), cfg.enabled.then_some((&cfg, &refs)));
+                        frames.push(f);
+                        match step {
+                            pr::Step::Going => {}
+                            pr::Step::Skipped => {
+                                println!("(nothing written: skipped)");
+                                break;
+                            }
+                            pr::Step::Done(t0, t1) => {
+                                let (c, _) = stroke::align(&live.strokes, &p.strokes);
+                                if c.exact == p.strokes.len()
+                                    && live.strokes.len() == p.strokes.len()
+                                {
+                                    println!("ok");
+                                } else {
+                                    let got: Vec<String> =
+                                        live.strokes.iter().map(|&s| pr::notation(s)).collect();
+                                    println!(
+                                        "{} of {} exact; the board made: {}",
+                                        c.exact,
+                                        p.strokes.len(),
+                                        got.join(" ")
+                                    );
+                                }
+                                attempts.push(pr::Attempt {
+                                    kind: p.kind,
+                                    t0,
+                                    t1,
+                                    meant: p.strokes.clone(),
+                                });
+                                break;
+                            }
+                        }
+                    }
+                }
+                let rule = if cfg.enabled {
+                    pr::Rule::Depth(&cfg, &refs)
+                } else {
+                    pr::Rule::Board
+                };
+                let t = pr::score(rule, &frames, &attempts[first..]);
+                println!("round {n} on the board's settings as they were:");
+                print!("{}", pr::tally_text(round.name(), &t));
+                rounds.push((round.name().to_owned(), t));
+                pr::save(&session, &frames, &attempts, &start_params, &start_cfg)?;
+                // the fit on everything so far, applied in RAM
+                println!("fitting on everything so far...");
+                let f = pr::fit(&frames, &attempts, &params, &cfg, &refs);
+                print!("{}", pr::fit_text(&f));
+                if !f.changed.is_empty() || f.depth != cfg.enabled {
+                    cfg = pr::apply(b, &f, &cfg)?;
+                    params.clone_from(&f.params);
+                    println!("applied to the board's steno slot (RAM only)");
+                } else {
+                    println!("nothing to change");
+                }
+            }
+        }
+        Ok(())
+    })();
+    let _ = b.expect_ok(Request::Stream { every: 0 });
+    let _ = dry_ask(dry::mode::OFF);
+    let saved = pr::save(&session, &frames, &attempts, &start_params, &start_cfg);
+    result?;
+    saved?;
+    println!("\nRounds (exact strokes on the settings each round ran on):");
+    for (i, (name, t)) in rounds.iter().enumerate() {
+        println!(
+            "  {:>2}  {:>4.0} %  ({} of {})  {name}",
+            i + 1,
+            t.accuracy(),
+            t.all.exact,
+            t.all.meant
+        );
+    }
+    if !attempts.is_empty() {
+        let now_rule = if cfg.enabled {
+            practice::Rule::Depth(&cfg, &refs)
+        } else {
+            practice::Rule::Fixed(&params)
+        };
+        println!("The whole recording replayed:");
+        print!(
+            "{}",
+            pr::tally_text(
+                "settings at the start",
+                &pr::score(pr::Rule::Fixed(&start_params), &frames, &attempts)
+            )
+        );
+        print!(
+            "{}",
+            pr::tally_text("settings now", &pr::score(now_rule, &frames, &attempts))
+        );
+        println!("How the keys moved:");
+        print!(
+            "{}",
+            pr::motion_text(&pr::motion(&frames, &attempts, &params))
+        );
+    }
+    let changed: Vec<usize> = (0..NUM_KEYS)
+        .filter(|&k| params[k] != start_params[k])
+        .collect();
+    if changed.is_empty() && cfg.enabled == start_cfg.enabled {
+        println!("Nothing changed on the board.");
+        return Ok(());
+    }
+    print!("Save these settings to the board's flash (`profile save steno`)? [y/N] ");
+    let _ = std::io::stdout().flush();
+    let yes = rx
+        .recv_timeout(Duration::from_secs(120))
+        .is_ok_and(|l| matches!(l.trim(), "y" | "Y" | "yes"));
+    if yes {
+        profiles::ack(b, Request::SaveProfile { slot: pr::SLOT })?;
+        println!("saved");
+    } else {
+        println!(
+            "not saved: the board keeps them until it restarts (`profile save steno` saves, `profile defaults steno` or a restart undoes)"
+        );
+    }
+    print!("{}", pr::config_ron_text(&params, &changed, &cfg));
+    println!(
+        "(keymux's settings sync sends config.ron to the board: without these lines a later sync puts the old values back)"
     );
     Ok(())
 }

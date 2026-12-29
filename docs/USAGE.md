@@ -401,6 +401,27 @@ Which board key is which Plover HID key:
 
 keymux reads the `X` keys once its `plover_hid` keys name them: `"X1": "+", "X2": "+", "X3": "ə"`.
 
+### Tuning the steno keys: `stroke practice`
+
+`lykboard-calib stroke practice` is a session of about four minutes you type through. Most of it is drills: each key
+alone six times, two neighbours in turn, the two hands in turn, the same chord four times, two chords rolled into each
+other; a last round of real words (one-stroke outlines of common words, from your dictionaries in
+`~/.config/keymux/steno`, or `--dict DIR`) is the check. The board is dry while it runs (it types nothing; Esc x5 on
+the board ends it). Each prompt says whether the board made exactly that, or what it made instead.
+
+After each round the tool fits every steno key to how it moved: its actuation between its deepest brush while it was
+not meant (99th percentile, plus 60) and its shallowest intended press (5th percentile, less 60), its release below how
+far it settles while held (5th percentile, less 60) and otherwise as high as that allows, so rolled strokes come apart
+sooner. A key whose brushes reach its presses is called UNSAFE and left alone (look at its keycap, switch, the PCB
+flexing). Every change is replayed on the recording and put back if it makes more errors; depth strokes are replayed
+too and switched on only when clearly better. The changes go to the steno slot in RAM, with the reason, and the next
+round runs on them. At the end you get the accuracy of each round, how the keys moved (depths, speeds, chord spreads),
+a question before anything is saved to flash, and the lines keymux's `config.ron` needs so its settings sync keeps
+them (the tool never edits that file). `--rounds N` goes through the rounds N times.
+
+The recording (depths and key states only, no text) is kept in `~/.cache/lykboard/practice/<time>/`, readable by you
+only; `lykboard-calib stroke practice-report DIR` reads one again and writes nothing to the board.
+
 ### Depth strokes (optional, off)
 
 Today a steno key counts when it is pressed past 90 % of the travel, and a stroke is sent when every key is up. Depth

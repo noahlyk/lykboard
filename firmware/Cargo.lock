@@ -1020,6 +1020,7 @@ dependencies = [
  "lykboard-radio-link",
  "lykboard-radio-sim",
  "md-5",
+ "serde_json",
  "sha2",
  "steno-brain-core",
  "steno-common",
