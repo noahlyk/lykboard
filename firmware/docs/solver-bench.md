@@ -200,6 +200,106 @@ blocks' decoding, a slot table probe per child matched); keymux, when it is ther
 milliseconds: asked first instead of after the brain's own (`SOLVER_OFFLOAD`, which keymux does not answer yet), a
 solver stroke is a round trip; the PSRAM at 80 MHz; the F723's link task woken by a stroke instead of its 1 ms tick.
 
+## Round two: the beam's own steps, and what the chip says (2026-12-29, night)
+
+**The chip, measured** (`lykboard-calib brain status`, both chips on `cd9adea`, 22 solver strokes of the owner's typing,
+read 22:54 UTC; a small sample): half within 4 ms (70 strokes read ahead, 66 of them to the end before they came),
+95 % and the longest 276 ms; 38.6 ms from first go to answer on average = 34.9 ms in the solver + 3.2 ms around it +
+0.3 ms between goes; 11 beam steps a stroke, so **3.2 ms a beam step**. The model's sample has 24 steps a stroke at
+1.9 ms of the core's work each (2.4 ms with its cache lines): the chip is about a third slower than the model, a
+factor near 80 where the model takes 60. 12 of 12 lists in internal RAM, TLSF, a line 2,330 ns from flash and 1,140 ns
+from the PSRAM, as modelled. The longest single go 92 ms, the longest the loop was held up 174 ms.
+
+**What a step is** (counted, backups every 6,000th, 53,205 steps in 2,185 solver strokes): 366 positions stepped,
+2,202 children looked at (340 of them the root's) of which 316 match, 366 "a sound the word does not have"
+candidates, then the skips: 755 positions looked at, 104 with a child to skip into, 884 children, 243 offers. 1,100
+offers to the slot table in all, 808 positions in the beam built, 470 within the limit, a selection of the best 512
+in three steps of ten. The scores are whole numbers already; nothing in a step divides. So a stroke is 24 steps of
+about 3,000 child words read and 1,100 table probes, and the 95th percentile is 111 steps: the volume is the cost.
+Pruning the candidates over the limit before they reach the table was looked at and left: the order positions enter
+the beam in decides ties (which equal-cost positions the selection keeps), so a candidate dropped has to be found
+again when its node comes back cheaper, and that lookup costs most of what the drop saves (about 6 % of a step).
+
+**What changed** (typing held to `main` `cd9adea` by `brain-bench`'s new `typing digest`, one number for everything
+the stream types: the same before and after on three streams, every 6,000th backup, every 1,700th with a key slipped
+in 30 % of the runs, every 977th with 10 %; `solver-bench --compare --step 50`: 0 of 5,683 answers and five-best lists
+differ from lyk's own decoder at beam 512; `--slices --step 100`: 0 of 2,823; the equivalence tests against lyk's
+blob; `brain-bench` 0 of 3,856 and 0 of 7,736 strokes differ under the budgets):
+
+- **A node's children without a loop** (`Model::kids`): the count block's bytes before the node's added up a word at
+  a time (a step a node before, six and a half on average, for every position expanded).
+- **The children as a plain slice** when the trie is in memory (`Column::mem`; it is on the brain: the copy in the
+  PSRAM): before, every child read asked the column whether it was paged.
+- **The slot table in 32-bit words**: an entry is two words, the node and an 8-bit stamp in the first, so a probe
+  reads and compares one word (it was a 64-bit entry with a 16-bit stamp, two words read and four compared on the
+  LX7). The home table is wiped every 255 beams (32 KB of internal RAM), the wide table has its own stamp and is wiped
+  every 255 wide beams. The checks a probe made on the way (which table, whose stamp) are made once a beam.
+- **The first round of skips copies one position in seven**: lyk copies the root's candidates and the whole beam
+  (808 positions of 20 bytes) and then passes over those with no child to skip into; the same test is made before
+  the copy.
+- **A beam that fits its width goes straight into its list** (two of three): counted first, copied once.
+- **Few enough endings are not weighed** (`keep_ends`): their texts were written out and looked up, then all kept.
+
+| Build (`--profile brain`, backups every 6,000th, best of three runs each, back to back) | This machine per solver stroke, mean / p95 / p99, ms | Instructions a solver stroke (`perf stat`, user) | Model: stroke to answer mean / p50 / p90 / p95 / p99 / max, ms |
+|---|---|---|---|
+| `cd9adea` | 0.736 / 2.604 / 4.023 | 9.14 M | 56.9 / 35.5 / 140.4 / 183.6 / 265.7 / 424 |
+| this branch | **0.628 / 2.175 / 3.387** | **6.91 M** | **50.5 / 31.9 / 122.5 / 160.4 / 232.9 / 368** |
+| `cd9adea`, read ahead for 30 ms | | | 31.9 / 1.0 / 115.0 / 162.0 / 256.3 / 421 |
+| this branch, read ahead for 30 ms | | | 24.1 / 1.0 / 89.1 / 129.1 / 204.6 / 349 |
+
+With a key slipped in 30 % of the runs (every 3,000th, 4,426 solver strokes): 58.0 / 34.9 / 146.4 / 190.6 / 272.5 / 445
+before, 50.8 / 30.9 / 127.1 / 166.0 / 236.7 / 391 now. Instructions fell by 24 %, this machine's time by 15 %: the
+desktop waits for its memory (the trie is 5 MB, its cache half a megabyte), the brain's lists are in RAM with no cache
+in front and its core runs an instruction in a cycle or two, so the chip should follow the instructions more than the
+desktop's clock does. **Not measured on the chip.** The targets (95 % under 40 ms, 99 % under 100 ms) are **not met**
+in the model, by a factor of three to four with the keys' 30 ms, and the chip is slower than the model.
+
+`--profile brain` (`firmware/Cargo.toml`) builds the host tools at the brain's own opt-level 3; the tables above this
+section were run at the workspace's `s`, where `cd9adea` reads 0.766 / 2.669 / 4.241 ms. The instructions:
+`perf stat -e instructions:u` of `brain-bench --host-only --step 6000`, less the same with `--limit 0`, over the two
+passes and 2,185 strokes.
+
+**What held the loop for 174 ms**, and the longest go at 92 ms against budgets of 10, 25 and 30:
+
+- `Session::on_frame` took a go at whatever was being read before it looked at the frame, a stroke read ahead
+  included; the frame then brought that stroke and its first go followed at once: two goes, the link not served
+  between them. Now only an answer that is owed is worked on there; reading ahead is the wait loop's.
+- A go ends only between two steps of the beam. `brain-bench` now prints the stretches of a go with no look at the
+  clock: from its start to the first look 2 ms on average (18 at most), between two looks 5 (20), and **from the last
+  look to the end 13 (27)**: the last step, the stroke's beam settled, what ends there, the readings made into text.
+  One look more, after the walk: out of time there, the walk is kept as one cut short with nothing waiting, and the
+  next go does only the rest. A go is its budget and one stretch, not two (model: the longest go 54 -> 48 ms; the
+  stretches on the chip are longer than the model's, see the 92 ms).
+- The heap's internal RAM is all taken at the start (0 KB free) by design: 232 KB of heap for 222 KB of lists. It is
+  not the stack's: `.stack` is 120,704 bytes of its own between `_bss_end` and `_stack_start` (`xtensa-esp32s3-elf-size
+  -A`); what the heap cannot place in internal RAM goes to the PSRAM.
+
+**The link**: the F723's brain task woke for a new stroke at its next millisecond tick; the scan now signals it
+(`TO_BRAIN`, `app/src/steno.rs`) when it leaves a stroke or a first key up to send: half a millisecond sooner on
+average, for the stroke and for the reading ahead. Built, not run on the board.
+
+**Looked at and left as they are:**
+
+- **Going on from the stroke before** is there already: a run's beams are kept stroke by stroke (`Progress`, four
+  runs, `Model::advance`) and a run one stroke longer reads one stroke; a walk cut short is gone on with; readings are
+  remembered by run. The 24 steps are the new stroke's alone.
+- **The memory's clocks**: the caches are at esp-hal's largest (32 KB of code, 64 KB of data, 8 ways). The flash runs
+  at 80 MHz. The PSRAM runs at esp-hal's default of 40 MHz; 80 MHz is in `PsramConfig` (`ram_frequency`), but esp-hal
+  1.2.3 sets the octal PSRAM's clock without the timing tuning ESP-IDF does for 80 MHz (`psram/esp32s3.rs`: "this is
+  unsupported for now"), and the trie's copy lives there: a bit read wrong is a word typed wrong. Not changed. What
+  it could give is half of the PSRAM lines' share, about 5 % of a stroke.
+- **The second core**: not done. The whole solver on core 1 keeps the link served but answers no sooner (0.3 ms of a
+  38.6 ms stroke is between goes). Sooner needs the beam on both: the calls of a stroke's walk that wait side by side
+  are independent and put out in a fixed order, so two cores can take them and the result stays lyk's; each core then
+  needs its own slot table and lists (about 110 KB more of internal RAM: the stack has it to give) and the engine
+  around the solver must not be touched from the second. At best the heavy strokes in half. It can be checked for
+  equal answers on the host with two threads, but not for its timing or its stack without the chip.
+- **keymux answering** (`SOLVER_OFFLOAD`): not done; keymux has no handler. With one, a solver stroke is a round
+  trip of the link and USB.
+- **Reading ahead from the chord's last key down** instead of its first key up would give the solver the time the
+  chord is held (tens of ms) on top of the 30: the largest gain in sight for the board alone, and a change to what
+  the keyboard chip tells the brain. Not done.
+
 ## Flash and address space
 
 | Image | Size |
