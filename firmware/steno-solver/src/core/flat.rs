@@ -136,7 +136,8 @@ pub fn pin_plan(pages: &dyn Pages, budget: u32) -> Vec<(u32, u32)> {
         return Vec::new();
     }
     pages.read(0, &mut head);
-    if &head[..4] != FLAT_MAGIC {
+    // An image of another format has other sections (and does not open): nothing of it is mapped or copied
+    if &head[..4] != FLAT_MAGIC || u32_at(&head, 4) != FLAT_VERSION {
         return Vec::new();
     }
     let mut left = budget;
