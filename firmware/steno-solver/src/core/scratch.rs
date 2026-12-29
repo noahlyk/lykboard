@@ -164,10 +164,18 @@ impl Scratch {
     /// as keys ([`Model::answer_in`]); the next call goes on from there, so no work is lost.
     pub fn set_deadline(&mut self, deadline: Option<Deadline>) {
         self.deadline = deadline;
+        self.budget = None;
         self.expired = false;
         if let Some(names) = self.names.as_mut() {
             names.expired = false;
         }
+    }
+
+    /// [`Self::set_deadline`] for a deadline `budget` after the next runs' first look at the clock `now`, which is at
+    /// their second step: a run answered from remembered readings, or read in one step, never looks at the clock.
+    pub fn set_budget(&mut self, budget: Option<(fn() -> u64, u64)>) {
+        self.set_deadline(None);
+        self.budget = budget;
     }
 
     /// Remember the readings of up to `runs` runs read in full (0: remember none): a run asked again (the same word
@@ -223,7 +231,13 @@ impl Scratch {
             }
             *left -= 1;
         }
-        if let Some(d) = self.deadline
+        // The first look at the clock of a budget starts it
+        if let Some((now, budget)) = self.budget.take() {
+            self.deadline = Some(Deadline {
+                now,
+                until: now().saturating_add(budget),
+            });
+        } else if let Some(d) = self.deadline
             && (d.now)() >= d.until
         {
             self.expired = true;
@@ -234,7 +248,9 @@ impl Scratch {
     /// The names model's working memory, sharing this one's deadline.
     pub(super) fn names_scratch(&mut self) -> &mut Self {
         let (deadline, budget, expired) = (self.deadline, self.step_budget, self.expired);
+        let clock = self.budget;
         let names = self.names.get_or_insert_with(|| Box::new(Self::new(0)));
+        names.budget = clock;
         names.deadline = deadline;
         names.step_budget = budget;
         names.expired = expired;

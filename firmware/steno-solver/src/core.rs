@@ -536,6 +536,8 @@ pub struct Scratch {
     stroke_at: u32,
     /// The hard deadline ([`Deadline`]) and the step budget of the run being read, and whether either ran out
     deadline: Option<Deadline>,
+    /// (board) A deadline still to start: a clock and how long after its first look ([`Scratch::set_budget`])
+    budget: Option<(fn() -> u64, u64)>,
     step_budget: Option<u64>,
     expired: bool,
     /// How many strokes of the run last read were read ([`Model::solve_locked`]): all of them but when out of time
@@ -544,6 +546,52 @@ pub struct Scratch {
     names: Option<Box<Scratch>>,
     /// (board) Readings remembered by run ([`Scratch::remember_readings`])
     memo: Option<Box<scratch::Memo>>,
+    /// (board) The walk of a stroke the deadline cut short, to go on from ([`Model::walk`])
+    partial: Option<Box<Partial>>,
+}
+
+/// (Board) A call of lyk's recursive walk that is waiting: the readings `at..hi` of the stroke's still to go
+/// through, `depth` tokens in, from `states`.
+struct Frame {
+    at: usize,
+    hi: usize,
+    depth: usize,
+    states: Vec<St>,
+}
+
+/// (Board) A stroke's walk the deadline cut short ([`Model::walk`]): which stroke of which run (and lock and beam
+/// width) it reads, the calls waiting, what it has put out so far, and what was worked out before it began (a
+/// stroke of many keys has readings that take as long to list as a few steps do). It goes on only for that same
+/// question: the beam before the stroke is then the same one.
+struct Partial {
+    run: Vec<u32>,
+    stroke: usize,
+    locked: Option<String>,
+    beam: usize,
+    /// The stroke's readings, and the exact pieces ending with it (their arena entries, and where they arrive)
+    alts: Vec<StrokeReading>,
+    pieces: Vec<(u32, Piece)>,
+    arrived: Vec<St>,
+    stack: Vec<Frame>,
+    out: Vec<St>,
+    folded: Vec<St>,
+}
+
+impl Partial {
+    fn fits(
+        &self,
+        run: &[u32],
+        stroke: usize,
+        locked: Option<&str>,
+        beam: usize,
+        trace: bool,
+    ) -> bool {
+        !trace
+            && self.stroke == stroke
+            && self.beam == beam
+            && self.run == run
+            && self.locked.as_deref() == locked
+    }
 }
 
 /// (board) A reading remembered ([`Model::contenders`]): its text, own cost, kind and word id, as the ranking
@@ -560,6 +608,9 @@ pub(crate) struct Cand {
 #[derive(Default, Clone)]
 struct Progress {
     run: Vec<u32>,
+    /// (Board) The stroke after `run` in the run it was read for, when the deadline cut that one short: the same
+    /// run asked again goes on without reading `run`'s last stroke again ([`Model::advance`])
+    peek: Option<u32>,
     /// The text locked in ahead of the run (a lone `+`), which the run adds to
     locked: Option<String>,
     /// `before[i]`: the beam before stroke `i` (so `before[run.len()]` is the end)
@@ -578,11 +629,13 @@ impl Scratch {
             slots: SlotMap::new(nodes),
             generation: 0,
             deadline: None,
+            budget: None,
             step_budget: None,
             expired: false,
             done: 0,
             names: None,
             memo: None,
+            partial: None,
             best: u32::MAX,
             beam: Vec::new(),
             roots: Vec::new(),
@@ -608,7 +661,7 @@ impl Scratch {
     fn begin(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         // (Board) The slots hold sixteen bits of it, never 0
-        if self.generation & 0xFFFF == 0 {
+        if self.generation.trailing_zeros() >= 16 {
             self.slots.reset();
             self.generation = self.generation.wrapping_add(1);
         }
@@ -1841,10 +1894,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
     }
 
     fn step(&self, sc: &mut Scratch, arena: &[(u32, Piece)], states: &[St], tok: Tok) -> Vec<St> {
-        // Out of time: nothing goes on, and `advance` drops the stroke being read
-        if sc.out_of_time() {
-            return Vec::new();
-        }
+        // (Board) Whether there is time left is the walk's question, before it calls this
         sc.begin_beam();
         let table = self.consonant_table(tok);
         let mut seen = None;
@@ -1895,24 +1945,32 @@ impl<'a, S: Store<'a>> Model<'a, S> {
 
     /// Push `states` through every reading of a stroke at once: readings that share a first few
     /// tokens share the work of matching them.
-    #[allow(clippy::too_many_arguments)]
+    ///
+    /// (Board) lyk's walk calls itself for each group of readings that go on with the same token; here the calls
+    /// waiting are a list (`stack`), each with the readings it covers (`lo..hi` of `alts`), how many tokens deep it
+    /// is and the positions it starts from, so a walk the deadline cuts short stops between two steps with
+    /// everything it has done kept ([`Partial`]) and goes on from there when the same run is asked again. The
+    /// order of the steps, and of what they put in `out` and `sc.folded`, is the recursion's.
     fn walk(
         &self,
         sc: &mut Scratch,
         arena: &[(u32, Piece)],
         alts: &[(Vec<Tok>, u32)],
-        base: usize,
-        depth: usize,
-        states: &[St],
+        stack: &mut Vec<Frame>,
         out: &mut Vec<St>,
+        mut resumed: bool,
     ) {
-        let mut i = 0;
-        while i < alts.len() {
+        while let Some(top) = stack.last_mut() {
+            let (i, depth) = (top.at, top.depth);
+            if i >= top.hi {
+                stack.pop();
+                continue;
+            }
             if alts[i].0.len() == depth {
                 let cost = alts[i].1;
                 if sc.trace {
-                    for s in states {
-                        sc.trail.push((s.trail, sc.stroke_at, (base + i) as u32));
+                    for s in &top.states {
+                        sc.trail.push((s.trail, sc.stroke_at, i as u32));
                         out.push(St {
                             cost: s.cost + cost,
                             trail: (sc.trail.len() - 1) as u32,
@@ -1920,26 +1978,25 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                         });
                     }
                 } else {
-                    out.extend(states.iter().map(|s| St {
+                    out.extend(top.states.iter().map(|s| St {
                         cost: s.cost + cost,
                         ..*s
                     }));
                 }
-                i += 1;
+                top.at = i + 1;
                 continue;
             }
             let tok = alts[i].0[depth];
             let mut j = i;
-            while j < alts.len() && alts[j].0.len() > depth && alts[j].0[depth] == tok {
+            while j < top.hi && alts[j].0.len() > depth && alts[j].0[depth] == tok {
                 j += 1;
             }
             if tok == FOLD {
                 // The stroke's sounds before a folded plural: the words that end here take it
                 for (k, alt) in alts[i..j].iter().enumerate() {
-                    for s in states {
+                    for s in &top.states {
                         let trail = if sc.trace {
-                            sc.trail
-                                .push((s.trail, sc.stroke_at, (base + i + k) as u32));
+                            sc.trail.push((s.trail, sc.stroke_at, (i + k) as u32));
                             (sc.trail.len() - 1) as u32
                         } else {
                             s.trail
@@ -1951,14 +2008,24 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                         });
                     }
                 }
-                i = j;
+                top.at = j;
                 continue;
             }
-            let next = self.step(sc, arena, states, tok);
-            if !next.is_empty() {
-                self.walk(sc, arena, &alts[i..j], base + i, depth + 1, &next, out);
+            // Out of time: the walk stops here, before this step, and `read_stroke` keeps it to go on from. The
+            // first step of a walk gone on with is taken whatever the clock says, so every call gets further
+            if !core::mem::take(&mut resumed) && sc.out_of_time() {
+                return;
             }
-            i = j;
+            let next = self.step(sc, arena, &top.states, tok);
+            top.at = j;
+            if !next.is_empty() {
+                stack.push(Frame {
+                    at: i,
+                    hi: j,
+                    depth: depth + 1,
+                    states: next,
+                });
+            }
         }
     }
 
@@ -2246,14 +2313,18 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             None => Progress::default(),
         };
         let same = shared(&p);
+        // (Board) A run cut short by the deadline and asked again: its last stroke read was read with this same
+        // stroke after it, so it stands (reading it again would also drop the walk kept for the stroke after it)
+        let stands = same == p.run.len() && p.peek.is_some() && p.peek == run.get(same).copied();
         // The last stroke both share is read again only when it may start a hard two-stroke
         // suffix: that depends on the stroke after it, which has changed
         let from = match same.checked_sub(1) {
             Some(last)
-                if self
-                    .two_suffixes
-                    .iter()
-                    .any(|&(a, _, _, hard)| hard && a == run[last]) =>
+                if !stands
+                    && self
+                        .two_suffixes
+                        .iter()
+                        .any(|&(a, _, _, hard)| hard && a == run[last]) =>
             {
                 last
             }
@@ -2311,6 +2382,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             sc.steps += 1;
         }
         p.run = run[..done].to_vec();
+        p.peek = run.get(done).copied();
         sc.done = done;
         sc.runs.insert(0, p);
         sc.runs.truncate(RUNS_KEPT);
@@ -2337,10 +2409,25 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         p.hard.push(hard);
         p.hard_until_at.push(hard_until);
         let states = p.before[i].clone();
+        // (Board) A walk of this very stroke the deadline cut short goes on from where it stopped (one of another
+        // stroke stays kept: it is that stroke's to take), with what was worked out before it: the stroke's
+        // readings and the pieces ending with it
+        let fits = !sc.expired
+            && sc
+                .partial
+                .as_ref()
+                .is_some_and(|part| part.fits(run, i, p.locked.as_deref(), self.beam, sc.trace));
+        let mut partial = if fits { sc.partial.take() } else { None };
         // Exact pieces that end with this stroke, each from the positions that had just finished
         // a piece where it starts
         let mut arrived = Vec::new();
-        self.pieces_ending(run, i, p, &mut arrived);
+        match partial.as_mut() {
+            Some(part) => {
+                p.arena.append(&mut part.pieces);
+                arrived = core::mem::take(&mut part.arrived);
+            }
+            None => self.pieces_ending(run, i, p, &mut arrived),
+        }
         let next = if Self::is_marker(run, i) {
             // A stroke of the star alone is the star ladder's marker (`+*`): it only tells a word
             // from one that sounds the same, so it is used, at a marker's cost, and reads as nothing
@@ -2354,32 +2441,68 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             next.append(&mut arrived);
             next
         } else {
-            // A word's first stroke, unless a locked text came first
-            let (mut alts, kept) = self.readings_kept(run[i], i == 0 && p.locked.is_none());
-            // Only the readings near the stroke's plainest: the rest never win
-            let cheapest = alts.first().map_or(0, |a| a.1);
-            alts.retain(|a| a.1 <= cheapest + self.c.reading_slack);
-            alts.truncate(self.c.max_readings as usize);
-            for k in kept {
-                if !alts.contains(&k) {
-                    alts.push(k);
+            // (Board) Out of time already (an earlier part of the same question ran out): nothing is read, and the
+            // walk kept is left for its own run
+            if sc.expired {
+                return;
+            }
+            let resumed = partial.is_some();
+            let (alts, mut stack, mut next) = if let Some(part) = partial {
+                sc.folded = part.folded;
+                (part.alts, part.stack, part.out)
+            } else {
+                // A word's first stroke, unless a locked text came first
+                let (mut alts, kept) = self.readings_kept(run[i], i == 0 && p.locked.is_none());
+                // Only the readings near the stroke's plainest: the rest never win
+                let cheapest = alts.first().map_or(0, |a| a.1);
+                alts.retain(|a| a.1 <= cheapest + self.c.reading_slack);
+                alts.truncate(self.c.max_readings as usize);
+                for k in kept {
+                    if !alts.contains(&k) {
+                        alts.push(k);
+                    }
                 }
-            }
-            self.add_folds(run[i], &mut alts);
-            alts.sort();
-            if hard {
-                alts.clear();
-            }
-            // Each stroke must match at least one sound of the word it is read into
-            let starting: Vec<St> = states.iter().map(|s| St { used: false, ..*s }).collect();
-            let mut next = Vec::new();
-            sc.folded.clear();
+                self.add_folds(run[i], &mut alts);
+                alts.sort();
+                if hard {
+                    alts.clear();
+                }
+                sc.folded.clear();
+                // Each stroke must match at least one sound of the word it is read into
+                let starting: Vec<St> = states.iter().map(|s| St { used: false, ..*s }).collect();
+                let first = Frame {
+                    at: 0,
+                    hi: alts.len(),
+                    depth: 0,
+                    states: starting,
+                };
+                (alts, alloc::vec![first], Vec::new())
+            };
             if sc.trace {
                 sc.alts.resize(i + 1, Vec::new());
                 sc.alts[i].clone_from(&alts);
                 sc.stroke_at = i as u32;
             }
-            self.walk(sc, &p.arena, &alts, 0, 0, &starting, &mut next);
+            self.walk(sc, &p.arena, &alts, &mut stack, &mut next, resumed);
+            if sc.expired {
+                // (Board) Cut short: what the walk has done is kept for the same run asked again (never a traced
+                // walk's: its trail is not kept), and `advance` drops the stroke
+                if !sc.trace {
+                    sc.partial = Some(Box::new(Partial {
+                        run: run.to_vec(),
+                        stroke: i,
+                        locked: p.locked.clone(),
+                        beam: self.beam,
+                        alts,
+                        pieces: p.arena.split_off(p.arena_at[i]),
+                        arrived,
+                        stack,
+                        out: next,
+                        folded: core::mem::take(&mut sc.folded),
+                    }));
+                }
+                return;
+            }
             if self.c.must_use > 0 {
                 next.retain(|s| s.used);
             }

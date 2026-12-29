@@ -81,6 +81,7 @@ fn main() {
     let mut windows: Vec<usize> = Vec::new();
     let mut sections = false;
     let mut dcache_sim = false;
+    let mut slices = false;
     let mut pin_mb = 0u32;
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -96,6 +97,7 @@ fn main() {
             "--compare" => compare = true,
             "--sections" => sections = true,
             "--dcache" => dcache_sim = true,
+            "--slices" => slices = true,
             "--pin" => pin_mb = args.next().and_then(|v| v.parse().ok()).unwrap_or(0),
             "--window" => {
                 windows = args
@@ -227,6 +229,9 @@ fn main() {
         }
         if sections {
             section_reads(image.bytes(), beam, &sample);
+        }
+        if slices {
+            sliced(&model, &sample);
         }
         if dcache_sim {
             for line in [32, 64] {
@@ -591,5 +596,41 @@ fn dcache(image: &[u8], beam: usize, line: u32, sample: &[(String, String, Vec<u
     println!(
         "    lines fetched per stroke by section: {}",
         top.join(", ")
+    );
+}
+
+/// Every run asked stroke by stroke with a few steps a call (1 to 8, by the call's number), again and again until
+/// its reading is not cut short, as the brain reads a slow stroke in slices: the answers that differ from reading
+/// the run in one go (must be 0), and how many calls a stroke took.
+fn sliced(model: &Model<'_>, sample: &[(String, String, Vec<u32>)]) {
+    let (mut differ, mut calls, mut strokes, mut most) = (0usize, 0u64, 0u64, 0u64);
+    let mut n = 0u64;
+    for (outline, _, _) in sample {
+        let (mut sc, mut whole) = (model.scratch(), model.scratch());
+        let parts: Vec<&str> = outline.split('/').collect();
+        for k in 1..=parts.len() {
+            let so_far = parts[..k].join("/");
+            let want = model.answer_with(&mut whole, &so_far);
+            let mut took = 0u64;
+            let got = loop {
+                n = n
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                sc.set_step_budget(Some(1 + (n >> 61)));
+                let got = model.answer_with(&mut sc, &so_far);
+                took += 1;
+                if !sc.expired() || took > 1_000_000 {
+                    break got;
+                }
+            };
+            differ += usize::from(got != want);
+            calls += took;
+            most = most.max(took);
+            strokes += 1;
+        }
+    }
+    println!(
+        "  in slices of 1-8 steps: {differ} answers differ from one go; {:.1} calls a stroke, {most} at most",
+        calls as f64 / strokes.max(1) as f64
     );
 }

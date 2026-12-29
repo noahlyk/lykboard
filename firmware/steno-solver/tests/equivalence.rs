@@ -132,6 +132,62 @@ fn a_deadline_gives_the_best_so_far_and_the_next_call_goes_on() {
     assert_ne!(read_back, "");
 }
 
+/// A run asked again after the deadline cut its reading short goes on inside the stroke it was cut in, not from that
+/// stroke's start: asked over and over with a step or none at a time (a stroke takes tens of steps: read from its
+/// start each time it would never end), every run comes to the answer of reading it in one go.
+#[test]
+#[ignore = "needs LYK_SOLVER_BLOB"]
+fn a_walk_cut_short_goes_on_where_it_stopped() {
+    let m = model();
+    for outline in [
+        "KOPL/+PU/+TER",
+        "TKE/+TER/+PHU/+TPHEUFPL",
+        "STOP/+OEFRZ",
+        "#KOM/+A/+-N/+-K/+HE",
+        "HAP/+PEU/+-PBS",
+        "STW-EU",
+    ] {
+        let full = answer(outline);
+        for budget in [0, 1, 2, 3, 7] {
+            let mut sc = m.scratch();
+            let (mut asked, mut got) = (0, None);
+            while asked < 100_000 {
+                sc.set_step_budget(Some(budget));
+                got = m.answer_with(&mut sc, outline);
+                asked += 1;
+                if !sc.expired() {
+                    break;
+                }
+            }
+            assert!(
+                !sc.expired(),
+                "{outline}: never read with {budget} steps a call"
+            );
+            // A run read as sounds takes many calls (one read whole from a known outline takes none of the steps)
+            if outline.starts_with("KOPL") || outline.starts_with("TKE") {
+                assert!(
+                    asked > 3,
+                    "{outline}: read in {asked} calls of {budget} steps"
+                );
+            }
+            assert_eq!(got, full, "{outline}, {budget} steps a call");
+            // Another run asked in between takes the place of the walk kept: the first is read from its
+            // stroke's start again, to the same answer
+            let mut sc = m.scratch();
+            sc.set_step_budget(Some(budget + 2));
+            let _ = m.answer_with(&mut sc, outline);
+            sc.set_step_budget(Some(1));
+            let _ = m.answer_with(&mut sc, "PWAUL/+-G");
+            sc.set_step_budget(None);
+            assert_eq!(
+                m.answer_with(&mut sc, outline),
+                full,
+                "{outline} after another run"
+            );
+        }
+    }
+}
+
 /// The one float in the decoder: a word's rarity from its rank. `libm` (the brain's) must round as `std` (lyk's
 /// native) does for every rank a blob can hold (lyk ranks words by web frequency, up to a few million).
 #[test]
