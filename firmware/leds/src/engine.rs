@@ -31,6 +31,12 @@
 //! In the steno slot the base (1) is [`crate::steno_look`]: only the steno keys lit, in keymux's overlay colours, the
 //! stroke being built at their full level (keys that are not steno keys stay dark, without glow or modifier white).
 //!
+//! **Base and effects.** The brightness setting drives two levels (`config::Curve`): the **base** (the resting look:
+//! the profile colour, the steno idle tints, the ambient modes) and the **effects** (everything else: glow, pressed
+//! and modifier keys, the stroke, layer hints, Caps, calibration and update blinks, the meter, alerts, the rescue
+//! light). The base's full level is the brightest the current cap allows for the resting look, the effects' is full,
+//! and the cap scales the base before it scales an effect ([`power::split16`]).
+//!
 //! The rescue light ([`Inputs::rescue`], Fn tapped twice and held) powers the LEDs at no less than
 //! [`RESCUE_BRIGHTNESS`] whatever the settings and the idle limit say, and replaces 1 (and the depth view) with: the
 //! keys that do something on the layer in their usual colours, the LED keys ([`Inputs::led_keys`]) white, the rest
@@ -311,8 +317,12 @@ struct Ctx {
     now: u32,
     decay: u16,
     /// Brightness including the fade, in 1/256 steps (0 ..= 255 * 256; `gamma::scale_lit`).
-    k: u16,
+    /// The base's level, the effects', and the overlays' (1/256 brightness steps, fade applied).
+    k_base: u16,
+    k_fx: u16,
     k_overlay: u16,
+    /// The effects' level before the fade (the update indicator).
+    fx: u32,
     /// Calibration needed: time since the indicator started (`Engine::cal_since`).
     cal_t: Option<u32>,
 }
@@ -351,21 +361,25 @@ pub struct Engine {
     /// The brightness the frames show, in 1/256 steps: it glides to the setting ([`GLIDE_MS`]).
     shown: u32,
     shown_set: bool,
-    /// Cap applied to the last frame (256 = none), for status.
+    /// Cap applied to the last frame's base (256 = none), for status.
     pub last_limit: u32,
     pub last_ma: u32,
     /// The worst-case burst of the last frame as it goes out (`power::Counts::burst_nc`), nanocoulombs.
     pub last_burst_nc: u32,
-    /// The brightest setting (`LedConfig::brightness`) the current cap allows for the look on the board, from the last
-    /// plain frame (`LedConfig::MAX_BRIGHTNESS` when the cap does not rule below it): the top of the LED knob.
-    pub top: u8,
+    /// The level (1/256 brightness steps) at which the resting look reaches the current cap, from the last plain
+    /// frame: the base curve's full.
+    pub base_top: u16,
+    /// What of each LED of the last frame is the resting look (the rest is effects): what the cap scales first.
+    pub base: Frame16,
     /// The drive current the meter's keys may take, from the last frame (`knob_ui`): what the cap leaves over the
     /// rest of the look, at least what the look drew on that row. Microamps.
     meter_room: Option<u32>,
-    /// The look of this frame before the knob's meter and the update indicator: all of it, and the meter's row.
+    /// The look of this frame before the knob's meter and the update indicator (all of it, and the meter's row), and
+    /// its resting colours (no press, layer or hint).
     look: power::LookLoad,
     look_row: power::LookLoad,
-    /// This frame is the look itself (no alert, test, depth view, rescue light, calibration, fade): its top counts.
+    look_base: power::LookLoad,
+    /// This frame is the look itself (no alert, test, depth view, rescue light, calibration): its base top counts.
     look_plain: bool,
     row_mask: Mask,
     /// The burst, not the average, set the last frame's scaling.
@@ -435,8 +449,10 @@ impl Engine {
                 editing: false,
                 now: 0,
                 decay: 1,
-                k: 0,
+                k_base: 0,
+                k_fx: 0,
                 k_overlay: 0,
+                fx: 0,
                 cal_t: None,
             },
             shown: 0,
@@ -445,7 +461,8 @@ impl Engine {
             last_ma: 0,
             last_burst_nc: 0,
             last_burst_limited: false,
-            top: LedConfig::MAX_BRIGHTNESS,
+            base_top: Rgb16::MAX,
+            base: Frame16::BLACK,
             meter_room: None,
             look: power::LookLoad {
                 leds: 0,
@@ -454,6 +471,12 @@ impl Engine {
                 linear: 0,
             },
             look_row: power::LookLoad {
+                leds: 0,
+                units: 0,
+                lit: 0,
+                linear: 0,
+            },
+            look_base: power::LookLoad {
                 leds: 0,
                 units: 0,
                 lit: 0,
@@ -598,23 +621,44 @@ impl Engine {
         // at once. A switched-off board counts as dark.
         let (shown, level) = if rescue {
             let set = if cfg.enabled { self.shown } else { 0 };
-            (set.max(u32::from(RESCUE_BRIGHTNESS) << 8), 1000)
+            (set, 1000)
         } else {
             (self.shown, self.level)
         };
+        let effect = cfg.effect_curve.apply(
+            shown,
+            u32::from(LedConfig::EFFECT_FLOOR) << 8,
+            u32::from(Rgb16::MAX),
+        );
+        let base = cfg
+            .base_curve
+            .apply(
+                shown,
+                u32::from(LedConfig::BASE_FLOOR) << 8,
+                u32::from(self.base_top),
+            )
+            .min(effect);
+        let effect = if rescue {
+            effect.max(u32::from(RESCUE_BRIGHTNESS) << 8)
+        } else {
+            effect
+        };
         self.knob_ui
-            .begin(cfg, now, self.shown, level, self.top, self.meter_room);
+            .begin(cfg, now, self.shown, effect, level, self.meter_room);
         self.look = power::LookLoad::default();
         self.look_row = power::LookLoad::default();
+        self.look_base = power::LookLoad::default();
         self.row_mask = self.knob_ui.row_mask();
-        self.look_plain = !special && !rescue && level >= 1000;
+        self.look_plain = !special && !rescue;
         let k = |b: u32| (b * level / 1000) as u16;
         self.ctx = Ctx {
             editing,
             now,
             decay: (dt * 1000 / TAIL_MS).max(u32::from(dt > 0)) as u16,
-            k: k(shown),
-            k_overlay: k(shown.max(u32::from(OVERLAY_MIN_BRIGHTNESS) << 8)),
+            k_base: k(base),
+            k_fx: k(effect),
+            k_overlay: k(effect.max(u32::from(OVERLAY_MIN_BRIGHTNESS) << 8)),
+            fx: effect,
             cal_t: self.cal_since.map(|s| now.wrapping_sub(s)),
         };
         Plan {
@@ -670,108 +714,121 @@ impl Engine {
                 prev.saturating_sub(ctx.decay)
             };
             self.glow[i] = g;
-            let (c, overlay) = if let Some((p, since)) = self.test {
-                (
-                    test_colour(p, i, inp.count, ctx.now.wrapping_sub(since)),
-                    true,
-                )
+            let drawn = if let Some((p, since)) = self.test {
+                Drawn::overlay(test_colour(p, i, inp.count, ctx.now.wrapping_sub(since)))
             } else if let Some(a) = self.alert_now() {
-                (alert_colour(a, ctx.now), true)
+                Drawn::overlay(alert_colour(a, ctx.now))
             } else if inp.depth_view && !inp.rescue && !matches!(inp.cal, CalState::Running(_)) {
                 // the travel itself (the peak since the last frame, rest noise cut), not the glow's fading tail
-                (
-                    depth_colour((inp.has_depth & bit(i) != 0).then_some(d)),
-                    true,
-                )
+                Drawn::overlay(depth_colour((inp.has_depth & bit(i) != 0).then_some(d)))
             } else {
                 let s = steno.as_ref();
                 led_colour(cfg, inp, &self.ripples, s, i, g, ctx.now, ctx.cal_t)
             };
+            let level = if drawn.overlay {
+                ctx.k_overlay
+            } else {
+                // from the base's level to the effects', by how much of an effect the key shows
+                let (b, f) = (u32::from(ctx.k_base), u32::from(ctx.k_fx));
+                (b + f.saturating_sub(b) * u32::from(drawn.weight) / 255) as u16
+            };
             // gamma and the brightness in one step, the colour as a whole (`gamma::scale_lit`)
-            out.0[i] = crate::gamma::scale_lit16(c, if overlay { ctx.k_overlay } else { ctx.k });
-            // the look itself, before the knob's meter: what the knob's top and the meter's room go by
+            out.0[i] = crate::gamma::scale_lit16(drawn.colour, level);
+            let under = crate::gamma::scale_lit16(drawn.base, ctx.k_base);
+            self.base.0[i] = Rgb16::new(
+                under.r.min(out.0[i].r),
+                under.g.min(out.0[i].g),
+                under.b.min(out.0[i].b),
+            );
+            // the look itself, before the knob's meter: what the meter's room goes by; its resting colours: the base's top
             self.look.add(out.0[i]);
-            self.look.add_colour(c);
             if self.row_mask & bit(i) != 0 {
                 self.look_row.add(out.0[i]);
             }
+            self.look_base.add(Rgb16::from_rgb(drawn.resting));
+            self.look_base.add_colour(drawn.resting);
+            let overlay = drawn.overlay;
             if overlay {
                 self.look_plain = false;
             }
             // the knob's meter and end blink: over the normal look, under alerts, tests, the depth view and a
             // running calibration
             if !overlay && !matches!(inp.cal, CalState::Running(_)) {
-                out.0[i] = self.knob_ui.apply(i, out.0[i]);
+                let under = out.0[i];
+                out.0[i] = self.knob_ui.apply(i, under);
+                if out.0[i] != under {
+                    self.base.0[i] = Rgb16::BLACK;
+                }
             }
             if let Some(since) = self.flash_since
                 && i == self.flash_key as usize
             {
-                out.0[i] = flash_colour(self.shown, ctx.now.wrapping_sub(since));
+                out.0[i] = flash_colour(ctx.fx, ctx.now.wrapping_sub(since));
+                self.base.0[i] = Rgb16::BLACK;
             }
         }
     }
 
     /// The current cap on the finished frame in 1/256 counts, so that every dithered frame of it stays under the cap
-    /// (`power::factor16`). Returns the estimated current of the brightest dithered frame in mA. (The firmware does the
-    /// same in slices: `power::range_load`, [`Self::cap16`], `power::scale16_range`, [`Self::done`].)
+    /// (`power::split16`: the base gives way first) and its burst under `power::BURST_NC`. Returns the estimated current
+    /// of the brightest dithered frame in mA. (The firmware does the same in slices: `power::range_load`,
+    /// [`Self::cap16`], `power::scale_split`, [`Self::burst16`], [`Self::done`].)
     pub fn finish16(&mut self, cfg: &LedConfig, out: &mut Frame16) -> u32 {
         let load = power::range_load(out, 0, NUM_LEDS);
+        let base = power::range_load(&self.base, 0, NUM_LEDS);
+        let k = self.cap16(cfg, load, base);
+        power::scale_split(out, &self.base, 0, NUM_LEDS, k);
         let mut counts = power::Counts::new();
         counts.add16(out, 0, NUM_LEDS);
-        let k = self.cap16(cfg, load, &counts);
+        let k = self.burst16(&counts);
         let after = power::scale16_range(out, 0, NUM_LEDS, k);
         self.done(after.peak_ua())
     }
 
-    /// The factor that keeps every dithered frame of a frame with `load` under the cap and its burst
-    /// (`counts`, `power::Counts::burst_nc`) under `power::BURST_NC` ([`power::FULL`] = none). The status keeps it in
-    /// 256ths; [`Self::last_burst_nc`] and [`Self::last_burst_limited`] say what the burst was and whether it ruled.
-    pub fn cap16(&mut self, cfg: &LedConfig, load: power::Load, counts: &power::Counts) -> u32 {
-        let k_avg = power::factor16(load, u32::from(cfg.cap_ma));
-        let e = counts.burst_nc();
-        let k_burst = power::burst_factor_nc(e);
-        let k = k_avg.min(k_burst);
-        // the burst of the frame as it goes out: it shrinks with the factor (`power::burst_factor`)
-        self.last_burst_nc = if k >= power::FULL {
-            e
-        } else {
-            ((u64::from(e) * u64::from(k)).div_ceil(u64::from(power::FULL)) as u32
-                + power::BURST_SLACK_NC)
-                .min(e)
-        };
-        self.last_burst_limited = k_burst < k_avg;
-        self.last_limit = k >> 8;
+    /// The factors that keep every dithered frame of a frame with `load`, `base` of it the resting look, under the cap.
+    pub fn cap16(&mut self, cfg: &LedConfig, load: power::Load, base: power::Load) -> power::Split {
+        let k = power::split16(load, base, u32::from(cfg.cap_ma));
+        self.last_limit = k.base.min(k.effect) >> 8;
         self.knob_room(cfg);
         k
     }
 
-    /// The LED knob's top and the meter's room, from this frame's look (`render16`'s).
+    /// The factor that keeps the burst of the frame scaled by [`Self::cap16`]'s (its `counts`) under
+    /// `power::BURST_NC` ([`power::FULL`] = none). The status' limit takes it in; [`Self::last_burst_nc`] and
+    /// [`Self::last_burst_limited`] say what the burst was and whether it scaled.
+    pub fn burst16(&mut self, counts: &power::Counts) -> u32 {
+        let e = counts.burst_nc();
+        let k = power::burst_factor_nc(e);
+        // the burst of the frame as it goes out: it shrinks with the factor (`power::burst_factor`)
+        self.last_burst_nc = if k >= power::FULL {
+            e
+        } else {
+            self.last_limit = ((u64::from(self.last_limit) * u64::from(k)) >> 16) as u32;
+            ((u64::from(e) * u64::from(k)).div_ceil(u64::from(power::FULL)) as u32
+                + power::BURST_SLACK_NC)
+                .min(e)
+        };
+        self.last_burst_limited = k < power::FULL;
+        k
+    }
+
+    /// The meter's room and the base's top, from this frame's look (`render16`'s).
     fn knob_room(&mut self, cfg: &LedConfig) {
         let cap_ua = u32::from(cfg.cap_ma).min(power::MAX_TOTAL_MA) * 1000;
         if self.look.leds == 0 {
             return;
         }
-        // the meter replaces the look on its row: it may take what the cap leaves over the rest, and at least what the
-        // look drew there
+        // the meter replaces the look on its row: it may take what the cap leaves over the rest, and half the drive
+        // current at least (the base gives way to it)
         let rest = self.look.upper_ua() - self.look_row.upper_ua();
-        let row_drive = self.look_row.upper_ua() - self.look_row.leds * power::QUIESCENT_UA;
-        let room = cap_ua.saturating_sub(rest + self.look_row.leds * power::QUIESCENT_UA);
-        self.meter_room = Some(room.max(row_drive));
-        if !self.look_plain {
-            return;
+        let row_quiescent = self.look_row.leds * power::QUIESCENT_UA;
+        let room = cap_ua.saturating_sub(rest + row_quiescent);
+        let half = cap_ua.saturating_sub(self.look.leds * power::QUIESCENT_UA) / 2;
+        self.meter_room = Some(room.max(half));
+        if self.look_plain {
+            self.base_top =
+                power::top_level(self.look_base, u32::from(cfg.cap_ma)).unwrap_or(Rgb16::MAX);
         }
-        let top = power::top_level(self.look, u32::from(cfg.cap_ma)).map_or(
-            LedConfig::MAX_BRIGHTNESS,
-            |l| {
-                let t = l >> 8;
-                if t > u16::from(LedConfig::MAX_BRIGHTNESS) {
-                    LedConfig::MAX_BRIGHTNESS
-                } else {
-                    t as u8
-                }
-            },
-        );
-        self.top = top.max(LedConfig::MIN_BRIGHTNESS);
     }
 
     /// The current cap on an 8-bit frame ([`Self::render`]'s). Returns the estimated current in mA after the cap.
@@ -810,12 +867,12 @@ impl Engine {
 
 /// The update indicator `t` ms after it started: [`FLASH_COLOUR`] for the first half of every [`FLASH_PERIOD_MS`],
 /// black for the second, at the alert brightness at least and without the idle fade.
-const fn flash_colour(shown: u32, t: u32) -> Rgb16 {
+const fn flash_colour(effect: u32, t: u32) -> Rgb16 {
     if t % FLASH_PERIOD_MS >= FLASH_PERIOD_MS / 2 {
         return Rgb16::BLACK;
     }
     let min = (OVERLAY_MIN_BRIGHTNESS as u32) << 8;
-    let level = if shown > min { shown } else { min };
+    let level = if effect > min { effect } else { min };
     crate::gamma::scale_lit16(FLASH_COLOUR, level as u16)
 }
 
@@ -912,8 +969,34 @@ pub const fn cal_pulse(t: u32) -> u8 {
     (x * x / 255) as u8
 }
 
+/// One LED before brightness.
+struct Drawn {
+    /// What shows.
+    colour: Rgb,
+    /// What of it is the resting look (black: the key is all effect).
+    base: Rgb,
+    /// How much of an effect it is (0: the base's level, 255: the effects').
+    weight: u8,
+    /// Drawn at the overlay brightness floor.
+    overlay: bool,
+    /// The mode's colour here with nothing pressed, held or blinking: what the base's top goes by.
+    resting: Rgb,
+}
+
+impl Drawn {
+    const fn overlay(colour: Rgb) -> Self {
+        Self {
+            colour,
+            base: Rgb::BLACK,
+            weight: 255,
+            overlay: true,
+            resting: Rgb::BLACK,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-/// One LED's colour before brightness. Second value: drawn at the overlay brightness floor.
+/// One LED's colour before brightness.
 fn led_colour(
     cfg: &LedConfig,
     inp: &Inputs,
@@ -923,7 +1006,7 @@ fn led_colour(
     glow: u16,
     now: u32,
     cal_t: Option<u32>,
-) -> (Rgb, bool) {
+) -> Drawn {
     let col = cfg.colors[usize::from(inp.slot).min(SLOTS - 1)];
     let b = bit(i);
     let mut base = match cfg.mode {
@@ -937,19 +1020,33 @@ fn led_colour(
     if inp.slot == 2 && inp.brain == Brain::Down {
         base = col.scale(40 + (u32::from(breath(now)) * 180 / 255) as u8);
     }
+    // the resting colour, steady (a breath at its top), for the base's top
+    let mut resting = match cfg.mode {
+        Mode::Breathe => col.scale(170),
+        Mode::Ripple => fx::pastel(fx::wave_hue(inp.pos[i], now), RIPPLE_BASE),
+        _ => base,
+    };
+    if inp.slot == 2 && inp.brain == Brain::Down {
+        resting = col.scale(220);
+    }
     // the steno look replaces the base; on its base layer also the glow and the modifier white
     let stroking = steno.filter(|_| inp.layer == Layer::Base);
     if let Some(s) = steno {
         let breathing = (inp.brain == Brain::Down).then(|| breath(now));
         base = s.rest(b, breathing);
+        resting = s.rest(b, None);
     }
     let glow = if stroking.is_some() { 0 } else { glow };
     let mut hot = col.mix(Rgb::WHITE, 128);
+    // the whole key is an effect (a hint, a layer's key, the rescue light, Caps)
+    let mut lifted = inp.rescue;
     if inp.rescue && inp.led_keys & b != 0 {
         base = RESCUE_LED_KEY;
         hot = RESCUE_LED_KEY;
+        lifted = true;
     } else if inp.layer != Layer::Base {
         let lc = inp.layer.color();
+        lifted |= inp.layer_keys & b != 0;
         base = if inp.layer_keys & b != 0 {
             // a special key is a little brighter than the plain layer keys
             inp.hints
@@ -964,13 +1061,18 @@ fn led_colour(
     }
     if inp.caps & b != 0 {
         base = AMBER.scale(200);
+        lifted = true;
     }
     let look = match cal_t {
         Some(t) if inp.cal == CalState::Needed && inp.cal_keys & b != 0 => Some(cal_look(t)),
         _ => None,
     };
+    // what stays when the cap takes the base down
+    let under = if lifted { Rgb::BLACK } else { base };
+    let mut weight = if lifted { 255 } else { 0 };
     if let Some(CalLook::Soft(w)) = look {
         base = base.mix(AMBER.scale(CAL_LEVEL), w);
+        weight = weight.max(w);
     }
     let mut overlay = false;
     match inp.cal {
@@ -984,13 +1086,17 @@ fn led_colour(
         }
         CalState::Ok | CalState::Needed => {}
     }
-    let mut c = base.add(hot.scale(((u32::from(glow) * 255) / 1000) as u8));
+    let glow = ((u32::from(glow) * 255) / 1000) as u8;
+    weight = weight.max(glow);
+    let mut c = base.add(hot.scale(glow));
     if let Some(s) = stroking {
         if s.chord & b != 0 {
             c = c.mix(s.lit(b), s.weight);
+            weight = weight.max(s.weight);
         }
     } else if inp.mod_keys & b != 0 && inp.pressed & b != 0 {
         c = Rgb::WHITE;
+        weight = 255;
     }
     if let Some(CalLook::Hard(w)) = look
         && w > 0
@@ -998,7 +1104,13 @@ fn led_colour(
         c = c.mix(AMBER, w);
         overlay = true;
     }
-    (c, overlay)
+    Drawn {
+        colour: c,
+        base: if overlay { Rgb::BLACK } else { under },
+        weight,
+        overlay,
+        resting,
+    }
 }
 
 /// The base colour of an ambient mode at `p`, before the brightness (`Wave`, `Aurora`, `Ripple`; black otherwise).

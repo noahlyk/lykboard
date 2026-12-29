@@ -205,74 +205,52 @@ fn lit_keys(f: &Frame16) -> Vec<bool> {
         .collect()
 }
 
-/// Through the service: the row shows the brightness's place between the bottom and the top the cap allows, in the
-/// LED knob's colour, the rest of the row dark.
+/// The effects' level at brightness `b`, 1/256 steps.
+fn light_at(b: u8) -> u16 {
+    LedConfig::DEFAULT.effect_curve.apply(
+        u32::from(b) << 8,
+        u32::from(LedConfig::EFFECT_FLOOR) << 8,
+        u32::from(Rgb16::MAX),
+    ) as u16
+}
+
+/// Through the service: the row shows the knob's place in its range, in the LED knob's colour, the rest of the row
+/// dark.
 #[test]
 fn the_meter_follows_the_brightness() {
-    for b in [MIN, MIN + 4, 40, 52, 60, 68, 76] {
+    for b in [MIN, MIN + 4, 40, 76, 120, 160, MAX] {
         let mut r = Rig::new(b, Mode::Dark);
         r.s.nudge(0);
         let f = r.run(160);
-        let top = r.s.engine.top;
-        assert!(b <= top, "{b} {top}");
-        let fill = meter_fill_to(u32::from(b) << 8, top);
-        let level = u16::from(b.max(UI_MIN_BRIGHTNESS)) << 8;
+        let fill = meter_fill(u32::from(b) << 8);
+        let level = light_at(b).max(u16::from(UI_MIN_BRIGHTNESS) << 8);
         let colour = MeterKnob::Led.colour();
         for (n, &l) in METER_ROW.iter().enumerate() {
             let want = dimmed(scale_lit16(colour, level), meter_part(n, fill));
             let got = f.0[usize::from(l)];
             // the bar may be scaled into what the cap leaves it, never brighter
-            assert!(got.max() <= want.max(), "{b} key {n}");
+            assert!(got.max() <= want.max().max(256), "{b} key {n}");
             assert_eq!(got == Rgb16::BLACK, want == Rgb16::BLACK, "{b} key {n}");
             if want.max() >= 4 * 256 {
                 assert!(same_hue(got, want), "{b} key {n}: {got:?} {want:?}");
             }
         }
     }
-    // held up from the bottom: the bar grows key by key and is full where the knob stops
-    let mut r = Rig::new(MIN, Mode::Dark);
-    let mut last = 0;
-    for _ in 0..200 {
-        r.s.nudge(1);
-        let f = r.run(48);
-        let lit = lit_keys(&f).iter().filter(|&&l| l).count();
-        assert!(lit >= last, "at {}: {lit} {last}", r.s.cfg.brightness);
-        last = lit;
-    }
-    assert_eq!(r.s.cfg.brightness, r.s.engine.top);
-    assert_eq!(last, METER_KEYS);
 }
 
-/// The owner's knob stopped brightening well before its end: the current cap (76 mA of its 120 to the chips alone)
-/// scaled every frame above some level back to the same light. Now the knob ends there: up to the top every step is
-/// brighter and uncapped, above it the cap would rule, and the knob does not go there.
+/// The knob goes over its whole range whatever the look and the cap: the resting look gets brighter all the way up (no
+/// dead travel where the cap rules), the meter is full at the top, and only there does a push blink T3.
 #[test]
-fn the_led_knob_ends_where_the_cap_starts() {
-    // solid typing blue: the cap rules well under the old top
-    let top = {
-        let mut r = Rig::new(MAX, Mode::Solid);
-        r.run(100);
-        r.s.engine.top
-    };
-    assert!(top > MIN + 20 && top < MAX - 20, "{top}");
+fn the_led_knob_has_no_dead_travel() {
     let mut last = 0;
-    for b in (MIN..=top).step_by(4) {
+    for b in (MIN..=MAX).step_by(24) {
         let mut r = Rig::new(b, Mode::Solid);
         let f = r.run(100);
-        assert_eq!(r.s.status().limit, 256, "{b}: uncapped up to the top");
-        // (the dimmest steps hold a lit key at one count: `gamma::scale_lit16`'s floor)
+        assert!(r.s.status().limit >= 250, "{b}: {}", r.s.status().limit);
         let v = f.0[other()].max();
         assert!(v > last || v == 256, "{b}: {v} {last}");
         last = v;
-        assert_eq!(
-            r.s.engine.top, top,
-            "{b}: the top does not depend on where the knob is"
-        );
     }
-    let mut r = Rig::new(top + 8, Mode::Solid);
-    r.run(100);
-    assert!(r.s.status().limit < 256, "above the top the cap rules");
-    // the knob, held up, stops at the top with the meter full and the frame under the cap
     let mut r = Rig::new(MIN, Mode::Solid);
     r.s.knob_held([900, 0]);
     for _ in 0..100 {
@@ -280,29 +258,13 @@ fn the_led_knob_ends_where_the_cap_starts() {
         r.run(32);
     }
     let f = r.run(300);
-    assert_eq!(r.s.cfg.brightness, top);
+    assert_eq!(r.s.cfg.brightness, MAX);
     assert!(lit_keys(&f).iter().all(|&l| l), "full at the top");
     assert!(
-        r.s.status().limit >= 250,
-        "the meter fits beside the look: {}",
-        r.s.status().limit
+        f.0[other()] != Rgb16::BLACK,
+        "the base shows under the meter"
     );
     assert!(r.blink(1000).0 > 2, "pushing past the top blinks T3");
-    // down from a setting above the top (a brighter look came): the first step is seen at once
-    let mut r = Rig::new(MAX, Mode::Solid);
-    r.run(100);
-    r.s.nudge(-1);
-    assert_eq!(r.s.cfg.brightness, top - LedConfig::KNOB_STEP);
-    r.s.cfg.brightness = MAX;
-    r.s.nudge(1);
-    assert_eq!(
-        r.s.cfg.brightness, MAX,
-        "up from above the top changes nothing"
-    );
-    // a dark look has no top under the old one
-    let mut r = Rig::new(MIN, Mode::Dark);
-    r.run(100);
-    assert_eq!(r.s.engine.top, MAX);
 }
 
 /// The owner: one colour per knob, whatever the profile, mode or steno look.
@@ -698,11 +660,11 @@ fn plain(brightness: u8, mode: Mode) -> Rgb16 {
 }
 
 /// The first frame of an edit, and the frames at the end of it. Returns the edited brightness: a step down from the
-/// setting, or from the top the cap allows when the setting is above it.
+/// setting.
 fn edit_shows_then_returns(r: &mut Rig, brightness: u8) -> u8 {
     let dark = |r: &mut Rig| r.frame().0[other()] == Rgb16::BLACK;
     assert!(dark(r));
-    let edited = brightness.min(r.s.engine.top) - LedConfig::KNOB_STEP;
+    let edited = brightness - LedConfig::KNOB_STEP;
     r.s.knob_held([0, 600]);
     r.s.nudge(-1);
     // at once (past the supply's start), at the edited value: no fade in

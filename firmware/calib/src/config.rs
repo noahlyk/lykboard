@@ -25,7 +25,7 @@ use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair, pairs_consistent};
 use steno_common::strokecfg::{MAX_REACH, MIN_REACH};
 use steno_hands::capture::StenoMap;
 use steno_leds::color::Rgb;
-use steno_leds::config::{LedConfig, Mode, SLOTS as LED_SLOTS, Sync};
+use steno_leds::config::{Curve, LedConfig, Mode, SLOTS as LED_SLOTS, Sync};
 
 use crate::brain::Wire;
 use crate::kc;
@@ -141,6 +141,8 @@ pub struct LedCfg {
     pub sync: Option<Sync>,
     pub cap_ma: Option<u16>,
     pub steno_look: Option<bool>,
+    pub base_curve: Option<Curve>,
+    pub effect_curve: Option<Curve>,
     pub colors: Vec<(usize, Rgb)>,
 }
 
@@ -661,6 +663,14 @@ fn parse_leds(n: &Node) -> Result<LedCfg, String> {
                 c.cap_ma = Some(cap.min(steno_leds::power::MAX_TOTAL_MA as u16));
             }
             "steno_look" => c.steno_look = Some(v.as_bool("steno_look")?),
+            "base_curve" | "effect_curve" => {
+                let curve = leds::parse_curve(v.as_str("a curve")?).map_err(|e| err(*line, e))?;
+                if f == "base_curve" {
+                    c.base_curve = Some(curve);
+                } else {
+                    c.effect_curve = Some(curve);
+                }
+            }
             "colors" => {
                 for (k, cv) in v.as_map("colors")? {
                     let i = kc::slot_of(k)? as usize;
@@ -1236,7 +1246,7 @@ pub fn dump<L: ConfigLink>(link: &L) -> Result<String, String> {
             c(
                 &mut s,
                 4,
-                "enabled: master switch. brightness: 24-192 (outside is taken as the nearer end; off is enabled: false). mode: Solid, Reactive, Breathe, Dark. idle_minutes:\nauto-off, 0 = never. sync: Gapped (safe for the sensors) or Free (try it if the LEDs flicker). cap_ma: current cap, at\nmost 120 (more is taken as 120; lower it on a bus-powered hub). steno_look: the steno profile lights only the steno\nkeys and the stroke. colors: one RRGGBB per slot.",
+                "enabled: master switch. brightness: 24-192 (outside is taken as the nearer end; off is enabled: false). mode: Solid, Reactive, Breathe, Dark. idle_minutes:\nauto-off, 0 = never. sync: Gapped (safe for the sensors) or Free (try it if the LEDs flicker). cap_ma: current cap, at\nmost 120 (more is taken as 120; lower it on a bus-powered hub). steno_look: the steno profile lights only the steno\nkeys and the stroke. base_curve, effect_curve: \"AT:LEVEL\" percent, the brightness curves of the resting look and of\nthe effects (LEVEL % of full at AT % of the brightness range). colors: one RRGGBB per slot.",
             );
             s.push_str("    leds: (\n");
             let mn = LED_MODES
@@ -1251,6 +1261,12 @@ pub fn dump<L: ConfigLink>(link: &L) -> Result<String, String> {
                 s,
                 "        enabled: {},\n        brightness: {},\n        mode: {mn},\n        idle_minutes: {},\n        sync: {sn},\n        cap_ma: {},\n        steno_look: {},",
                 cfg.enabled, cfg.brightness, cfg.idle_minutes, cfg.cap_ma, cfg.steno_look
+            );
+            let _ = writeln!(
+                s,
+                "        base_curve: \"{}\",\n        effect_curve: \"{}\",",
+                leds::curve(cfg.base_curve),
+                leds::curve(cfg.effect_curve)
             );
             s.push_str("        colors: {\n");
             for (n, col) in SLOT_NAMES.iter().zip(cfg.colors) {
@@ -1673,6 +1689,17 @@ fn plan_leds<L: ConfigLink>(link: &L, lc: &LedCfg, p: &mut Plan) -> Result<(), S
         mask |= pl::field::STENO_LOOK;
         note("steno_look", have.steno_look.to_string(), v.to_string());
     }
+    let mut curves = false;
+    for (name, new, old) in [
+        ("base_curve", lc.base_curve, &mut want.base_curve),
+        ("effect_curve", lc.effect_curve, &mut want.effect_curve),
+    ] {
+        if let Some(v) = new.filter(|v| v != old) {
+            note(name, leds::curve(*old), leds::curve(v));
+            *old = v;
+            curves = true;
+        }
+    }
     for (i, col) in &lc.colors {
         if *i < LED_SLOTS && have.colors[*i] != *col {
             want.colors[*i] = *col;
@@ -1686,7 +1713,7 @@ fn plan_leds<L: ConfigLink>(link: &L, lc: &LedCfg, p: &mut Plan) -> Result<(), S
         }
     }
     p.lines.extend(lines);
-    if mask != 0 {
+    if mask != 0 || curves {
         p.ops.push(Op::Led(pl::Request::Set {
             mask,
             cfg: want,

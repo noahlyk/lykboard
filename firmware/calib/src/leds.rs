@@ -7,7 +7,7 @@ use std::time::Duration;
 use steno_common::protocol::{REPORT_LEN, Status};
 use steno_common::protocol_led::{LedStatus, Request, TEST_STOP, field, flag};
 use steno_leds::color::Rgb;
-use steno_leds::config::{LedConfig, Mode, SLOTS, Sync};
+use steno_leds::config::{Curve, LedConfig, Mode, SLOTS, Sync};
 use steno_leds::power::MAX_TOTAL_MA;
 
 use crate::brain::Wire;
@@ -19,6 +19,7 @@ leds (the 76 key LEDs; vendor protocol 6 addition):
   leds set [--brightness 24-192] [--mode solid|reactive|breathe|dark|wave|aurora|ripple] [--idle MINUTES (0 = never)]
            [--sync gapped|free] [--cap MA (at most 120)] [--enabled on|off] [--steno-look on|off]
            [--color gaming|typing|steno|raw=RRGGBB ...]
+           [--base-curve AT:LEVEL] [--effect-curve AT:LEVEL]   brightness curves, percent (defaults 50:40, 50:100)
   leds save                      write the settings to flash (one flash write)
   leds defaults                  factory settings into RAM (not saved)
   leds test [walk|colors|stop]   test pattern for 15 s: `walk` moves one white LED along the chain (chain order check),
@@ -27,6 +28,8 @@ leds (the 76 key LEDs; vendor protocol 6 addition):
                                  no calibrated depth (RAM only, never saved, off at power-up)
 steno look (on by default): in the steno profile only the steno keys are lit, dim, and the keys of the stroke being
 built are white; off = the mode, as in the other profiles
+curves: the brightness is the knob's place in its range; the resting look (base) and the effects (pressed keys, stroke,
+hints, meters) each rise from a dim floor to LEVEL % of full at AT % of the range, then to full at the top
 keys: Fn+U / Fn+I brightness down / up, Fn+' next mode, Fn+` LEDs on / off (RAM; `leds save` keeps them);
       `led:depth` toggles the depth view (no key by default; `keymap set`)";
 
@@ -73,8 +76,35 @@ fn parse_sync(v: &str) -> Result<Sync, String> {
         .ok_or_else(|| format!("unknown sync {v:?} (gapped, free)"))
 }
 
+/// `AT:LEVEL`, percent.
+pub fn parse_curve(v: &str) -> Result<Curve, String> {
+    let bad = || format!("curve {v:?}: AT:LEVEL in percent, AT 1-99, LEVEL 0-100 (e.g. 50:40)");
+    let (at, level) = v.split_once(':').ok_or_else(bad)?;
+    let c = Curve {
+        at: at.parse().map_err(|_| bad())?,
+        level: level.parse().map_err(|_| bad())?,
+    };
+    if !(1..=99).contains(&c.at) || c.level > 100 {
+        return Err(bad());
+    }
+    Ok(c)
+}
+
+pub fn curve(c: Curve) -> String {
+    format!("{}:{}", c.at, c.level)
+}
+
+/// A `Set`'s settings before any is filled in: the curves as they are.
+const fn blank() -> LedConfig {
+    LedConfig {
+        base_curve: Curve::KEEP,
+        effect_curve: Curve::KEEP,
+        ..LedConfig::DEFAULT
+    }
+}
+
 fn set_request(mask: u8, f: impl FnOnce(&mut LedConfig), colors: u8) -> Cmd {
-    let mut cfg = LedConfig::DEFAULT;
+    let mut cfg = blank();
     f(&mut cfg);
     Cmd::Set(Request::Set { mask, cfg, colors })
 }
@@ -92,7 +122,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         ["test", "stop"] => Ok(Cmd::Test(TEST_STOP)),
         ["depth", v] => Ok(Cmd::Set(Request::DepthView(parse_bool(v)?))),
         ["set", rest @ ..] => {
-            let mut cfg = LedConfig::DEFAULT;
+            let mut cfg = blank();
             let (mut mask, mut colors) = (0u8, 0u8);
             let mut it = rest.iter();
             while let Some(&flag_) = it.next() {
@@ -158,10 +188,12 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
                         colors |= 1 << i;
                         mask |= field::COLORS;
                     }
+                    "--base-curve" => cfg.base_curve = parse_curve(v)?,
+                    "--effect-curve" => cfg.effect_curve = parse_curve(v)?,
                     other => return Err(format!("leds set: unknown option {other}")),
                 }
             }
-            if mask == 0 {
+            if mask == 0 && cfg.base_curve == Curve::KEEP && cfg.effect_curve == Curve::KEEP {
                 return Err(format!("leds set: nothing to set\n\n{USAGE}"));
             }
             Ok(Cmd::Set(Request::Set { mask, cfg, colors }))
@@ -215,6 +247,12 @@ pub fn describe(s: &LedStatus) -> String {
         c.cap_ma
     );
     let _ = writeln!(o, "steno look {}", if c.steno_look { "on" } else { "off" });
+    let _ = writeln!(
+        o,
+        "curves   base {}  effect {}",
+        curve(c.base_curve),
+        curve(c.effect_curve)
+    );
     o += "colours ";
     for (n, col) in SLOT_NAMES.iter().zip(c.colors) {
         let _ = write!(o, " {n} {}", hex(col));

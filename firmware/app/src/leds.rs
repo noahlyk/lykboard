@@ -451,16 +451,17 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
             sending = false;
             continue;
         }
-        let mut load = Load::default();
+        let (mut load, mut base) = (Load::default(), Load::default());
         for i in 0..SLICES {
-            load = load.add(SVC.lock(|s| {
+            let (l, b) = SVC.lock(|s| {
                 let s = &mut *s.borrow_mut();
                 s.render16(i * SLICE, (i + 1) * SLICE, &mut hi);
                 s.load_slice(&hi, i * SLICE, (i + 1) * SLICE)
-            }));
+            });
+            (load, base) = (load.add(l), base.add(b));
             yield_now().await;
         }
-        let k = SVC.lock(|s| s.borrow_mut().cap16(load));
+        let k = SVC.lock(|s| s.borrow_mut().cap16(load, base));
         let mut after = Load::default();
         for i in 0..SLICES {
             after = after.add(SVC.lock(|s| {
@@ -468,6 +469,18 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
                     .scale16_slice(&mut hi, i * SLICE, (i + 1) * SLICE, k)
             }));
             yield_now().await;
+        }
+        // the burst of what the cap left: rarely over, and then the whole frame is scaled
+        let k = SVC.lock(|s| s.borrow_mut().burst16());
+        if k < steno_leds::power::FULL {
+            after = Load::default();
+            for i in 0..SLICES {
+                after = after.add(SVC.lock(|s| {
+                    s.borrow_mut()
+                        .burst_slice(&mut hi, i * SLICE, (i + 1) * SLICE, k)
+                }));
+                yield_now().await;
+            }
         }
         let (ma, burst_nc, burst_limited, limit) = SVC.lock(|s| {
             let s = &mut *s.borrow_mut();

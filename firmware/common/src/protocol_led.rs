@@ -14,6 +14,7 @@
 //! | 9 | (request: colour slot mask; answer: 0) |
 //! | 10..22 | four RGB colours: gaming, typing, steno, raw |
 //! | 28 | steno look: 0 on, 1 OFF (a firmware or tool from before it sends 0) |
+//! | 29..33 | base curve, effect curve: knee place and level in percent each (`config::Curve`). In a `Set` a knee place of 0 leaves that curve as it is (a tool from before them sends 0); no mask bit |
 //!
 //! `DepthView` (0xC5) byte 1 is 1 (on) or 0 (off); it answers like `Set`.
 //!
@@ -23,7 +24,7 @@
 
 use crate::protocol::{REPORT_LEN, Status};
 use steno_leds::color::Rgb;
-use steno_leds::config::{LedConfig, Mode, SLOTS, Sync};
+use steno_leds::config::{Curve, LedConfig, Mode, SLOTS, Sync};
 use steno_leds::engine::TEST_PATTERNS;
 
 pub mod cmd {
@@ -99,6 +100,12 @@ fn put(cfg: &LedConfig, b: &mut [u8; REPORT_LEN]) {
         b[10 + 3 * i..13 + 3 * i].copy_from_slice(&c.to_bytes());
     }
     b[28] = u8::from(!cfg.steno_look);
+    b[29..33].copy_from_slice(&[
+        cfg.base_curve.at,
+        cfg.base_curve.level,
+        cfg.effect_curve.at,
+        cfg.effect_curve.level,
+    ]);
 }
 
 fn read(b: &[u8; REPORT_LEN]) -> LedConfig {
@@ -110,6 +117,14 @@ fn read(b: &[u8; REPORT_LEN]) -> LedConfig {
     cfg.sync = Sync::from_u8(b[6]).unwrap_or(cfg.sync);
     cfg.cap_ma = u16::from_le_bytes([b[7], b[8]]);
     cfg.steno_look = b[28] == 0;
+    cfg.base_curve = Curve {
+        at: b[29],
+        level: b[30],
+    };
+    cfg.effect_curve = Curve {
+        at: b[31],
+        level: b[32],
+    };
     for (i, c) in cfg.colors.iter_mut().enumerate() {
         *c = Rgb::new(b[10 + 3 * i], b[11 + 3 * i], b[12 + 3 * i]);
     }
@@ -219,6 +234,12 @@ pub fn apply(cfg: &mut LedConfig, mask: u8, new: &LedConfig, colors: u8) {
                 cfg.colors[s] = new.colors[s];
             }
         }
+    }
+    if new.base_curve.at != 0 {
+        cfg.base_curve = new.base_curve;
+    }
+    if new.effect_curve.at != 0 {
+        cfg.effect_curve = new.effect_curve;
     }
     *cfg = cfg.clamped();
 }

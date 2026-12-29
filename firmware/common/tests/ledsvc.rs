@@ -355,6 +355,8 @@ fn a_tap_shorter_than_a_frame_still_lights_the_key() {
     let mut s = LedService::new(LedConfig::DEFAULT);
     s.kb.usb = Usb::Configured;
     s.kb.slot = 1;
+    // low enough that the press does not put the frame over the cap (the neighbour is compared)
+    s.cfg.brightness = 60;
     let mut now = 1000;
     let mut last = Frame::BLACK;
     for _ in 0..60 {
@@ -555,15 +557,23 @@ fn the_sliced_cap_matches_the_one_call_cap_burst_included() {
             let ma_one = a.finish16(&mut one);
             let slice = LED_COUNT.div_ceil(4);
             let mut sliced = Frame16::BLACK;
-            let mut load = Load::default();
+            let (mut load, mut base) = (Load::default(), Load::default());
             for i in 0..4 {
                 b.render16(i * slice, (i + 1) * slice, &mut sliced);
-                load = load.add(b.load_slice(&sliced, i * slice, (i + 1) * slice));
+                let (l, u) = b.load_slice(&sliced, i * slice, (i + 1) * slice);
+                (load, base) = (load.add(l), base.add(u));
             }
-            let k = b.cap16(load);
+            let k = b.cap16(load, base);
             let mut after = Load::default();
             for i in 0..4 {
                 after = after.add(b.scale16_slice(&mut sliced, i * slice, (i + 1) * slice, k));
+            }
+            let k = b.burst16();
+            if k < steno_leds::power::FULL {
+                after = Load::default();
+                for i in 0..4 {
+                    after = after.add(b.burst_slice(&mut sliced, i * slice, (i + 1) * slice, k));
+                }
             }
             let ma_sliced = b.done(after.peak_ua());
             assert_eq!(sliced, one, "{brightness} {mode:?} at {now}");

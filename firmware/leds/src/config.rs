@@ -6,6 +6,70 @@ use crate::power::MAX_TOTAL_MA;
 /// Profile slots with a colour (`gaming`, `typing`, `steno`, `raw`).
 pub const SLOTS: usize = 4;
 
+/// One of the two brightness curves (`docs/leds.md`, "Brightness curves"): the light's level against the brightness
+/// setting's place in its range (0 % at [`LedConfig::MIN_BRIGHTNESS`], 100 % at [`LedConfig::MAX_BRIGHTNESS`]). Two
+/// straight pieces: from the curve's floor at the bottom to `level` percent of full at `at` percent of the range, then
+/// to full at the top.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Curve {
+    /// The knee's place in the range, percent (1-99). 0: none (a request that leaves the curve as it is, a stored page
+    /// from before the curves).
+    pub at: u8,
+    /// The level at the knee, percent of full (0-100; never under the floor).
+    pub level: u8,
+}
+
+impl Curve {
+    /// No curve given (`Set`: unchanged; the stored page: the default).
+    pub const KEEP: Self = Self { at: 0, level: 0 };
+    /// The resting look: full only at the top, 40 % at the middle.
+    pub const BASE: Self = Self { at: 50, level: 40 };
+    /// Effects: full from the middle up.
+    pub const EFFECT: Self = Self { at: 50, level: 100 };
+
+    /// Inside the limits; `default` if none is given.
+    pub const fn or(self, default: Self) -> Self {
+        if self.at == 0 {
+            return default;
+        }
+        Self {
+            at: if self.at > 99 { 99 } else { self.at },
+            level: if self.level > 100 { 100 } else { self.level },
+        }
+    }
+
+    /// The level (1/256 steps) at brightness `position` (1/256 steps, held inside the range), from `floor` to `full`.
+    pub const fn apply(self, position: u32, floor: u32, full: u32) -> u32 {
+        const ONE: u64 = 1 << 16;
+        let lo = (LedConfig::MIN_BRIGHTNESS as u32) << 8;
+        let hi = (LedConfig::MAX_BRIGHTNESS as u32) << 8;
+        let p = if position < lo {
+            lo
+        } else if position > hi {
+            hi
+        } else {
+            position
+        };
+        let t = (p - lo) as u64 * ONE / (hi - lo) as u64;
+        let floor = floor as u64;
+        let full = if full as u64 > floor {
+            full as u64
+        } else {
+            floor
+        };
+        let c = self.or(Self::EFFECT);
+        let at = c.at as u64 * ONE / 100;
+        let knee = full * c.level as u64 / 100;
+        let knee = if knee > floor { knee } else { floor };
+        let v = if t <= at {
+            floor + (knee - floor) * t / at
+        } else {
+            knee + (full - knee) * (t - at) / (ONE - at)
+        };
+        v as u32
+    }
+}
+
 /// What the keys look like when nothing special is going on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[repr(u8)]
@@ -111,8 +175,9 @@ const OLD_PRACTICE_COLOR: Rgb = Rgb::new(170, 0, 255);
 pub struct LedConfig {
     /// Master switch (the load switch stays off when false).
     pub enabled: bool,
-    /// Global brightness, [`LedConfig::MIN_BRIGHTNESS`] to [`LedConfig::MAX_BRIGHTNESS`] (linear, before gamma); a
-    /// value outside is clamped. Off is [`Self::enabled`], never a brightness.
+    /// The brightness knob's position, [`LedConfig::MIN_BRIGHTNESS`] to [`LedConfig::MAX_BRIGHTNESS`]; a value outside
+    /// is clamped. [`Self::base_curve`] and [`Self::effect_curve`] turn it into light. Off is [`Self::enabled`], never a
+    /// brightness.
     pub brightness: u8,
     pub mode: Mode,
     pub colors: [Rgb; SLOTS],
@@ -123,6 +188,10 @@ pub struct LedConfig {
     pub sync: Sync,
     /// The steno slot shows [`crate::steno_look`] instead of the mode (on by default).
     pub steno_look: bool,
+    /// The resting look's curve (percent of the brightest the current cap allows for it).
+    pub base_curve: Curve,
+    /// The effects' curve (pressed keys, the stroke, layer hints, meters, blinks; percent of full).
+    pub effect_curve: Curve,
 }
 
 impl LedConfig {
@@ -135,12 +204,17 @@ impl LedConfig {
         cap_ma: MAX_TOTAL_MA as u16,
         sync: Sync::Gapped,
         steno_look: true,
+        base_curve: Curve::BASE,
+        effect_curve: Curve::EFFECT,
     };
+    /// The resting look's level at the bottom of the range (1/256 steps: `<< 8`).
+    pub const BASE_FLOOR: u8 = Self::MIN_BRIGHTNESS;
+    /// The effects' level at the bottom of the range: a pressed key still stands out.
+    pub const EFFECT_FLOOR: u8 = 40;
 
     /// Brightness steps of the brightness keys.
     pub const BRIGHTNESS_STEP: u8 = 24;
-    /// The top of the brightness range: eight steps up from off. After the gamma it is about half the light of the
-    /// old top (255), which was far too bright; the current cap rules below it as always.
+    /// The top of the brightness range: eight steps up from off. Both curves are at full there.
     pub const MAX_BRIGHTNESS: u8 = 192;
     /// The bottom of the range: the knob and the brightness keys never go under it (off is the toggle). The lowest
     /// step at which a full channel is more than one whole count (255 * (24/255)^2.2 = 1.4, dithered as 1.5), so the
@@ -150,46 +224,16 @@ impl LedConfig {
     /// One step up or down, clamped to [`Self::MIN_BRIGHTNESS`] ..= [`Self::MAX_BRIGHTNESS`] (never wraps; a value
     /// outside comes into it).
     pub const fn step_brightness(&mut self, up: bool) {
-        self.step_brightness_to(up, Self::MAX_BRIGHTNESS);
+        self.move_brightness(if up {
+            Self::BRIGHTNESS_STEP as i32
+        } else {
+            -(Self::BRIGHTNESS_STEP as i32)
+        });
     }
 
-    /// [`Self::step_brightness`] in a range that ends at `top` (the brightest the current cap allows for the look, see
-    /// [`Self::nudge_brightness_to`]).
-    pub const fn step_brightness_to(&mut self, up: bool, top: u8) {
-        self.move_brightness(
-            if up {
-                Self::BRIGHTNESS_STEP as i32
-            } else {
-                -(Self::BRIGHTNESS_STEP as i32)
-            },
-            top,
-        );
-    }
-
-    /// `delta` brightness steps up or down in the range [`Self::MIN_BRIGHTNESS`] ..= `top` (`top` is held inside
-    /// the full range). Up never goes past `top`, and from above it (the look changed to a brighter one, whose cap
-    /// rules lower) up changes nothing; down starts from `top`, so its first step is seen at once.
-    const fn move_brightness(&mut self, delta: i32, top: u8) {
-        let top = if top > Self::MAX_BRIGHTNESS {
-            Self::MAX_BRIGHTNESS as i32
-        } else if top < Self::MIN_BRIGHTNESS {
-            Self::MIN_BRIGHTNESS as i32
-        } else {
-            top as i32
-        };
-        let b = self.brightness as i32;
-        let b = if delta > 0 {
-            if b >= top {
-                b
-            } else {
-                let n = b.saturating_add(delta);
-                if n > top { top } else { n }
-            }
-        } else if delta < 0 {
-            (if b > top { top } else { b }).saturating_add(delta)
-        } else {
-            b
-        };
+    /// `delta` up or down, clamped to the range.
+    const fn move_brightness(&mut self, delta: i32) {
+        let b = (self.brightness as i32).saturating_add(delta);
         self.brightness = if b < Self::MIN_BRIGHTNESS as i32 {
             Self::MIN_BRIGHTNESS
         } else if b > Self::MAX_BRIGHTNESS as i32 {
@@ -206,14 +250,7 @@ impl LedConfig {
 
     /// `steps` knob steps up (positive) or down, clamped to the range (never wraps).
     pub const fn nudge_brightness(&mut self, steps: i32) {
-        self.nudge_brightness_to(steps, Self::MAX_BRIGHTNESS);
-    }
-
-    /// `steps` knob steps in a range that ends at `top`, the brightest setting the current cap allows for the look on
-    /// the board (`engine::Engine::top`): above it the cap would scale every frame back to the same light, so the
-    /// knob's travel ends there instead of going on with nothing to see.
-    pub const fn nudge_brightness_to(&mut self, steps: i32, top: u8) {
-        self.move_brightness(steps.saturating_mul(Self::KNOB_STEP as i32), top);
+        self.move_brightness(steps.saturating_mul(Self::KNOB_STEP as i32));
     }
 
     /// The settings with the brightness and the cap inside their limits ([`Self::MIN_BRIGHTNESS`],
@@ -228,6 +265,8 @@ impl LedConfig {
         if self.cap_ma as u32 > MAX_TOTAL_MA {
             self.cap_ma = MAX_TOTAL_MA as u16;
         }
+        self.base_curve = self.base_curve.or(Curve::BASE);
+        self.effect_curve = self.effect_curve.or(Curve::EFFECT);
         self
     }
 
@@ -236,6 +275,12 @@ impl LedConfig {
         self.brightness >= Self::MIN_BRIGHTNESS
             && self.brightness <= Self::MAX_BRIGHTNESS
             && self.cap_ma as u32 <= MAX_TOTAL_MA
+            && self.base_curve.at >= 1
+            && self.base_curve.at <= 99
+            && self.base_curve.level <= 100
+            && self.effect_curve.at >= 1
+            && self.effect_curve.at <= 99
+            && self.effect_curve.level <= 100
     }
 }
 
@@ -269,7 +314,8 @@ fn crc32(b: &[u8]) -> u32 {
 impl LedConfig {
     /// Page bytes: `"STLD"`, version, flags (bit 0 enabled, bit 1 steno look OFF, so that a page
     /// from before it has it on), brightness, mode, idle minutes, 0, cap (u16 LE), four
-    /// colours (RGB), 4 zero bytes, CRC-32 of bytes 0..28.
+    /// colours (RGB), the base curve and the effect curve (at, level; zero in a page from before them: the default),
+    /// CRC-32 of bytes 0..28.
     pub fn to_page(&self) -> [u8; PAGE_LEN] {
         let mut p = [0u8; PAGE_LEN];
         p[0..4].copy_from_slice(&PAGE_MAGIC);
@@ -283,6 +329,12 @@ impl LedConfig {
         for (i, c) in self.colors.iter().enumerate() {
             p[12 + i * 3..15 + i * 3].copy_from_slice(&c.to_bytes());
         }
+        p[24..28].copy_from_slice(&[
+            self.base_curve.at,
+            self.base_curve.level,
+            self.effect_curve.at,
+            self.effect_curve.level,
+        ]);
         let crc = crc32(&p[..28]);
         p[28..].copy_from_slice(&crc.to_le_bytes());
         p
@@ -316,6 +368,14 @@ impl LedConfig {
             cap_ma: u16::from_le_bytes([p[10], p[11]]),
             colors,
             steno_look: p[5] & 2 == 0,
+            base_curve: Curve {
+                at: p[24],
+                level: p[25],
+            },
+            effect_curve: Curve {
+                at: p[26],
+                level: p[27],
+            },
         };
         Some(cfg.clamped())
     }

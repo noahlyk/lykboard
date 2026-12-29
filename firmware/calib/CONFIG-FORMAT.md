@@ -57,7 +57,7 @@ is a keymux field, below).
             stroke: ( enabled: false, plover: Off, reach: { R4C2: 80, ... } ),
         ),
     },
-    leds: ( enabled: true, brightness: 160, mode: Reactive, idle_minutes: 10, sync: Gapped, cap_ma: 120,
+    leds: ( enabled: true, brightness: 160, mode: Reactive, idle_minutes: 10, sync: Gapped, cap_ma: 120, base_curve: "50:40", effect_curve: "50:100",
             colors: { "gaming": "ff1800", ... } ),
     knobs: {                   // the analog knobs' tunings: volume, mic, brightness, scroll, hscroll, arrows, led
         "volume": (socd: DepthVelocity, velocity_gain: 100, velocity_decay_ms: 150, zero: 500, full: 900, rate: 15,
@@ -93,7 +93,7 @@ is a keymux field, below).
   `reach` is a percent of travel (30-100).
 - SOCD `mode`: `Off`, `Neutral`, `LastInputWins`, `FirstInputWins`, `DepthWins`. WASD `mode`: `Digital`, `Analog`.
   Bind `when`: `Down`, `Up`, `Held`. Key mode: `Normal`, `Stream`, `Raw`. LED `mode`: `Solid`, `Reactive`, `Breathe`,
-  `Dark`; `sync`: `Gapped`, `Free`; `brightness` 24-192 and `cap_ma` at most 120 (a file with more, up to 255 / 250, or a brightness under 24, still applies: the values are clamped; off is `enabled: false`); colours are `"rrggbb"`.
+  `Dark`; `sync`: `Gapped`, `Free`; `base_curve` / `effect_curve`: `"AT:LEVEL"` in percent (`../docs/leds.md` "Brightness curves"); `brightness` 24-192 and `cap_ma` at most 120 (a file with more, up to 255 / 250, or a brightness under 24, still applies: the values are clamped; off is `enabled: false`); colours are `"rrggbb"`.
 
 ## Key actions (keymux's notation)
 

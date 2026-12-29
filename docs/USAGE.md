@@ -620,7 +620,7 @@ normal. `calib info` shows the state.
 
 | keys | |
 |---|---|
-| Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)); 42 fine steps from the dimmest to the brightest (24-192, default 160; never off), the light glides between them in quarter steps of the LED's own (dithered, so the dim end does not jump). While you edit, the board shows the edited brightness even if it was off, idle or dark; row R5 is a meter of it; T3 blinks while you push past an end (harder the deeper you press) |
+| Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)); 42 fine steps from the dimmest to the brightest (24-192, default 160; never off). At the top everything is as bright as the current limit allows; in the upper half the resting look dims while pressed keys, the stroke and hints stay full; in the lower half both dim; at the bottom both are very dim, the light glides between them in quarter steps of the LED's own (dithered, so the dim end does not jump). While you edit, the board shows the edited brightness even if it was off, idle or dark; row R5 is a meter of it; T3 blinks while you push past an end (harder the deeper you press) |
 | Fn + `'` | next look: solid, reactive, breathe, dark, wave, aurora, ripple (the last three: pastel effects over the whole board) |
 | Fn + `` ` `` | LEDs on / off |
 | tap Fn twice, then press it again and hold | lost in the dark: the Fn layer lights up dimly (LED keys white) even with the LEDs off, until you let go; the LED keys work meanwhile (on / off brings the LEDs back for good; brighter / dimmer only changes the brightness) |
@@ -645,7 +645,7 @@ lykboard-calib leds test walk                 one white LED walks the chain (ord
 ```
 
 After 10 idle minutes they fade out (`--idle 0` = never) and any key wakes them. The LEDs together draw at most 120 mA
-(the board's supply has no more to spare without a cell); a brighter look is dimmed to fit. Behind a bus-powered USB hub use
+(the board's supply has no more to spare without a cell); over that the resting look is dimmed first, then the pressed keys. The two curves are tunable: `leds set --base-curve 50:40 --effect-curve 50:100` (knee place : level there, percent; `leds save` keeps them). Behind a bus-powered USB hub use
 `leds set --cap 40`. In steno they work the same (the [layer stack](#the-layer-stack)). Details, colours and
 limits: `../firmware/docs/leds.md`.
 

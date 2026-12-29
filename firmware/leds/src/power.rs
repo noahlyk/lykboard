@@ -287,6 +287,78 @@ pub fn limit16(f: &mut Frame16, cap_ma: u32) -> u32 {
     k
 }
 
+/// The factors of a frame with a base under its effects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Split {
+    /// Of the base (the resting look).
+    pub base: u32,
+    /// Of what the effects put over it.
+    pub effect: u32,
+}
+
+impl Split {
+    pub const NONE: Self = Self {
+        base: FULL,
+        effect: FULL,
+    };
+}
+
+/// What the effects cannot take from the resting look: it keeps this part (one in so many) of the light it would get
+/// with no effect over it. A quarter of the light is about half as bright to the eye: the board dips while keys are
+/// pressed, and never blinks dark as one types.
+pub const BASE_KEEPS: u32 = 4;
+
+/// [`factor16`] that favours the effects: `load` is the whole frame, `base` the part of it that is the resting look
+/// (never more in any channel). Over the cap, the base is scaled first, down to one [`BASE_KEEPS`]th of what it would
+/// get alone; only when the effects do not fit over that are they scaled. Every dithered frame stays under the cap, as
+/// with [`factor16`].
+pub fn split16(load: Load, base: Load, cap_ma: u32) -> Split {
+    let cap_ua = cap_ma.min(MAX_TOTAL_MA) * 1000;
+    if load.peak_ua() <= cap_ua {
+        return Split::NONE;
+    }
+    let margin = (load.lit * CHANNEL_UA).div_ceil(255);
+    let room = cap_ua.saturating_sub(load.leds * QUIESCENT_UA + margin);
+    let under = drive_ua(base.units);
+    let over = drive_ua(load.units.saturating_sub(base.units));
+    let part = |room: u32, drive: u32| {
+        if drive == 0 {
+            FULL
+        } else {
+            (u64::from(room) * u64::from(FULL) / u64::from(drive)).min(u64::from(FULL)) as u32
+        }
+    };
+    let keep = part(room, under) / BASE_KEEPS;
+    let kept = (u64::from(under) * u64::from(keep)).div_ceil(u64::from(FULL)) as u32;
+    if over <= room.saturating_sub(kept) {
+        Split {
+            base: part(room - over, under),
+            effect: FULL,
+        }
+    } else {
+        Split {
+            base: keep,
+            effect: part(room.saturating_sub(kept), over),
+        }
+    }
+}
+
+/// Scales LEDs `first..last`: what `base` has of each channel by `k.base`, the rest by `k.effect` (each rounded down).
+pub fn scale_split(f: &mut Frame16, base: &Frame16, first: usize, last: usize, k: Split) {
+    if k == Split::NONE {
+        return;
+    }
+    let s = |v: u16, b: u16| {
+        let b = b.min(v);
+        let part = |v: u16, k: u32| (u64::from(v) * u64::from(k) / u64::from(FULL)) as u16;
+        part(b, k.base) + part(v - b, k.effect)
+    };
+    for i in first.min(NUM_LEDS)..last.min(NUM_LEDS) {
+        let (c, b) = (f.0[i], base.0[i]);
+        f.0[i] = Rgb16::new(s(c.r, b.r), s(c.g, b.g), s(c.b, b.b));
+    }
+}
+
 /// The chip's PWM frequency, hertz (datasheet section 10, typical).
 pub const PWM_HZ: u32 = 1200;
 /// One of the PWM's 256 steps, nanoseconds (3255).

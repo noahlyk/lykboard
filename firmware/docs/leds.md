@@ -129,8 +129,9 @@ at IOUT 13 mA) and **1 mA per chip** at rest: 40 mA for a white LED, **76 mA for
 8-bit value after gamma (the chip dims by PWM). Until 2026-12-28 it took 12 mA and 0.6 mA (a distributor listing),
 about 30 mA under the datasheet at every frame: at the 120 mA cap the chain could really draw about 150 mA.
 
-- **Cap: 120 mA** (`steno_leds::power::MAX_TOTAL_MA`, the one place; it was 250 until 2026-12-28). A frame over the cap
-  is scaled down uniformly (colours keep their ratios) before it is encoded. Settings can only lower the cap
+- **Cap: 120 mA** (`steno_leds::power::MAX_TOTAL_MA`, the one place; it was 250 until 2026-12-28). Over the cap the
+  resting look is scaled down first and the effects only if they are over it on their own
+  ([below](#brightness-curves)); colours keep their ratios. Settings can only lower the cap
   (`leds set --cap 100`); a higher value from a stored page, a host's `Set` (keymux's settings sync) or a config file
   is clamped to 120, not refused, so the rest of those settings still applies.
 - Why 120: on the wireless board (rev C) the whole board runs from the BQ24075 charger's output, and its input is fixed
@@ -223,28 +224,53 @@ The range is 24 to 192 (`LedConfig::MIN_BRIGHTNESS`, `MAX_BRIGHTNESS`): no brigh
 and `leds off` are. At 24 a full channel is 1.4 counts (dithered as 1.5): dim, plainly lit. A lower value from a host
 or a config is raised to 24; a stored page with brightness 0 (older firmware) loads switched off.
 
-- **The top is where the cap starts.** The knob and `led:up` stop at the brightest setting the current cap allows for
-  the look on the board now (`Engine::top`, from the look's colours at full brightness: `power::top_level`), at most
-  192: above it the cap only scales every frame back to the same light. With the 120 mA cap, 76 mA of which the 76
-  chips take dark, the resting looks of the gaming, typing and steno profiles stay under it up to 192; raw's white
-  ends at 130; solid typing blue at 84. A setting above the top (a brighter look came) stays as it is: up does
-  nothing, the first step down goes from the top. Typing still adds key glow above the resting look; the cap scales
-  those frames as before. (Until 2026-12-28 the meter's own 13 keys took the frame over the cap from about 136 while
-  the knob was turned, so the board stopped brightening there.)
-- **Meter:** R5C1 to R5C13 (left to right) show where the brightness is between 24 (0 %) and that top (100 %). Keys
+- **Meter:** R5C1 to R5C13 (left to right) show the knob's position between 24 (0 %) and 192 (100 %). Keys
   left of the fill point are full, keys right of it dark, the one it falls in at the fractional part, perceptually
   (74 %: nine keys full, the tenth at 62 %, three dark), dithered. Each knob has its own colour, whatever the profile,
   mode or steno look (`knob_ui::METER_COLOURS`): LED brightness warm white `ffb46e`, volume cyan `00c8ff`,
-  microphone (volume with Shift) magenta `ff00aa`, display brightness amber `ff7800`. It is drawn at brightness
-  96 at least, and its keys take at most what the cap leaves over the rest of the look (at least what the look drew
-  on that row), so turning the knob does not scale the board down. It stays 1 s after the last change, then fades
-  over 0.4 s.
+  microphone (volume with Shift) magenta `ff00aa`, display brightness amber `ff7800`. It is drawn at the effects'
+  level (96 at least) and counts as an effect: the resting look makes room for it. Its keys take at most what the cap
+  leaves over the rest of the frame, or half the drive current, whichever is more, so the resting look stays visible
+  under it. It stays 1 s after the last change, then fades over 0.4 s.
 - **The PC's knobs:** with keymux running (tag-team `HOST_LEVELS`, `docs/board-sync.md`), the volume, microphone and
   display brightness knobs show the PC's level the same way (0-100 %; muted: the bar at a third, dim). keymux sends
   the levels when one changes and every second; a level older than 3 s is not shown, so without keymux those knobs
   show no meter (never a guessed level). They light nothing that is off.
-- **At an end:** while an LED knob key is held against the limit it pushes into (the top above, or 24), T3 blinks: about 0.7 s a blink down to
+- **At an end:** while an LED knob key is held against the limit it pushes into (192 or 24), T3 blinks: about 0.7 s a blink down to
   half for a light press, 0.14 s down to dark for a deep one.
+
+### Brightness curves
+
+The setting (24-192) is the knob's **position**, not a light level. Two curves turn it into light (owner, 2026-12-29:
+"even on max brightness it's still dim and doesn't put the keys on bright because of the effects"):
+
+| | what | full level |
+|---|---|---|
+| **base** | the resting look: the profile colour, the steno idle tints, the ambient modes, the dimmed keys under a layer | the brightest the current cap allows for that look (`Engine::base_top`, `power::top_level`) |
+| **effects** | key glow and held modifiers, the steno stroke, a layer's keys and their hints, Caps Lock, the calibration and update blinks, the meters, alerts, test patterns, the depth view, the rescue light | level 255 |
+
+A curve is a knee `AT:LEVEL` in percent: a straight line from the floor (position 0 %: base level 24, effects 40) to
+`LEVEL` % of full at `AT` % of the range, then another to full at the top. Defaults: **base `50:40`**, **effects
+`50:100`**, which gives four regions:
+
+| position | base | effects |
+|---|---|---|
+| top (192) | full: as much as the cap allows | full |
+| upper half | falls to 40 % | full |
+| lower half | falls | fall with it |
+| bottom (24) | very dim, lit | very dim, still brighter than the base |
+
+The percentages are of the perceptual scale (gamma 2.2 follows). The effects are never under the base. A key part of
+the way down, or a fading tail, sits between the two levels by its glow. Set with `leds set --base-curve 50:40
+--effect-curve 50:100` (AT 1-99, LEVEL 0-100), `base_curve` / `effect_curve` in a config file; saved with the LED
+settings.
+
+**The cap** (`power::split16`): the engine keeps, for every LED, what of it is the resting look. A frame over the cap
+is scaled in two parts: the base first, down to a quarter of the light it would have alone (`power::BASE_KEEPS`, about
+half as bright to the eye), then the effects (what a press adds over the base). So a pressed key is always brighter than
+a resting one and typing never blinks the board dark. The cost: the chips alone take 76 of the 120 mA, so **the resting
+look dips while keys are pressed**, and several keys at once share what is left. The burst limit is checked on the
+result, as before, and scales the whole frame if it has to.
 
 ### Ambient modes: `wave`, `aurora`, `ripple`
 
@@ -337,9 +363,8 @@ Switch it with `lykboard-calib leds depth on | off`, or bind the keymap action `
 Idle: after `idle` minutes (default 10) without a key the LEDs fade out over 0.6 s and the switch goes off; any key
 wakes them (fade in, first frame 20 ms after `LED_EN` rises). `idle 0` = never.
 
-Brightness is a perceptual scale 0-192 (the gamma 2.2 follows it); the default is 160. The top was 255 until 2026-12-28
-("way too bright"); 192 gives about half the light of 255 after the gamma. 0 (fully off) is still allowed. A stored page
-or a host asking for more gets 192. Every look (the modes, the ambient effects, the steno look, alerts) draws with the
+The brightness setting is the knob's position, 24-192, default 160 ([brightness curves](#brightness-curves)); the light
+follows a perceptual scale (gamma 2.2). A stored page or a host asking for more than 192 gets 192. Every look (the modes, the ambient effects, the steno look, alerts) draws with the
 clamped brightness.
 
 **How a colour dims** (`gamma::scale_lit16`, since 2026-12-28): the look's colour is gamma-corrected first and then
@@ -410,7 +435,9 @@ about 109 mA on average.
 | setting | default | note |
 |---|---|---|
 | enabled | on | master switch; off = switch low |
-| brightness | 160 | 0-192 (more is clamped); 0 also switches the supply off |
+| brightness | 160 | 24-192 (clamped): the knob's position |
+| base curve | 50:40 | [brightness curves](#brightness-curves) |
+| effect curve | 50:100 | |
 | mode | reactive | solid, reactive, breathe, dark, wave, aurora, ripple |
 | colours | per profile, above | RGB, 4 slots |
 | steno look | on | the steno profile shows the [steno look](#steno-look) instead of the mode |
@@ -420,7 +447,7 @@ about 109 mA on average.
 
 Held in RAM, changed live, **saved only by `leds save`** (the LED keys do not save, so a held brightness key writes no flash). Fn+U / Fn+I are
 analog knob keys by default (`knob:leddown` / `ledup`, `hid-profiles.md`; fine steps of 4, above); `led:up` / `led:down` still work as actions (steps of 24). Stored as a 32-byte page (`"STLD"`,
-version, fields, four colours, CRC-32; the steno look is bit 1 of the flags byte, set = off, so an older page has it on and older firmware ignores it) in the settings image (`common/src/store.rs`): a **trailer after the keymap page,
+version, fields, four colours, the two curves in bytes 24..28 (zero in an older page: the defaults), CRC-32; the steno look is bit 1 of the flags byte, set = off, so an older page has it on and older firmware ignores it) in the settings image (`common/src/store.rs`): a **trailer after the keymap page,
 outside the body CRC**, its length in header bytes 19-20 (reserved before). The image version stays 1, so the bootloader
 and firmware from before the LEDs read the image exactly as before and ignore the trailer (tested:
 `common/tests/store.rs::the_led_page_is_invisible_to_a_reader_from_before_it`); the sector still holds one image
@@ -462,7 +489,7 @@ firmware without LEDs answers `UnknownCommand` to all of them, which is how a to
 | `0xC5` DepthView | `[1]` 1 on, 0 off | settings + state; `BadArgument` (byte 1) for anything else |
 
 Settings layout (request and answer): `[2]` enabled, `[3]` brightness, `[4]` mode, `[5]` idle minutes, `[6]` sync,
-`[7..9]` cap mA, `[10..22]` four RGB colours, `[28]` steno look (**0 on, 1 off**). Answer extras: `[22]` flags (1 LED_EN high, 2 frames going out, 4 test,
+`[7..9]` cap mA, `[10..22]` four RGB colours, `[28]` steno look (**0 on, 1 off**), `[29..33]` base and effect curve (AT, LEVEL each; in a `Set` an AT of 0 leaves that curve as it is, so an older host changes nothing; no mask bit). Answer extras: `[22]` flags (1 LED_EN high, 2 frames going out, 4 test,
 8 USB configured, 16 unsaved, 32 depth view on), `[23..25]` estimated mA of the last frame, `[25..27]` cap factor (256 = none), `[27]` slot
 shown.
 
@@ -471,6 +498,7 @@ lykboard-calib leds get                     settings and state
 lykboard-calib leds on | off
 lykboard-calib leds set --brightness 120 --mode breathe --idle 5 --color steno=00ff40
 lykboard-calib leds set --mode wave            or aurora, ripple (ambient modes, above)
+lykboard-calib leds set --base-curve 50:30     the resting look dimmer in the middle (brightness curves, above)
 lykboard-calib leds set --steno-look off       the steno profile shows the mode like the others
 lykboard-calib leds set --sync free --cap 100
 lykboard-calib leds save

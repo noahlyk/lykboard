@@ -144,7 +144,8 @@ fn only_steno_keys_are_lit_and_dim_at_every_brightness() {
 
 #[test]
 fn a_stroke_stays_lit_until_every_key_is_up_then_fades() {
-    let mut r = Rig::new(160);
+    // low enough that the stroke's three keys are under the cap: their colours do not move with the count
+    let mut r = Rig::new(80);
     let rest = r.settle();
     let (a, t) = (led("R4C2"), led("T1"));
     r.press(&["R4C2", "T1"]);

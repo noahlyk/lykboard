@@ -727,6 +727,8 @@ fn profile_colours_are_distinct_and_follow_the_slot() {
 #[test]
 fn glow_follows_depth_and_leaves_a_tail() {
     let mut r = Rig::new();
+    // the neighbours' levels key by key: no cap
+    r.uncapped = true;
     let rest = r.settle().0[20];
     let mut last = lum(rest);
     for d in [100u16, 300, 600, 1000] {
@@ -1913,7 +1915,13 @@ fn the_engine_dims_a_profile_colour_without_shifting_it() {
         r.cfg.brightness = b;
         let c = r.settle().0[30];
         let base = DEFAULT_COLORS[0].scale(160);
-        let want = [ideal(base.r, f64::from(b)), ideal(base.g, f64::from(b))];
+        // the base curve's level at this setting (uncapped: its full is full)
+        let level = f64::from(r.cfg.base_curve.apply(
+            u32::from(b) << 8,
+            u32::from(LedConfig::BASE_FLOOR) << 8,
+            u32::from(steno_leds::color::Rgb16::MAX),
+        )) / 256.0;
+        let want = [ideal(base.r, level), ideal(base.g, level)];
         if want[0] < 0.5 {
             // the dimmest visible step: red alone, the weak green not lifted
             assert_eq!((c.r, c.g, c.b), (1, 0, 0), "{b}");
@@ -2077,8 +2085,17 @@ fn fn_rig(cfg: impl FnOnce(&mut LedConfig)) -> Rig {
 }
 
 /// What the rescue light shows at brightness `b`, after gamma.
-fn assert_rescue_look(f: &Frame, b: u8) {
-    let fix = |c: Rgb| gamma::scale_lit(c, u16::from(b) << 8);
+fn assert_rescue_look(f: &Frame, set: u8) {
+    // the effects' level at the setting, at least the rescue light's floor
+    let level = LedConfig::DEFAULT
+        .effect_curve
+        .apply(
+            u32::from(set) << 8,
+            u32::from(LedConfig::EFFECT_FLOOR) << 8,
+            u32::from(steno_leds::color::Rgb16::MAX),
+        )
+        .max(u32::from(RESCUE_BRIGHTNESS) << 8) as u16;
+    let fix = |c: Rgb| gamma::scale_lit(c, level);
     assert_eq!(f.0[LED_KEY], fix(RESCUE_LED_KEY), "LED keys white");
     assert_eq!(f.0[LAYER_KEY], fix(Layer::Fn.color().scale(110)));
     assert_eq!(f.0[OTHER_KEY], Rgb::BLACK, "keys without an Fn action");
@@ -2089,19 +2106,12 @@ fn assert_rescue_look(f: &Frame, b: u8) {
 #[test]
 fn rescue_raises_only_what_is_below_the_floor() {
     let floor = RESCUE_BRIGHTNESS;
-    for (set, shown) in [
-        (0, floor),
-        (24, floor),
-        (floor - 1, floor),
-        (floor, floor),
-        (160, 160),
-        (192, 192),
-    ] {
+    for set in [0, 24, floor - 1, floor, 160, 192] {
         let mut r = fn_rig(|c| c.brightness = set);
         r.settle();
         r.rescue = true;
         let f = r.settle();
-        assert_rescue_look(&f, shown);
+        assert_rescue_look(&f, set);
         assert_eq!(r.cfg.brightness, set, "the setting is not touched");
     }
 }
@@ -2110,7 +2120,8 @@ fn rescue_raises_only_what_is_below_the_floor() {
 fn rescue_lights_when_switched_off_dark_or_idle() {
     type Set = fn(&mut LedConfig);
     let cases: [(Set, u8); 3] = [
-        (|c| c.enabled = false, RESCUE_BRIGHTNESS),
+        // switched off counts as dark: the floor
+        (|c| c.enabled = false, 0),
         (|c| c.mode = Mode::Dark, 160),
         (|c| c.idle_minutes = 1, 160),
     ];
@@ -2182,5 +2193,5 @@ fn rescue_shows_the_fn_layer_in_the_steno_slot() {
     r.settle();
     r.rescue = true;
     let f = r.settle();
-    assert_rescue_look(&f, RESCUE_BRIGHTNESS);
+    assert_rescue_look(&f, 0);
 }

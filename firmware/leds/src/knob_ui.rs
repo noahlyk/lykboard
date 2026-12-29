@@ -7,14 +7,13 @@
 //!   look). Keys left of the fill point are full, keys right of it dark, and the one it falls in is at the fractional
 //!   part, **perceptually** (through the gamma), in 1/256 counts so the dither moves it smoothly. It stays
 //!   [`METER_HOLD_MS`] after the last change or knob key, then fades back over [`METER_FADE_MS`].
-//! - **LED brightness:** the bar is the brightness's place between [`LedConfig::MIN_BRIGHTNESS`] (0 %) and the top
-//!   the current cap allows for the look on the board (100 %, [`KnobUi::begin`]'s `top`, at most
-//!   [`LedConfig::MAX_BRIGHTNESS`]): above that top the cap would only scale the frame back, so the knob stops there.
+//! - **LED brightness:** the bar is the knob's position between [`LedConfig::MIN_BRIGHTNESS`] (0 %) and
+//!   [`LedConfig::MAX_BRIGHTNESS`] (100 %), whatever the curves make of it.
 //! - **The PC's levels:** the bar is the level keymux last sent (0-1000 permille), muted as a dim bar
 //!   ([`MUTED_PART`]). Only a level heard in the last [`HOST_FRESH_MS`] shows: without keymux those knobs show no
 //!   meter, never a guessed one.
-//! - **The meter's current:** the bar's keys take at most what the cap leaves over the rest of the look (and always
-//!   what the look itself drew on that row), so turning the knob near the top does not scale the board down.
+//! - **The meter's current:** the bar is an effect (the base makes room for it), and takes at most what the cap leaves
+//!   over the rest of the look, or half the drive current, whichever is more: the base stays visible under it.
 //! - **The end of the range:** while a knob key is held against the limit it pushes into, one key
 //!   ([`KnobUi::end_key`], the service gives it T3) blinks towards dark, faster and darker the deeper the key is
 //!   ([`intensity`]). It stops with the key, or as soon as the brightness is off the limit.
@@ -115,15 +114,10 @@ pub const BLINK_MILD_LEVEL: u32 = 128;
 /// The fill of a meter at `brightness` (1/256 steps): 0 at the bottom of the knob's range, [`METER_KEYS`] keys
 /// ([`KEY_FULL`] each) at the top ([`LedConfig::MAX_BRIGHTNESS`]).
 pub const fn meter_fill(brightness: u32) -> u32 {
-    meter_fill_to(brightness, LedConfig::MAX_BRIGHTNESS)
-}
-
-/// [`meter_fill`] for a range that ends at `top` (the brightest the cap allows now): full there and above.
-pub const fn meter_fill_to(brightness: u32, top: u8) -> u32 {
     let lo = (LedConfig::MIN_BRIGHTNESS as u32) << 8;
-    let hi = (top as u32) << 8;
+    let hi = (LedConfig::MAX_BRIGHTNESS as u32) << 8;
     let full = METER_KEYS as u32 * KEY_FULL;
-    if hi <= lo || brightness >= hi {
+    if brightness >= hi {
         return full;
     }
     if brightness <= lo {
@@ -277,16 +271,15 @@ impl KnobUi {
                     .is_some_and(|t| now.wrapping_sub(t) < METER_HOLD_MS + METER_FADE_MS))
     }
 
-    /// One frame: `shown` is the brightness the frames show (1/256 steps), `fade` the engine's fade level (0-1000),
-    /// `top` the brightest setting the current cap allows for the look now (the LED meter is full there and a held
-    /// up key blinks the end), `room_ua` the drive current the bar's keys may take (`None`: no limit known).
+    /// One frame: `shown` is the knob's position the frames show (1/256 steps), `light` the effects' level there
+    /// (1/256 steps), `fade` the engine's fade level (0-1000), `room_ua` the drive current the bar's keys may take (`None`: no limit known).
     pub fn begin(
         &mut self,
         cfg: &LedConfig,
         now: u32,
         shown: u32,
+        light: u32,
         fade: u32,
-        top: u8,
         room_ua: Option<u32>,
     ) {
         let dt = now.wrapping_sub(self.now).min(100);
@@ -305,7 +298,7 @@ impl KnobUi {
             }
         }
         self.host_held = 0;
-        let level = (shown.max((UI_MIN_BRIGHTNESS as u32) << 8) * fade / 1000) as u16;
+        let level = (light.max((UI_MIN_BRIGHTNESS as u32) << 8) * fade / 1000) as u16;
         self.meter = None;
         if let Some(last) = self.last {
             let age = now.wrapping_sub(last);
@@ -313,7 +306,7 @@ impl KnobUi {
                 let left = METER_HOLD_MS + METER_FADE_MS - age;
                 // the PC's knobs: only a level keymux told, never a guessed one
                 let fill = match self.active {
-                    MeterKnob::Led => Some((meter_fill_to(shown, top), false)),
+                    MeterKnob::Led => Some((meter_fill(shown), false)),
                     k => self
                         .fresh_level(k, now)
                         .map(|l| (host_fill(l.permille), l.muted)),
@@ -329,12 +322,7 @@ impl KnobUi {
             }
         }
         // the end a push of the LED knob goes to: the deeper one (equal depths cancel, as the knob's rocker does)
-        let top = if top < LedConfig::MIN_BRIGHTNESS {
-            LedConfig::MIN_BRIGHTNESS
-        } else {
-            top
-        };
-        let at_end = (up > down && cfg.brightness >= top)
+        let at_end = (up > down && cfg.brightness >= LedConfig::MAX_BRIGHTNESS)
             || (down > up && cfg.brightness <= LedConfig::MIN_BRIGHTNESS);
         if !at_end {
             self.blinking = false;

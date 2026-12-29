@@ -20,7 +20,7 @@ use steno_leds::engine::{
     Alert, Brain, CalState, Engine, Hints, Inputs, Layer, Mask, Plan, RESCUE_BRIGHTNESS, Usb, bit,
 };
 use steno_leds::knob_ui::{HostLevel, KnobUi, METER_KEYS, MeterKnob};
-use steno_leds::power::{self, Load};
+use steno_leds::power::{self, Load, Split};
 
 /// What the active layers do to the keys' looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -283,7 +283,7 @@ impl LedService {
     /// `steps` steps of the LED brightness knob (`knob:ledup` / `leddown`; `LedConfig::KNOB_STEP` each). Editing never
     /// switches the LEDs on or off, rescue light or not: while it runs they show the edited value anyway.
     pub const fn nudge(&mut self, steps: i32) {
-        self.cfg.nudge_brightness_to(steps, self.engine.top);
+        self.cfg.nudge_brightness(steps);
         self.engine.knob_ui.touch();
     }
 
@@ -349,8 +349,7 @@ impl LedService {
         match code {
             led::TOGGLE => self.cfg.enabled = !self.cfg.enabled,
             led::BRIGHTNESS_UP | led::BRIGHTNESS_DOWN => {
-                self.cfg
-                    .step_brightness_to(code == led::BRIGHTNESS_UP, self.engine.top);
+                self.cfg.step_brightness(code == led::BRIGHTNESS_UP);
                 self.engine.knob_ui.touch();
             }
             led::NEXT_MODE => self.cfg.mode = self.cfg.mode.next(),
@@ -409,22 +408,41 @@ impl LedService {
         ma
     }
 
-    /// [`Self::finish16`] in slices (the firmware yields between them): the load of a slice (its counts are kept for
-    /// the burst, [`Self::cap16`]).
-    pub fn load_slice(&mut self, out: &Frame16, first: usize, last: usize) -> Load {
+    /// [`Self::finish16`] in slices (the firmware yields between them): the load of a slice, all of it and the resting
+    /// look's part.
+    pub fn load_slice(&mut self, out: &Frame16, first: usize, last: usize) -> (Load, Load) {
+        (
+            power::range_load(out, first, last),
+            power::range_load(&self.engine.base, first, last),
+        )
+    }
+
+    /// The cap factors for the whole frame's loads (the slices' added up).
+    pub fn cap16(&mut self, load: Load, base: Load) -> Split {
+        let cfg = self.cfg;
+        self.engine.cap16(&cfg, load, base)
+    }
+
+    /// Applies the cap to a slice and counts it for the burst ([`Self::burst16`]); returns its load after.
+    pub fn scale16_slice(
+        &mut self,
+        out: &mut Frame16,
+        first: usize,
+        last: usize,
+        k: Split,
+    ) -> Load {
+        power::scale_split(out, &self.engine.base, first, last, k);
         self.counts.add16(out, first, last);
         power::range_load(out, first, last)
     }
 
-    /// The cap factor for the whole frame's load (the slices' [`Load`]s added up) and its burst (the counts of the
-    /// slices since [`Self::begin`]).
-    pub fn cap16(&mut self, load: Load) -> u32 {
-        let cfg = self.cfg;
-        self.engine.cap16(&cfg, load, &self.counts)
+    /// The burst's factor for the frame scaled in slices since [`Self::begin`] ([`power::FULL`] = none).
+    pub fn burst16(&mut self) -> u32 {
+        self.engine.burst16(&self.counts)
     }
 
-    /// Applies the cap to a slice; returns its load after.
-    pub fn scale16_slice(&mut self, out: &mut Frame16, first: usize, last: usize, k: u32) -> Load {
+    /// Applies the burst's factor to a slice; returns its load after.
+    pub fn burst_slice(&mut self, out: &mut Frame16, first: usize, last: usize, k: u32) -> Load {
         power::scale16_range(out, first, last, k)
     }
 
