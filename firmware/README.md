@@ -238,17 +238,23 @@ descriptor strictly.
    the ROM loader or SWD.
 3. SWD or ROM UART. Both work without the crystal.
 
-**SWD**: 1.27 mm header in J2 (`3V3 DIO CLK RST GND`), CMSIS-DAP or ST-Link. probe-rs (not installed, commands from
-its docs; chip name unverified, `probe-rs chip list | grep F723`):
+**SWD**: 1.27 mm header in J2 (`3V3 DIO CLK RST GND`), CMSIS-DAP or ST-Link, probe-rs (0.32 installed; chip name
+`STM32F723VE` from `probe-rs chip list`). The board powered as usual (USB or cell + switch). A genuine ST-Link only senses on
+its 3V3 pin; a clone stick drives 3.3 V there, so with one wire only DIO, CLK, GND and RST. The bootloader:
 
 ```
-probe-rs erase --chip STM32F723VETx
-probe-rs download --chip STM32F723VETx target/thumbv7em-none-eabihf/release/lykboard-bootloader
-probe-rs download --chip STM32F723VETx target/thumbv7em-none-eabihf/release/lykboard-app
-probe-rs reset --chip STM32F723VETx
+FLASH_DRY_RUN=1 cargo fw-boot-flash-swd     # builds it, prints the probe-rs command (tools/flash-swd.sh)
+cargo fw-boot-flash-swd                     # probe-rs download --chip STM32F723VE --protocol swd --verify --reset
+SWD_ARGS=--connect-under-reset cargo fw-boot-flash-swd    # if the chip does not answer (Stop mode, switched off)
 ```
 
-`download` erases only what it writes (calibration survives unless `erase` runs).
+It writes sectors 0-1 only: `download` erases only what it writes, so the settings store (calibration, profiles,
+keymaps) and the app stay. The app and a whole-chip erase by hand, if ever needed:
+
+```
+probe-rs download --chip STM32F723VE target/thumbv7em-none-eabihf/release/lykboard-app
+probe-rs erase --chip STM32F723VE     # everything, calibration included
+```
 
 **ROM UART** (USART1): 3.3 V adapter on TP15 (board RX, PA10), TP16 (board TX, PA9) and GND, PP1 bridged. Power the
 board **without a USB data host** (charger, bench supply on TP1/TP4, or a charge-only cable): with a host on USB the

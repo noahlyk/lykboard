@@ -28,6 +28,9 @@ fw-clippy-nobrain = "clippy --release --target thumbv7em-none-eabihf -p lykboard
 # The two radio chips: radio-fw/README.md.
 # `--bin lykboard-app`: the package has a second binary (`lykboard-poc`, below), and `run` must be told which.
 fw-flash = "run --release --target thumbv7em-none-eabihf -p lykboard-app --bin lykboard-app"
+# The DFU bootloader over SWD (ST-Link or CMSIS-DAP on J2, probe-rs): tools/flash.sh hands a bootloader image to
+# tools/flash-swd.sh. Sectors 0-1 only: calibration, settings and the app stay. FLASH_DRY_RUN=1 prints the command.
+fw-boot-flash-swd = "run --release --target thumbv7em-none-eabihf -p lykboard-bootloader"
 
 # The one-key proof-of-concept image (docs/poc-one-key.md): a separate binary of lykboard-app behind the `poc` feature.
 fw-poc-build = "build --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features --features poc --bin lykboard-poc"

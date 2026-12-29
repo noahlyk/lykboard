@@ -9,6 +9,8 @@
 # waits for the bootloader (DFU ID 1209:0002) and downloads. If the board is already in the bootloader (R1C1 held
 # at power-up, Fn+B, or no valid app) the same command works. The bootloader restarts into the new app by itself.
 #
+# A bootloader image (linked for 0x0800_0000: `cargo fw-boot-flash-swd`) goes to tools/flash-swd.sh instead, over SWD.
+#
 # Env: FLASH_DRY_RUN=1 only prints what would run. DFU_UTIL=path overrides dfu-util. OBJCOPY=path overrides objcopy.
 # Needs: dfu-util, and an objcopy that knows ARM ELF (arm-none-eabi-objcopy, llvm-objcopy or rust-objcopy).
 set -euo pipefail
@@ -31,6 +33,10 @@ bin="${elf%.elf}.bin"
 # anything else, but refusing here gives a clearer message (e.g. when handed the bootloader ELF).
 read -r sp rv < <(od -An -tx4 -N8 "$bin")
 sp=$((16#$sp)); rv=$((16#$rv))
+if (( sp >= 0x20000000 && sp <= 0x2003FFF0 && (rv & 1) == 1 && rv >= 0x08000000 && rv < 0x08008000 )); then
+  # the bootloader: USB DFU cannot write it (the bootloader never erases itself), SWD can
+  exec "$(dirname "$0")/flash-swd.sh" "$elf"
+fi
 if (( sp < 0x20000000 || sp > 0x2003FFF0 || (rv & 1) == 0 || rv < 0x08010000 || rv >= 0x08080000 )); then
   printf 'flash.sh: %s is not an app image for 0x08010000 (sp 0x%08x, reset 0x%08x)\n' "$elf" "$sp" "$rv" >&2
   echo 'flash.sh: the bootloader goes in through the ROM loader (bridge PP1, USB-C, dfu-util -d 0483:df11) or SWD: firmware/README.md "Flash"' >&2
