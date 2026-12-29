@@ -1,11 +1,15 @@
-//! Host cost of the scan task's per-scan work, phase by phase (\`cargo run --release -p steno-hands --example scan_cost\`).
+//! Host cost of the scan task's per-scan work, phase by phase (`cargo run --release -p steno-hands --example scan_cost`).
 //!
-//! Runs the same library calls \`app/src/main.rs\` \`scan_task\` makes after the ADC scan, in the same order, on a
+//! Runs the same library calls `app/src/main.rs` `scan_task` makes after the ADC scan, in the same order, on a
 //! synthetic steno session (chords pressed and released, the brain up, the steno profile), and prints the mean time of
 //! each phase on this machine. The numbers are the host's: they rank the phases (what to make faster first) and show
-//! a change's effect; the board's own per-phase times are \`lykboard-calib diag\`'s scan page.
+//! a change's effect; the board's own per-phase times are `lykboard-calib diag`'s scan page.
 
-#![allow(clippy::cast_possible_truncation, clippy::too_many_lines)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::too_many_lines
+)]
 
 use std::hint::black_box;
 use std::time::Instant;
