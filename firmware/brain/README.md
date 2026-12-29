@@ -217,6 +217,19 @@ die of the command just sent.
   "stwih" for *city*, 2026-12-28). Every frame meanwhile carries `flags::BUSY`; the brain's loop is never away from
   the link for longer than a slice (35 ms in the simulation; one reading of up to 1.5 s before, 1,085 ms seen on the
   board). Strokes struck meanwhile queue on the F723 and are typed after it, in order.
+- Where a solver stroke's time goes: `lykboard-calib brain status` also prints, from the brain's own clock, the mean
+  per solver stroke from first go to answer and its parts (inside the solver, around it, between goes), strokes by
+  goes and why a first go ran out, questions and remembered answers, beam steps, the page windows' reads and remaps,
+  strokes that waited, the longest go, strokes read ahead; and the link (how long the slave is not armed after a
+  transfer, how long the F723 takes to clock a frame the line asked for) and the memory (how many of the solver's
+  lists lie in internal RAM, the heap's kind and what the start left free). Two pages of
+  `steno_protocol::dict::Detail`, asked with a dictionary overlay status request whose byte 6 is the page: relayed
+  whole, no F723 update needed. `firmware/docs/solver-bench.md` has the model they are read against.
+- Memory: the heap is TLSF (`.cargo/config.toml`) over 72 KB of internal RAM the bootloader gave back
+  (`dram2_seg`), 160 KB beside the program's data, then the PSRAM. The solver's lists (`Solver::scratch`, 222 KB) are
+  made first and so lie in the internal RAM; the boot log and the status say how many do.
+- Strokes read ahead: the F723's first-up question (a chord's first key up) starts the brain reading that stroke
+  (`Brain::read_ahead`, goes of 10 ms, `SOLVER_AHEAD_US`); nothing is typed and nothing changes until the stroke comes.
 - Solver timing on the chip: `lykboard-calib brain status` prints the strokes the solver read since the brain
   started, their time at the median, 95 % and 99 %, the longest, and a cache line's fetch from flash and from the
   trie's copy in RAM (`steno_protocol::dict::SolverStats`, in the free bytes of a dictionary overlay status, which

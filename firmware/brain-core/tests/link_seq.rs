@@ -148,3 +148,47 @@ fn a_brain_that_restarts_within_the_timeout_is_greeted_again() {
     p.send(0x22, false);
     assert_eq!(p.got, [0x11, 0x22]);
 }
+
+#[test]
+fn a_busy_brain_asks_for_one_transfer_then_lets_its_line_go() {
+    // Held low for as long as the brain read a slow stroke, the line had the F723 clock thousands of transfers a
+    // second into a slave that was not armed: every one a transfer with no frame
+    let mut p = Pair::new();
+    for _ in 0..5 {
+        p.step(1);
+    }
+    assert!(!p.brain.wants_irq(), "nothing waits");
+    p.brain.set_busy(true);
+    assert!(p.brain.wants_irq(), "busy: the F723 is to hear of it");
+    // One transfer with a frame that says so, and the line is let go though the brain is still busy
+    p.step(1);
+    assert!(p.brain.busy() && p.hands.brain_busy());
+    assert!(
+        !p.brain.wants_irq(),
+        "the F723 knows: nothing more to ask for"
+    );
+    for _ in 0..300 {
+        p.step(1);
+        assert!(!p.brain.wants_irq());
+        assert!(
+            p.hands.alive(p.now),
+            "a busy brain stays up: the F723 still hears it"
+        );
+    }
+    // An answer to send pulls it again; once that is acknowledged and the brain no longer busy it is let go
+    p.brain.send(Out::Status {
+        state: steno_protocol::link::BrainState::Ready,
+        slot: 0,
+        detail: 0,
+        uptime_ms: p.now,
+    });
+    assert!(p.brain.wants_irq());
+    p.brain.set_busy(false);
+    for _ in 0..3 {
+        p.step(1);
+    }
+    assert!(!p.brain.wants_irq() && !p.hands.brain_busy());
+    // Busy again: asked again
+    p.brain.set_busy(true);
+    assert!(p.brain.wants_irq());
+}

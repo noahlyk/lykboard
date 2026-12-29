@@ -13,6 +13,7 @@
 //! - [`overlay`]: the dictionary overlay: live edits over the packed dictionary (`docs/board-sync.md`).
 //! - [`session`]: what the brain does with each frame that comes in (the loop of `brain/src/main.rs`).
 //! - [`timing`]: how long solver strokes take on the chip, as percentiles for the status.
+//! - [`phases`]: where a solver stroke's time goes (the solver, the engine around it, waits), a page of the status.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -34,6 +35,7 @@ pub mod nor;
 pub mod ota;
 pub mod overlay;
 pub mod partitions;
+pub mod phases;
 pub mod prompt;
 pub mod session;
 pub mod steno;

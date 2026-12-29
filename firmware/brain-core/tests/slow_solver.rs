@@ -17,7 +17,7 @@
 use std::cell::Cell;
 use steno_brain_core::session::{Identity, Session};
 use steno_brain_core::steno::{
-    Brain, SOLVER_BUDGET_US, SOLVER_SLICE_US, SOLVER_SLOW_BUDGET_US, Solver,
+    Brain, SOLVER_AHEAD_US, SOLVER_BUDGET_US, SOLVER_SLICE_US, SOLVER_SLOW_BUDGET_US, Solver,
 };
 use steno_brain_core::update::Flash;
 use steno_common::hid::{NkroReport, key as k};
@@ -447,4 +447,83 @@ fn solver_words_typed_on_the_board_match_the_full_reading() {
     assert!(compared > 0);
     assert_eq!(board.lost, 0);
     assert_eq!(differ, 0);
+}
+
+#[test]
+fn strokes_read_ahead_type_what_they_type_read_when_they_come() {
+    // The keyboard chip tells the brain of a chord when its first key comes up; the brain reads that stroke on the
+    // time until the last key is up (`Brain::read_ahead`), for as many goes as there is time, sometimes none,
+    // sometimes for a chord that then becomes another stroke. What is typed must not know
+    let Some((lex, dict)) = images() else {
+        eprintln!("skipped: LYK_LEXICON and LYK_DICT not set");
+        return;
+    };
+    let step = std::env::var("STEP")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(700);
+    let Some(runs) = runs(dict, step) else {
+        eprintln!("skipped: RUNS not set");
+        return;
+    };
+    let mut reference = brain(lex, dict, Clock::None);
+    let mut ahead = {
+        let model = steno_solver::Model::open_whole(lex, false).expect("the lexicon opens");
+        let mut solver = Solver::new(Some(model));
+        solver.clock = Some((brain_us as fn() -> u64, SOLVER_BUDGET_US));
+        solver.slow_budget = Some(SOLVER_SLICE_US);
+        solver.ahead_budget = Some(SOLVER_AHEAD_US);
+        Brain::new(
+            PackedDict::open(dict, false).expect("the dictionary opens"),
+            solver,
+        )
+    };
+    let (mut a, mut b) = (
+        steno_brain_core::link::BrainLink::new(),
+        steno_brain_core::link::BrainLink::new(),
+    );
+    let mut rng = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+    let (mut strokes, mut differ) = (0usize, 0usize);
+    for run in runs.iter().take(400) {
+        for (i, &bits) in run.iter().enumerate() {
+            // Now and then the chord told of is not the stroke that comes (a key more went down after the first up)
+            let told = if next() % 8 == 0 {
+                bits ^ 1 << (next() % 20)
+            } else {
+                bits
+            };
+            if told != 0 {
+                ahead.read_ahead(told);
+            }
+            for _ in 0..next() % 5 {
+                if !ahead.reading_slow() {
+                    break;
+                }
+                ahead.read_slow(&mut b, 0);
+            }
+            assert_eq!(
+                b.take_queued(),
+                Vec::new(),
+                "a stroke read ahead types nothing"
+            );
+            reference.stroke(&mut a, i as u16, bits, 0, 0);
+            ahead.stroke(&mut b, i as u16, bits, 0, 0);
+            while ahead.reading_slow() {
+                ahead.read_slow(&mut b, 0);
+            }
+            strokes += 1;
+            differ += usize::from(a.take_queued() != b.take_queued());
+        }
+        reference.reset();
+        ahead.reset();
+    }
+    assert!(strokes > 0);
+    assert!(ahead.read_ahead > 0, "strokes were read ahead");
+    assert_eq!(differ, 0, "of {strokes} strokes");
 }

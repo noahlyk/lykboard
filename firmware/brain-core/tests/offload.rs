@@ -272,3 +272,54 @@ fn unicode_goes_to_keymux_when_it_agreed() {
     let r = run(&["KAFR"], Keymux::Absent, 0);
     assert_eq!(r.unicode, Vec::<String>::new());
 }
+
+#[test]
+fn strokes_that_waited_behind_one_are_read_one_a_call_in_order() {
+    // Each stroke's first go at the solver may take the brain's loop its whole budget: read in one call, a handful that
+    // had waited kept the loop from its link for all their budgets on end
+    let layout = Layout::lyk();
+    let dict = PackedDict::open(image(), true).unwrap();
+    let mut brain = Brain::new(dict, Solver::new(None));
+    let mut link = BrainLink::new();
+    brain.set_host(&mut link, caps::SOLVER_OFFLOAD, 0);
+    let stroke = |s: &str| layout.parse_stroke(s).unwrap();
+    // A stroke no dictionary has: its question goes to keymux and it waits
+    brain.stroke(&mut link, 1, stroke("STPH"), 0, 0);
+    assert!(brain.waiting());
+    let _ = link.take_queued();
+    // Three strokes and a key typed by hand come meanwhile
+    brain.stroke(&mut link, 2, stroke("KAT"), 0, 1);
+    brain.keys(&mut link, "x");
+    brain.stroke(&mut link, 3, stroke("TKOG"), 0, 2);
+    brain.stroke(&mut link, 4, stroke("KAT"), 0, 3);
+    assert_eq!(link.take_queued(), Vec::new(), "they wait behind the first");
+    assert!(
+        !brain.reading_slow(),
+        "nothing to do until keymux answers or its time is up"
+    );
+    let seqs = |link: &mut BrainLink| -> Vec<u16> {
+        link.take_queued()
+            .into_iter()
+            .filter_map(|out| match out {
+                Out::Output { stroke_seq, .. } => Some(stroke_seq),
+                _ => None,
+            })
+            .collect()
+    };
+    // keymux's time is up: the first stroke is typed, and the next one with it, no more
+    brain.poll(&mut link, OFFLOAD_WAIT_MS);
+    assert_eq!(seqs(&mut link), [1, 2]);
+    assert!(brain.reading_slow(), "two more wait");
+    // A stroke that comes now goes behind them
+    brain.stroke(&mut link, 5, stroke("TKOG"), 0, OFFLOAD_WAIT_MS);
+    assert_eq!(link.take_queued(), Vec::new());
+    // One stroke a call (the key typed by hand goes with the stroke after it), in the order they came
+    assert!(brain.read_slow(&mut link, OFFLOAD_WAIT_MS));
+    assert_eq!(seqs(&mut link), [3]);
+    assert!(brain.read_slow(&mut link, OFFLOAD_WAIT_MS));
+    assert_eq!(seqs(&mut link), [4]);
+    assert!(brain.read_slow(&mut link, OFFLOAD_WAIT_MS));
+    assert_eq!(seqs(&mut link), [5]);
+    assert!(!brain.reading_slow());
+    assert!(!brain.read_slow(&mut link, OFFLOAD_WAIT_MS));
+}

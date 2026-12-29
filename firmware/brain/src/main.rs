@@ -50,9 +50,9 @@ use esp_hal::spi::slave::Spi;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{dma_rx_buffer, dma_tx_buffer};
 use flash::Source;
-use steno_brain_core::diag::LinkStats;
+use steno_brain_core::diag::{LinkStats, LinkTimes};
 use steno_brain_core::session::{Identity, Session};
-use steno_brain_core::steno::{Brain, SOLVER_BUDGET_US, SOLVER_SLICE_US, Solver};
+use steno_brain_core::steno::{Brain, SOLVER_AHEAD_US, SOLVER_BUDGET_US, SOLVER_SLICE_US, Solver};
 use steno_protocol::link::FRAME_LEN;
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -70,10 +70,14 @@ const DICT_SLOTS: usize = 32;
 
 /// How much of the lexicon is copied into RAM at start, hottest sections first (`steno_solver::pin_plan`): the
 /// trie's node words (3.5 MB) and count blocks (1.2 MB), the edge masks, the word text ends and the known-word table.
-/// They land in the PSRAM (nothing this big fits the 160 KB of internal heap), whose cache lines come over eight
+/// They land in the PSRAM (nothing this big fits the internal heap), whose cache lines come over eight
 /// data lines; the flash's come over two or four, and a stroke fetches thousands. The other 2.5 MB of PSRAM stay
 /// heap: the solver's remembered readings and the runs it keeps, about a megabyte each at most.
 const LEXICON_RAM: u32 = 5632 << 10;
+
+/// The internal RAM's data addresses (`esp-hal`'s `dram_seg` and `dram2_seg`, `ld/esp32s3/memory.x`): what lies here is
+/// read and written with no cache in between; the PSRAM and the mapped flash are behind the 64 KB data cache.
+const INTERNAL_RAM: core::ops::Range<usize> = 0x3FC8_8000..0x3FD0_0000;
 
 /// A section of the lexicon copied into RAM for good (8-aligned, as the solver's tables need).
 fn ram_copy(pages: &dyn steno_pages::Pages, off: u32, len: u32) -> Option<&'static [u8]> {
@@ -130,8 +134,11 @@ async fn main(_spawner: Spawner) {
     esp_println::logger::init_logger_from_env();
     let peripherals =
         esp_hal::init(esp_hal::Config::default().with_cpu_clock(esp_hal::clock::CpuClock::max()));
-    // Heap: internal RAM for the engine's small allocations, PSRAM for the rest (translation history, solver
-    // working memory: a few hundred KB, ARCHITECTURE.md 5.5 row 4)
+    // Heap: internal RAM first, the 72 KB the second-stage bootloader used and gave back (`dram2_seg`, otherwise
+    // unused) and 160 KB beside the program's own data, then the PSRAM. The internal RAM is for the lists the
+    // solver's beam is built in (`Solver::scratch` below, 222 KB: every step of the beam reads and writes them), the
+    // PSRAM for the rest (the translation history, the runs and readings the solver keeps)
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 72 * 1024);
     esp_alloc::heap_allocator!(size: 160 * 1024);
     // The R8 in ESP32-S3R8: 8 MB octal PSRAM in the package. Named, not detected.
     let psram = esp_hal::psram::PsramConfig {
@@ -139,6 +146,9 @@ async fn main(_spawner: Spawner) {
         ..Default::default()
     };
     esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram, psram);
+    // The solver's lists before anything else is on the heap, so they get the internal RAM (what did not fit it
+    // would go to the PSRAM: the status says how many lie where)
+    let scratch = Solver::scratch();
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
     log::info!("steno-brain {VERSION}");
@@ -153,6 +163,7 @@ async fn main(_spawner: Spawner) {
     });
     // A cache line's fetch from flash and where the trie is read, and where that is (for the status)
     let mut probe = (0u16, 0u16, 0u8);
+    let mut lexicon_ram_kb = 0u32;
     let model = lexicon_src.and_then(|src| match src {
         Source::Whole(image) => steno_solver::Model::open_whole(image, false).ok(),
         Source::Paged(window) => {
@@ -192,6 +203,7 @@ async fn main(_spawner: Spawner) {
                     pinned.push((off, bytes));
                 }
             }
+            lexicon_ram_kb = (LEXICON_RAM - ram_left) >> 10;
             log::info!(
                 "lexicon: {in_ram} sections in RAM ({} KB), {mapped} mapped whole, the rest through \
                  {LEXICON_SLOTS} pages; a line's fetch {} ns from flash, {} ns where the trie is",
@@ -213,11 +225,21 @@ async fn main(_spawner: Spawner) {
         .as_ref()
         .map_or(0, steno_engine::dict::PackedDict::version);
     log::info!("dictionary {have_dict}, solver {have_solver}");
-    let mut solver = Solver::new(model);
+    let mut solver = Solver::with_scratch(model, scratch);
+    // Where the beam's lists ended up: all of them in internal RAM, if the heap was as empty as it should be
+    let homes = solver.homes();
+    let lists_internal = homes.iter().filter(|at| INTERNAL_RAM.contains(at)).count();
+    log::info!(
+        "solver: {lists_internal} of {} lists in internal RAM",
+        homes.len()
+    );
+    solver.stopwatch = Some(now_us);
     // A stroke's first reading has keymux's 30 ms; one that runs out is read on in slices of 25 ms between the
     // link's transfers (`Session::work` below), the solver going on where the slice before stopped
     solver.clock = Some((now_us, SOLVER_BUDGET_US));
     solver.slow_budget = Some(SOLVER_SLICE_US);
+    // A chord whose keys are coming up is read ahead, a short go at a time, until its stroke comes
+    solver.ahead_budget = Some(SOLVER_AHEAD_US);
     // Without a dictionary the brain still answers: an empty one types every stroke as its keys
     let dict = dict.unwrap_or_else(|| {
         let image = alloc::boxed::Box::leak(
@@ -245,6 +267,29 @@ async fn main(_spawner: Spawner) {
     let mut brain = Brain::with_overlay(dict, overlay, solver);
     // The solver's timing for the status: strokes by how long their answer took, and the fetch costs measured above
     brain.stopwatch = Some(now_us);
+    // The page windows' reads and remaps, for the status's account of a solver stroke
+    let windows = (
+        match lexicon_src {
+            Some(Source::Paged(window)) => Some(window),
+            _ => None,
+        },
+        match dict_src {
+            Some(Source::Paged(window)) => Some(window),
+            _ => None,
+        },
+    );
+    let io: &'static dyn Fn() -> [u64; 4] =
+        alloc::boxed::Box::leak(alloc::boxed::Box::new(move || {
+            let of = |window: Option<&steno_pages::Window<flash::MmuMapper>>| {
+                window.map_or((0, 0), |w| {
+                    let s = w.stats();
+                    (s.reads, s.misses)
+                })
+            };
+            let (lexicon, dict) = (of(windows.0), of(windows.1));
+            [lexicon.0, lexicon.1, dict.0, dict.1]
+        }));
+    brain.io = Some(io);
     if have_solver {
         probe.2 |= steno_protocol::dict::solver_flags::LEXICON;
     }
@@ -286,8 +331,21 @@ async fn main(_spawner: Spawner) {
         fw: VERSION,
         have_dict,
     };
+    // What the start left free of the heap, KB of internal RAM and of PSRAM (asked once: the heap walks its every
+    // block to say, which is no work for the loop)
+    let heap_free = (
+        esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::Internal.into()) >> 10,
+        esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::External.into()) >> 10,
+    );
+    log::info!(
+        "heap: {} KB of internal RAM and {} KB of PSRAM free",
+        heap_free.0,
+        heap_free.1
+    );
     let mut frame = [0u8; FRAME_LEN];
     let mut stats = LinkStats::new();
+    let mut times = LinkTimes::new();
+    let mut page_at = 0u32;
     loop {
         // Have the next frame ready before the F723 clocks
         session.link.next_frame(now_ms(), &mut frame);
@@ -298,6 +356,9 @@ async fn main(_spawner: Spawner) {
         while f723_irq.is_low() && waited < 40 {
             Timer::after(Duration::from_micros(25)).await;
             waited += 1;
+        }
+        if waited > 0 {
+            times.waited_out();
         }
         let transfer = match spi.transfer(FRAME_LEN, rx, FRAME_LEN, tx) {
             Ok(t) => t,
@@ -325,18 +386,45 @@ async fn main(_spawner: Spawner) {
         }
         // Only now, with the slave armed, tell the F723 that a frame waits (an IRQ before this would have it clock
         // into a slave that is not listening)
-        if session.link.wants_irq() {
+        let asking = session.link.wants_irq();
+        times.armed(now_us(), asking);
+        if asking {
             irq_out.set_low();
         } else {
             irq_out.set_high();
         }
+        // The F723 has begun to clock this frame: the line is let go, and not pulled again for this frame
+        let mut clocking = false;
         // The master decides when: poll the DMA without blocking the executor, and use the time: the next piece of
         // a commit's CRC pass, a silent F723 ending an update, the restart once a committed update's ack is out
         while !transfer.is_done() {
             Timer::after(Duration::from_micros(50)).await;
+            // The F723 is clocking (its line is low for the length of a transfer): the brain's line has done its
+            // work. Let go now: still low when the transfer ends, it had the F723 clock again at once, into a slave
+            // that is not armed yet (the brain sees the end up to 50 us late, then reads the frame and makes the next)
+            if !clocking && f723_irq.is_low() {
+                clocking = true;
+                irq_out.set_high();
+            }
             stats.sample(link_hw::pads());
             beat(&mut stats, irq_out.is_set_low());
             let now = now_ms();
+            // The link's and the memory's page of the status, once a second
+            if now.wrapping_sub(page_at) >= 1000 {
+                page_at = now;
+                use steno_protocol::dict::detail::link as at;
+                let mut page = times.page(&stats, session.link.resent);
+                page.set(at::LISTS_INTERNAL, lists_internal as u64);
+                page.set(at::LISTS, homes.len() as u64);
+                page.set(at::FREE_INTERNAL_KB, heap_free.0 as u64);
+                page.set(at::FREE_PSRAM_KB, heap_free.1 as u64);
+                page.set(
+                    at::HEAP_TLSF,
+                    u64::from(option_env!("ESP_ALLOC_CONFIG_HEAP_ALGORITHM") == Some("TLSF")),
+                );
+                page.set(at::LEXICON_RAM_KB, u64::from(lexicon_ram_kb));
+                brain.link_page = page.values;
+            }
             session.service(&mut store.data, &identity, now);
             // A stroke the solver needs long for: one slice of it now that a frame (with its ack and the busy flag)
             // is armed, then back to the link; the F723 has the ack while the brain reads, and waits patiently
@@ -347,13 +435,17 @@ async fn main(_spawner: Spawner) {
             if session.reboot_due(now) {
                 esp_hal::system::software_reset();
             }
-            if session.link.wants_irq() {
+            if !clocking && session.link.wants_irq() {
+                if irq_out.is_set_high() {
+                    times.asked(now_us());
+                }
                 irq_out.set_low();
             }
         }
         let (s, (r, t)) = transfer.wait();
         (spi, rx, tx) = (s, r, t);
         irq_out.set_high();
+        times.done(now_us());
         let mut incoming = [0u8; FRAME_LEN];
         incoming.copy_from_slice(&rx.as_slice()[..FRAME_LEN]);
         if stats.on_done(&incoming, link_hw::last_bits()) {

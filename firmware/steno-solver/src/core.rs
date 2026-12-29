@@ -517,10 +517,19 @@ pub struct Scratch {
     /// The beam being built: its cheapest candidate, its positions (each node once, in the order
     /// they came), the root's candidates, and room for the skips' rounds
     best: u32,
-    beam: Vec<St>,
+    beam: scratch::Spill,
     roots: Vec<St>,
-    frontier: Vec<St>,
-    next: Vec<St>,
+    frontier: scratch::Spill,
+    next: scratch::Spill,
+    /// (Board) Lists not in use, kept to be used again ([`Scratch::list`]), and the two long lists a stroke is
+    /// gathered in (what its readings reach, and that settled with what ends there)
+    pool: Vec<Vec<St>>,
+    gathered: Vec<St>,
+    ends: Vec<St>,
+    /// (Board) A reading cut short is not wanted ([`Scratch::set_drop_cut`])
+    drop_cut: bool,
+    /// (Board) Times the beam asked whether there is time left ([`Scratch::checks`])
+    checks: u64,
     /// The runs read last, step by step, most recent first: keymux asks again on every stroke, and
     /// the next run usually is one of these and one stroke more (it also asks for the newest
     /// stroke alone, so one run kept is not enough)
@@ -637,10 +646,15 @@ impl Scratch {
             memo: None,
             partial: None,
             best: u32::MAX,
-            beam: Vec::new(),
+            beam: scratch::Spill::default(),
             roots: Vec::new(),
-            frontier: Vec::new(),
-            next: Vec::new(),
+            frontier: scratch::Spill::default(),
+            next: scratch::Spill::default(),
+            pool: Vec::new(),
+            gathered: Vec::new(),
+            ends: Vec::new(),
+            drop_cut: false,
+            checks: 0,
             runs: Vec::new(),
             steps: 0,
             folded: Vec::new(),
@@ -670,7 +684,7 @@ impl Scratch {
     fn begin_beam(&mut self) {
         self.begin();
         self.best = u32::MAX;
-        self.beam.clear();
+        self.beam.begin();
         self.roots.clear();
     }
     /// A candidate for the beam being built: the root's are kept apart, every other node once.
@@ -1836,13 +1850,13 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         roots.truncate(KEEP_ENDS);
         let limit = best + self.rel;
         if skips {
-            frontier.clear();
+            frontier.begin();
             frontier.extend_from_slice(&roots);
             frontier.extend_from_slice(&sc.beam);
             let mut seen = None;
             for round in 0..MAX_DELETES {
-                next.clear();
-                for s in &frontier {
+                next.begin();
+                for s in frontier.iter() {
                     if s.cost > limit {
                         continue;
                     }
@@ -1885,16 +1899,18 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 core::mem::swap(&mut frontier, &mut next);
             }
         }
-        let mut out: Vec<St> = sc
-            .beam
-            .iter()
-            .filter(|s| s.cost <= limit)
-            .copied()
-            .collect();
-        if out.len() > self.beam {
-            out.select_nth_unstable_by_key(self.beam - 1, |s| s.cost);
-            out.truncate(self.beam);
+        // (Board) The positions within the limit, in the beam's order, in a list of the working memory's own (the
+        // skips are done with it); the same choice among them as lyk's, then a list kept for it ([`Scratch::list`])
+        frontier.begin();
+        for s in sc.beam.iter().filter(|s| s.cost <= limit) {
+            frontier.push(*s);
         }
+        if frontier.len() > self.beam {
+            frontier.select_nth_unstable_by_key(self.beam - 1, |s| s.cost);
+            frontier.truncate(self.beam);
+        }
+        let mut out = sc.list();
+        out.extend_from_slice(&frontier);
         // Finished readings are measured against each other, not against half-matched words that
         // may never finish
         let best_root = roots.first().map_or(0, |r| r.cost);
@@ -1973,7 +1989,9 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         while let Some(top) = stack.last_mut() {
             let (i, depth) = (top.at, top.depth);
             if i >= top.hi {
-                stack.pop();
+                if let Some(done) = stack.pop() {
+                    sc.recycle(done.states);
+                }
                 continue;
             }
             if alts[i].0.len() == depth {
@@ -2028,7 +2046,9 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             }
             let next = self.step(sc, arena, &top.states, tok);
             top.at = j;
-            if !next.is_empty() {
+            if next.is_empty() {
+                sc.recycle(next);
+            } else {
                 stack.push(Frame {
                     at: i,
                     hi: j,
@@ -2217,10 +2237,10 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             return Vec::new();
         }
         let arena = &sc.runs[0].arena;
-        let states = sc.runs[0].before[k].clone();
-        let ends: Vec<St> = states
-            .into_iter()
+        let ends: Vec<St> = sc.runs[0].before[k]
+            .iter()
             .filter(|s| s.node == 0 && s.back != NO_BACK)
+            .copied()
             .collect();
         let mut out: Vec<Reading> = Vec::new();
         for s in ends {
@@ -2352,7 +2372,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             } else {
                 NO_BACK
             };
-            p.before.push(self.settle(
+            let first = self.settle(
                 sc,
                 &p.arena,
                 &[St {
@@ -2365,7 +2385,10 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                     trail: NO_BACK,
                 }],
                 true,
-            ));
+            );
+            // (Board) Kept at its own length; the list it was made in is used again
+            p.before.push(first.as_slice().to_vec());
+            sc.recycle(first);
             p.arena_at.push(p.arena.len());
             p.hard_until_at.push(0);
         } else {
@@ -2418,7 +2441,6 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         let hard = i < hard_until;
         p.hard.push(hard);
         p.hard_until_at.push(hard_until);
-        let states = p.before[i].clone();
         // (Board) A walk of this very stroke the deadline cut short goes on from where it stopped (one of another
         // stroke stays kept: it is that stroke's to take), with what was worked out before it: the stroke's
         // readings and the pieces ending with it
@@ -2441,7 +2463,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         let next = if Self::is_marker(run, i) {
             // A stroke of the star alone is the star ladder's marker (`+*`): it only tells a word
             // from one that sounds the same, so it is used, at a marker's cost, and reads as nothing
-            let mut next: Vec<St> = states
+            let mut next: Vec<St> = p.before[i]
                 .iter()
                 .map(|s| St {
                     cost: s.cost + self.c.marker,
@@ -2479,14 +2501,18 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 }
                 sc.folded.clear();
                 // Each stroke must match at least one sound of the word it is read into
-                let starting: Vec<St> = states.iter().map(|s| St { used: false, ..*s }).collect();
+                let mut starting = sc.list();
+                starting.extend(p.before[i].iter().map(|s| St { used: false, ..*s }));
                 let first = Frame {
                     at: 0,
                     hi: alts.len(),
                     depth: 0,
                     states: starting,
                 };
-                (alts, alloc::vec![first], Vec::new())
+                // (Board) What the readings reach is gathered in the working memory's own long list
+                let mut gathered = core::mem::take(&mut sc.gathered);
+                gathered.clear();
+                (alts, alloc::vec![first], gathered)
             };
             if sc.trace {
                 sc.alts.resize(i + 1, Vec::new());
@@ -2517,9 +2543,19 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 next.retain(|s| s.used);
             }
             let mut folded = core::mem::take(&mut sc.folded);
-            let mut next = self.settle(sc, &p.arena, &next, false);
+            let settled = self.settle(sc, &p.arena, &next, false);
+            // (Board) The long list goes back for the next stroke, and what was settled goes on in the other one
+            // (it grows by what ends here; the list it was settled in stays as long as it is, to be used again)
+            if next.capacity() >= sc.gathered.capacity() {
+                next.clear();
+                sc.gathered = next;
+            }
+            let mut next = core::mem::take(&mut sc.ends);
+            next.clear();
+            next.extend_from_slice(&settled);
             let mut emitted = Vec::new();
-            self.emit(&next, &mut p.arena, &mut emitted);
+            self.emit(&settled, &mut p.arena, &mut emitted);
+            sc.recycle(settled);
             next.extend(emitted);
             if !folded.is_empty() {
                 self.fold_plurals(sc, &mut p.arena, &mut folded, &mut next);
@@ -2530,7 +2566,14 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         };
         let mut next = next;
         self.keep_ends(&p.arena, &mut next, p.locked.as_deref());
-        p.before.push(self.settle(sc, &p.arena, &next, true));
+        let settled = self.settle(sc, &p.arena, &next, true);
+        // (Board) Kept at its own length; the lists it was made in are used again
+        p.before.push(settled.as_slice().to_vec());
+        sc.recycle(settled);
+        if next.capacity() >= sc.ends.capacity() {
+            next.clear();
+            sc.ends = next;
+        }
         p.arena_at.push(p.arena.len());
     }
 
@@ -2598,6 +2641,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         let settled = self.settle(sc, arena, folded, false);
         let mut ends = Vec::new();
         self.emit(&settled, arena, &mut ends);
+        sc.recycle(settled);
         for e in ends {
             if matches!(self.after(arena, e.back), After::Short | After::Other) {
                 arena.push((e.back, Piece::Suffix(plural as u32)));
@@ -3142,6 +3186,10 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         let (head, tail) = run.split_at(run.len().min(MAX_RUN));
         sc.done = head.len();
         let best = self.best_locked(sc, head, locked, prev);
+        // (Board) Cut short, and the caller reads the run again: nothing is made of what was read so far
+        if sc.drop_cut && sc.expired {
+            return None;
+        }
         // Out of time: the strokes read so far as their best reading, the rest read back ([`Scratch::set_deadline`])
         let (head, cut) = head.split_at(sc.done.min(head.len()));
         let limit = THRESHOLD + THRESHOLD_PER_STROKE * head.len() as u32;

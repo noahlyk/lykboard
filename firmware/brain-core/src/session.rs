@@ -162,7 +162,7 @@ impl Session {
     /// calls it first too, so nothing is ever read out of order.
     pub fn work(&mut self, brain: &mut Brain<'_>, now: u32) {
         brain.read_slow(&mut self.link, now);
-        self.link.set_busy(brain.reading_slow());
+        self.link.set_busy(brain.busy());
     }
 
     /// The F723's Hello: a new session. An update of the old one is over (its host is gone or starting again).
@@ -221,6 +221,8 @@ impl Session {
         now: u32,
         frame: &[u8; FRAME_LEN],
     ) {
+        // For the status's pages
+        brain.longest_loop_ms = self.longest_ms;
         // A stroke waiting to be read again comes before what this frame brings
         self.work(brain, now);
         // A stroke held for keymux past its deadline types the brain's own reading
@@ -242,9 +244,16 @@ impl Session {
                 brain.keys(&mut self.link, core::str::from_utf8(text).unwrap_or(""));
             }
             In::KeyUp { stroke, released } => {
-                let send =
-                    self.updater.part() != Some(Part::Dict) && brain.sends_early(released, stroke);
+                let reads = self.updater.part() != Some(Part::Dict);
+                let send = reads && brain.sends_early(released, stroke);
                 self.link.send(Out::SendEarly { stroke, send });
+                // The chord's keys are coming up: read it on the time until the last one is (unless it is sent now)
+                if reads && !send {
+                    brain.set_solver_paused(
+                        self.updater.part() == Some(Part::Lexicon) || self.lexicon_rewritten,
+                    );
+                    brain.read_ahead(stroke);
+                }
             }
             In::ResetContext => brain.reset(),
             // What keymux agreed to: solver misses are offloaded while it reads them too
@@ -312,6 +321,6 @@ impl Session {
         if busy != self.updater.busy() {
             self.status(id, now);
         }
-        self.link.set_busy(brain.reading_slow());
+        self.link.set_busy(brain.busy());
     }
 }

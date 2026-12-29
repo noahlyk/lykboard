@@ -107,6 +107,16 @@ impl<D: Dictionary + Spellings, R: Reader> Engine<D, R> {
         &self.modes
     }
 
+    /// (Board) Whether a stroke struck now, not a repeat, that the reader gives up ([`Reader::gave_up`]) leaves the
+    /// engine as it was with nothing to put back: no mode is on or armed, so the stroke goes straight to the
+    /// translator, which takes it back itself ([`Translator::gave_up`]). Else the caller keeps a [`Self::snapshot`].
+    pub const fn takes_back_itself(&self) -> bool {
+        self.modes.plain()
+            && self.modes.once_armed_at.is_none()
+            && self.modes.outline_each.is_none()
+            && self.modes.raw_shadow.is_none()
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             history: self.translator.history().clone(),

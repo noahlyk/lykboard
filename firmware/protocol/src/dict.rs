@@ -488,6 +488,276 @@ impl SolverStats {
     }
 }
 
+/// A page of the brain's own measurements, asked for with a DictStatus request whose byte 6 is the page's number
+/// ([`Detail::request`]; 0, as every request before had it, is the overlay's status) and answered in a DictStatus
+/// answer the F723 relays whole like any other: `[4]` [`Detail::MARK`] | page, `[5]` the layout (1), `[6..64]`
+/// 29 values of 16 bits, each saturating. A brain from before answers the overlay's status instead ([`Detail::read`]
+/// is then `None`). Which value is what: [`detail`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Detail {
+    pub page: u8,
+    pub values: [u16; Self::VALUES],
+}
+
+impl Detail {
+    pub const VALUES: usize = 29;
+    /// The high half of an answer's byte 4 (the overlay's status has its format there, a small number).
+    pub const MARK: u8 = 0xD0;
+    const LAYOUT: u8 = 1;
+
+    pub const fn new(page: u8) -> Self {
+        Self {
+            page,
+            values: [0; Self::VALUES],
+        }
+    }
+
+    /// The request for `page` (1 to 15). It carries no time, so it sets nothing on the brain.
+    pub const fn request(id: u8, page: u8) -> [u8; REPORT_LEN] {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::DICT_STATUS;
+        r[1] = id;
+        r[6] = page;
+        r
+    }
+
+    /// The page a DictStatus request asks for (0: the overlay's status).
+    pub const fn asked(request: &[u8; REPORT_LEN]) -> u8 {
+        if request[0] == cmd::DICT_STATUS {
+            request[6] & 0x0F
+        } else {
+            0
+        }
+    }
+
+    /// Put `value` at `at`, saturating.
+    pub fn set(&mut self, at: usize, value: u64) {
+        if let Some(v) = self.values.get_mut(at) {
+            *v = u16::try_from(value).unwrap_or(u16::MAX);
+        }
+    }
+
+    pub const fn get(&self, at: usize) -> u16 {
+        self.values[at]
+    }
+
+    pub fn encode(&self, id: u8) -> [u8; REPORT_LEN] {
+        let mut r = answer(cmd::DICT_STATUS, 0, code::OK, id);
+        r[4] = Self::MARK | (self.page & 0x0F);
+        r[5] = Self::LAYOUT;
+        for (i, v) in self.values.iter().enumerate() {
+            r[6 + 2 * i..8 + 2 * i].copy_from_slice(&v.to_le_bytes());
+        }
+        r
+    }
+
+    /// The page of an answer, `None` when it is not one (an older brain's overlay status, an error).
+    pub fn read(r: &[u8; REPORT_LEN]) -> Option<Self> {
+        if r[0] != cmd::DICT_STATUS
+            || r[1] != crate::tagteam::status::OK
+            || r[4] & 0xF0 != Self::MARK
+            || r[5] != Self::LAYOUT
+        {
+            return None;
+        }
+        let mut d = Self::new(r[4] & 0x0F);
+        for (i, v) in d.values.iter_mut().enumerate() {
+            *v = u16_at(r, 6 + 2 * i);
+        }
+        Some(d)
+    }
+}
+
+/// What the values of a [`Detail`] page are. Times of [`solver`] are means over the strokes the solver read since the
+/// brain started, in tenths of a millisecond, unless they say otherwise.
+pub mod detail {
+    /// Page 1: where a solver stroke's time goes.
+    pub mod solver {
+        pub const PAGE: u8 = 1;
+        /// Strokes the solver read, and of those the ones read in more than one go
+        pub const STROKES: usize = 0;
+        pub const MORE_GOES: usize = 1;
+        /// Strokes by goes: 1, 2, 3 or 4, 5 to 8, 9 and more; and the most goes one took
+        pub const GOES_1: usize = 2;
+        pub const GOES_2: usize = 3;
+        pub const GOES_4: usize = 4;
+        pub const GOES_8: usize = 5;
+        pub const GOES_MORE: usize = 6;
+        pub const MAX_GOES: usize = 7;
+        /// Why a first go ran out: its one question took the whole budget, or it had several
+        pub const OUT_ONE_QUESTION: usize = 8;
+        pub const OUT_SEVERAL: usize = 9;
+        /// Strokes typed cut short (out of every go)
+        pub const CUT_SHORT: usize = 10;
+        /// Questions asked of the solver, and how many of them remembered readings answered
+        pub const QUESTIONS: usize = 11;
+        pub const REMEMBERED: usize = 12;
+        /// From the stroke's frame to its answer queued; of that inside the solver; the rest of its goes (the
+        /// dictionary, the engine); waiting between goes (the link served, strokes before it)
+        pub const TOTAL: usize = 13;
+        pub const SOLVING: usize = 14;
+        pub const TRANSLATING: usize = 15;
+        pub const BETWEEN: usize = 16;
+        /// Strokes that waited behind another, their mean wait (tenths of a ms) and the longest (ms)
+        pub const WAITED: usize = 17;
+        pub const WAIT: usize = 18;
+        pub const WAIT_MAX_MS: usize = 19;
+        /// Per stroke: the beam's steps (looks at the clock), reads through the lexicon's page window and remaps of
+        /// it in tenths, the same of the dictionary's
+        pub const STEPS: usize = 20;
+        pub const LEXICON_READS: usize = 21;
+        pub const LEXICON_REMAPS_X10: usize = 22;
+        pub const DICT_READS: usize = 23;
+        pub const DICT_REMAPS_X10: usize = 24;
+        /// The longest single go at a solver stroke, and the longest the brain's loop was held up for anything, ms
+        pub const LONGEST_GO_MS: usize = 25;
+        pub const LONGEST_LOOP_MS: usize = 26;
+        /// Strokes of any kind that had been read ahead when they came (their chord's keys coming up), and of those
+        /// the ones read to the end by then
+        pub const READ_AHEAD: usize = 27;
+        pub const READ_AHEAD_DONE: usize = 28;
+    }
+
+    /// Page 2: the link as the brain sees it, and its memory.
+    pub mod link {
+        pub const PAGE: u8 = 2;
+        /// Transfers the F723 clocked, in thousands, and those with a frame of its in them, in thousands
+        pub const DONE_K: usize = 0;
+        pub const FRAMED_K: usize = 1;
+        /// From a transfer's end to the slave armed again (the time the F723 clocks into nothing): mean and longest,
+        /// microseconds
+        pub const REARM_US: usize = 2;
+        pub const REARM_MAX_US: usize = 3;
+        /// From the brain's line asking (a frame waits, the slave armed) to the F723's transfer done: how many, mean
+        /// and longest, microseconds
+        pub const ASKED: usize = 4;
+        pub const ANSWER_US: usize = 5;
+        pub const ANSWER_MAX_US: usize = 6;
+        /// Transfers that came while the F723's line was low at arming time (it was waited out)
+        pub const WAITED_OUT: usize = 7;
+        /// The solver's lists in internal RAM, and how many there are
+        pub const LISTS_INTERNAL: usize = 8;
+        pub const LISTS: usize = 9;
+        /// Free heap once the brain had started, KB: internal RAM, PSRAM
+        pub const FREE_INTERNAL_KB: usize = 10;
+        pub const FREE_PSRAM_KB: usize = 11;
+        /// 1: the heap is TLSF, 0: first fit
+        pub const HEAP_TLSF: usize = 12;
+        /// The lexicon in RAM, KB
+        pub const LEXICON_RAM_KB: usize = 13;
+        /// Frames the brain made again (the F723's ack did not cover them yet: every frame once at least, its ack
+        /// comes with the F723's next frame)
+        pub const RESENT: usize = 14;
+    }
+
+    use super::Detail;
+
+    /// A mean time in tenths of a millisecond, written as milliseconds.
+    struct Tenths(u16);
+
+    impl core::fmt::Display for Tenths {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            write!(f, "{}.{} ms", self.0 / 10, self.0 % 10)
+        }
+    }
+
+    /// A solver page as text for a person (the host's tools print it; the brain itself never calls this).
+    pub fn write_solver(d: &Detail, out: &mut impl core::fmt::Write) -> core::fmt::Result {
+        use solver as at;
+        let v = |i: usize| d.get(i);
+        let ms = |i: usize| Tenths(d.get(i));
+        let plus = |i: usize| if d.get(i) == u16::MAX { "+" } else { "" };
+        if v(at::STROKES) == 0 {
+            return out.write_str("solver phases: no stroke read by the solver yet\n");
+        }
+        write!(
+            out,
+            "solver phases, mean per stroke over {}{} strokes: {} from first go to answer = {} in the solver + {} around \
+             it (dictionary, engine) + {} between goes (link served)\n\
+             goes at a stroke: 1 go {}, 2 goes {}, 3-4 {}, 5-8 {}, more {} (most {}); a first go ran out {} times on one \
+             question, {} times with several sharing it; typed cut short {}\n\
+             questions {}{} ({} from remembered readings); per stroke {} beam steps, {} reads and {}.{} remaps of the \
+             lexicon's page window, {} reads and {}.{} remaps of the dictionary's\n\
+             {} strokes waited behind another: {} on average, {} ms at most; the longest single go {} ms, the longest \
+             the brain's loop was held up {} ms\n\
+             read ahead while their keys came up: {}{} strokes (of every kind), {} of them to the end before they came\n",
+            v(at::STROKES),
+            plus(at::STROKES),
+            ms(at::TOTAL),
+            ms(at::SOLVING),
+            ms(at::TRANSLATING),
+            ms(at::BETWEEN),
+            v(at::GOES_1),
+            v(at::GOES_2),
+            v(at::GOES_4),
+            v(at::GOES_8),
+            v(at::GOES_MORE),
+            v(at::MAX_GOES),
+            v(at::OUT_ONE_QUESTION),
+            v(at::OUT_SEVERAL),
+            v(at::CUT_SHORT),
+            v(at::QUESTIONS),
+            plus(at::QUESTIONS),
+            v(at::REMEMBERED),
+            v(at::STEPS),
+            v(at::LEXICON_READS),
+            v(at::LEXICON_REMAPS_X10) / 10,
+            v(at::LEXICON_REMAPS_X10) % 10,
+            v(at::DICT_READS),
+            v(at::DICT_REMAPS_X10) / 10,
+            v(at::DICT_REMAPS_X10) % 10,
+            v(at::WAITED),
+            ms(at::WAIT),
+            v(at::WAIT_MAX_MS),
+            v(at::LONGEST_GO_MS),
+            v(at::LONGEST_LOOP_MS),
+            v(at::READ_AHEAD),
+            plus(at::READ_AHEAD),
+            v(at::READ_AHEAD_DONE),
+        )
+    }
+
+    /// A link page as text for a person.
+    pub fn write_link(d: &Detail, out: &mut impl core::fmt::Write) -> core::fmt::Result {
+        use link as link_at;
+        let v = |i: usize| d.get(i);
+        let plus = |i: usize| if d.get(i) == u16::MAX { "+" } else { "" };
+        write!(
+            out,
+            "link, as the brain sees it: {}{} thousand transfers clocked, {}{} thousand with a frame of the F723's; the \
+             slave armed again {} us after a transfer's end on average, {}{} us at most (a transfer the F723 clocks in \
+             that time gets nothing); the brain asked for a transfer {}{} times and had it done {} us later on average, \
+             {}{} us at most; {} frames made again (each goes twice at least: the F723's ack comes with its next frame); {} times the F723 was clocking when the slave was to be armed\n\
+             memory: {} of the solver's {} lists in internal RAM (the rest behind the data cache, in the PSRAM), {} KB of \
+             the lexicon in RAM, heap {} with {} KB of internal RAM and {} KB of PSRAM free after the start\n",
+            v(link_at::DONE_K),
+            plus(link_at::DONE_K),
+            v(link_at::FRAMED_K),
+            plus(link_at::FRAMED_K),
+            v(link_at::REARM_US),
+            v(link_at::REARM_MAX_US),
+            plus(link_at::REARM_MAX_US),
+            v(link_at::ASKED),
+            plus(link_at::ASKED),
+            v(link_at::ANSWER_US),
+            v(link_at::ANSWER_MAX_US),
+            plus(link_at::ANSWER_MAX_US),
+            v(link_at::RESENT),
+            v(link_at::WAITED_OUT),
+            v(link_at::LISTS_INTERNAL),
+            v(link_at::LISTS),
+            v(link_at::LEXICON_RAM_KB),
+            if v(link_at::HEAP_TLSF) == 1 {
+                "TLSF"
+            } else {
+                "first fit"
+            },
+            v(link_at::FREE_INTERNAL_KB),
+            v(link_at::FREE_PSRAM_KB),
+        )
+    }
+}
+
 /// The fields of a DictStatus answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Status {
@@ -776,6 +1046,33 @@ impl HandoffStroke {
 #[allow(clippy::many_single_char_names)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_detail_page_is_asked_for_and_read_back_and_an_old_brains_answer_is_none() {
+        let request = Detail::request(9, detail::solver::PAGE);
+        assert_eq!(Detail::asked(&request), 1);
+        // An ordinary status request asks for no page, and still decodes as one
+        let plain = Request::Status { id: 3, time: 77 }.encode().unwrap();
+        assert_eq!(Detail::asked(&plain), 0);
+        assert!(matches!(
+            Request::decode(&request),
+            Ok(Request::Status { id: 9, time: 0 })
+        ));
+        let mut page = Detail::new(detail::solver::PAGE);
+        page.set(detail::solver::STROKES, 69);
+        page.set(detail::solver::TOTAL, 1_000_000);
+        let answer = page.encode(9);
+        assert_eq!(head(&answer), (crate::tagteam::status::OK, code::OK, 9));
+        let read = Detail::read(&answer).expect("a page");
+        assert_eq!(read, page);
+        assert_eq!(read.get(detail::solver::TOTAL), u16::MAX);
+        // A brain from before answers the overlay's status: no page
+        assert_eq!(Detail::read(&Status::default().encode(9)), None);
+        // An error is no page either
+        let mut refused = answer;
+        refused[1] = crate::tagteam::status::BUSY;
+        assert_eq!(Detail::read(&refused), None);
+    }
 
     #[test]
     fn solver_stats_ride_in_a_status_answers_free_bytes() {

@@ -23,6 +23,7 @@
 
 use crate::link::{BrainLink, Out};
 use crate::overlay::{Layered, Overlay, Region};
+use crate::phases::{Counters, Phases, Track};
 use crate::prompt::{Kind, Next, Prompt, SHOWN, Stage, Struck};
 use crate::timing::Timing;
 use alloc::collections::VecDeque;
@@ -59,6 +60,10 @@ pub const SOLVER_SLOW_BUDGET_US: u64 = 4_000_000;
 /// slice costs only the stroke's dictionary lookups again (a millisecond or two).
 pub const SOLVER_SLICE_US: u64 = 25_000;
 
+/// How long one go at a stroke read ahead may take, in microseconds ([`Brain::read_ahead`]): short, since the stroke
+/// that then comes may be another one, and waits for the go to end.
+pub const SOLVER_AHEAD_US: u64 = 10_000;
+
 /// How many slices a stroke gets before its reading is typed cut short: [`SOLVER_SLOW_BUDGET_US`] of them.
 pub const SOLVER_SLICES: u32 = (SOLVER_SLOW_BUDGET_US / SOLVER_SLICE_US) as u32;
 
@@ -92,12 +97,23 @@ pub struct Solver<'a> {
     /// [`SOLVER_SLICE_US`] on the brain; `None`: a stroke whose reading ran out of time is typed with what was read,
     /// never read again)
     pub slow_budget: Option<u64>,
+    /// How long one go at a stroke read ahead may take, in the clock's unit ([`Brain::read_ahead`],
+    /// [`SOLVER_AHEAD_US`] on the brain; `None`: no stroke is read ahead)
+    pub ahead_budget: Option<u64>,
     /// The questions now are a second reading's
     slow: core::cell::Cell<bool>,
+    /// The questions now are of a stroke read ahead
+    ahead: core::cell::Cell<bool>,
     /// A question since [`Self::begin_stroke`] ran out of time
     ran_out: core::cell::Cell<bool>,
     /// This stroke is taken back and read again if a question runs out of time ([`Self::begin_stroke`])
     retrying: core::cell::Cell<bool>,
+    /// When this go at the stroke runs out, on the clock, once a question has started it: the questions of one go
+    /// share one budget (each had its own, so a stroke of four questions held the brain's loop four budgets long)
+    until: core::cell::Cell<Option<u64>>,
+    /// A clock to time the solver's own work with (microseconds; `None`: not timed), and that time since the start
+    pub stopwatch: Option<fn() -> u64>,
+    solving_us: core::cell::Cell<u64>,
     /// Questions asked and answered, and how many ran out of time
     pub asked: core::cell::Cell<u32>,
     pub late: core::cell::Cell<u32>,
@@ -111,11 +127,20 @@ pub struct Solver<'a> {
 
 impl<'a> Solver<'a> {
     pub fn new(model: Option<Model<'a, Paged>>) -> Self {
-        let mut scratch = model
-            .as_ref()
-            .map_or_else(Scratch::new_empty, Model::scratch);
-        // The beam's lists first, while the allocator's first region (the brain's internal RAM) is free
+        Self::with_scratch(model, Self::scratch())
+    }
+
+    /// The solver's working memory with the lists its beam is built in made already (`Scratch::reserve`). The brain
+    /// makes it before anything else is on its heap, so they lie in its internal RAM, which no cache stands in front
+    /// of: a quarter megabyte that every step of the beam reads and writes.
+    pub fn scratch() -> Scratch {
+        let mut scratch = Scratch::new_empty();
         scratch.reserve();
+        scratch
+    }
+
+    /// [`Self::new`] with working memory made earlier ([`Self::scratch`]).
+    pub fn with_scratch(model: Option<Model<'a, Paged>>, mut scratch: Scratch) -> Self {
         // A run asked again (a word struck again, a stroke after other text) is answered at once
         scratch.remember_readings(MEMO_RUNS);
         Self {
@@ -123,9 +148,14 @@ impl<'a> Solver<'a> {
             scratch: RefCell::new(scratch),
             clock: None,
             slow_budget: None,
+            ahead_budget: None,
             slow: core::cell::Cell::new(false),
+            ahead: core::cell::Cell::new(false),
             ran_out: core::cell::Cell::new(false),
             retrying: core::cell::Cell::new(false),
+            until: core::cell::Cell::new(None),
+            stopwatch: None,
+            solving_us: core::cell::Cell::new(0),
             asked: core::cell::Cell::new(0),
             late: core::cell::Cell::new(0),
             question: RefCell::new(None),
@@ -170,6 +200,7 @@ impl<'a> Solver<'a> {
     pub fn begin_stroke(&self, retrying: bool) {
         self.ran_out.set(false);
         self.retrying.set(retrying);
+        self.until.set(None);
     }
 
     /// Remember no readings (every question read in full, as before `MEMO_RUNS`): for measuring.
@@ -182,6 +213,24 @@ impl<'a> Solver<'a> {
         self.scratch.borrow().memo_counts()
     }
 
+    /// What the solver has done since the start: its own time, its questions, those remembered readings answered,
+    /// the beam's steps. (The page windows' part of [`Counters`] is the glue's, [`Brain::io`].)
+    pub fn counters(&self) -> Counters {
+        let sc = self.scratch.borrow();
+        Counters {
+            solving_us: self.solving_us.get(),
+            questions: u64::from(self.asked.get()),
+            remembered: sc.memo_counts().0,
+            steps: sc.checks(),
+            io: [0; 4],
+        }
+    }
+
+    /// Where the lists the beam is built in lie (`Scratch::homes`), for the glue to say which are in internal RAM.
+    pub fn homes(&self) -> Vec<usize> {
+        self.scratch.borrow().homes()
+    }
+
     /// Whether a question since [`Self::begin_stroke`] ran out of time.
     pub const fn ran_out(&self) -> bool {
         self.ran_out.get()
@@ -190,6 +239,11 @@ impl<'a> Solver<'a> {
     /// The next questions are a second reading's ([`Self::slow_budget`]), or not.
     pub fn set_slow(&self, on: bool) {
         self.slow.set(on);
+    }
+
+    /// The next questions are of a stroke read ahead ([`Self::ahead_budget`]), or not.
+    pub fn set_ahead(&self, on: bool) {
+        self.ahead.set(on);
     }
 }
 
@@ -202,6 +256,19 @@ impl Reader for Solver<'_> {
     fn plain(&self) -> bool {
         // An answer given for keymux's (`preset`) is keymux's solver's: plain too
         self.model.as_ref().is_some_and(Model::plain)
+    }
+
+    fn may_give_up(&self) -> bool {
+        self.retrying.get()
+    }
+
+    fn gave_up(&self) -> bool {
+        // A stroke's first reading that ran out of time is read again (`Brain::read_slow`)
+        self.retrying.get() && self.ran_out.get()
+    }
+
+    fn ahead(&self) -> bool {
+        self.ahead.get()
     }
 
     fn groups(
@@ -242,16 +309,34 @@ impl Reader for Solver<'_> {
             let mut sc = self.scratch.borrow_mut();
             // The budget starts at the solver's first look at the clock: a question answered from remembered
             // readings takes none
-            sc.set_budget(self.clock.map(|(now, budget)| {
-                let budget = if self.slow.get() {
-                    self.slow_budget.unwrap_or(budget)
-                } else {
-                    budget
-                };
-                (now, budget)
-            }));
+            match (self.clock, self.until.get()) {
+                // A question before this one started the go's budget: this one has what is left of it
+                (Some((now, _)), Some(until)) => {
+                    sc.set_deadline(Some(steno_solver::Deadline { now, until }));
+                }
+                (clock, _) => sc.set_budget(clock.map(|(now, budget)| {
+                    let budget = if self.ahead.get() {
+                        self.ahead_budget.unwrap_or(budget)
+                    } else if self.slow.get() {
+                        self.slow_budget.unwrap_or(budget)
+                    } else {
+                        budget
+                    };
+                    (now, budget)
+                })),
+            }
+            // A reading cut short of a stroke that is read again is not used: none is made
+            sc.set_drop_cut(self.retrying.get());
             self.asked.set(self.asked.get() + 1);
+            let began = self.stopwatch.map(|now| now());
             let answer = model.answer_in(&mut sc, &outline, before, lane);
+            if let (Some(now), Some(began)) = (self.stopwatch, began) {
+                self.solving_us
+                    .set(self.solving_us.get() + now().saturating_sub(began));
+            }
+            if self.until.get().is_none() {
+                self.until.set(sc.deadline().map(|d| d.until));
+            }
             if sc.expired() {
                 self.late.set(self.late.get() + 1);
                 self.ran_out.set(true);
@@ -294,7 +379,8 @@ struct Pending {
 
 /// What waits behind a held stroke.
 enum Held {
-    Stroke(u16, u32, u8),
+    /// Frame, bits, repeat, and when it came on the stopwatch
+    Stroke(u16, u32, u8, Option<u64>),
     Keys(String),
 }
 
@@ -306,8 +392,10 @@ struct Slow {
     repeat: u8,
     /// Slices it has had
     slices: u32,
-    /// When its frame came, on the stopwatch ([`Brain::stopwatch`])
+    /// When its first go began, on the stopwatch ([`Brain::stopwatch`])
     began: Option<u64>,
+    /// What it has cost so far
+    track: Track,
 }
 
 /// The engine on the brain.
@@ -321,6 +409,13 @@ pub struct Brain<'a> {
     slow: Option<Slow>,
     /// What came after a held stroke (or one read again), in order
     held: VecDeque<Held>,
+    /// A stroke whose keys are coming up, read ahead ([`Self::read_ahead`]): its bits while it is being read, and
+    /// the bits of the one last read ahead to the end
+    ahead: Option<u32>,
+    ahead_done: Option<u32>,
+    /// Strokes that had been read ahead when they came, and of those the ones read to the end by then
+    pub read_ahead: u32,
+    pub read_ahead_done: u32,
     /// Questions sent to keymux, answers of keymux's typed, questions keymux did not answer in time
     pub offloaded: u32,
     pub keymux_won: u32,
@@ -341,6 +436,15 @@ pub struct Brain<'a> {
     pub stopwatch: Option<fn() -> u64>,
     /// How long the strokes the solver read took, from their frame to their answer queued
     pub timing: Timing,
+    /// Where that time went ([`crate::phases`])
+    pub phases: Phases,
+    /// The page windows' counters since the start, for [`Self::phases`]: reads and remaps of the lexicon's, then of
+    /// the dictionary's (the glue's; `None`: not counted)
+    pub io: Option<&'a dyn Fn() -> [u64; 4]>,
+    /// The longest the glue's loop was held up, ms, and the page of the link and the memory as the glue last put it
+    /// together (`steno_protocol::dict::detail::link`): both the glue's, for the status
+    pub longest_loop_ms: u32,
+    pub link_page: [u16; steno_protocol::dict::Detail::VALUES],
     /// A cache line's fetch from flash and from where the trie is read, in 10 ns, and the trie's place and the
     /// lexicon's presence (`steno_protocol::dict::solver_flags`): measured and set by the glue, for the status
     pub probe: (u16, u16, u8),
@@ -376,10 +480,18 @@ impl<'a> Brain<'a> {
             pending: None,
             slow: None,
             held: VecDeque::new(),
+            ahead: None,
+            ahead_done: None,
+            read_ahead: 0,
+            read_ahead_done: 0,
             read_again: 0,
             read_again_late: 0,
             stopwatch: None,
             timing: Timing::new(),
+            phases: Phases::new(),
+            io: None,
+            longest_loop_ms: 0,
+            link_page: [0; steno_protocol::dict::Detail::VALUES],
             probe: (0, 0, 0),
             offloaded: 0,
             keymux_won: 0,
@@ -409,6 +521,24 @@ impl<'a> Brain<'a> {
         report: &[u8; steno_protocol::tagteam::REPORT_LEN],
         now_ms: u32,
     ) -> [u8; steno_protocol::tagteam::REPORT_LEN] {
+        // A page of the brain's own measurements (`steno_protocol::dict::Detail`)
+        match steno_protocol::dict::Detail::asked(report) {
+            0 => {}
+            steno_protocol::dict::detail::solver::PAGE => {
+                use steno_protocol::dict::detail::solver as at;
+                let mut page = self.phases.page(self.longest_loop_ms);
+                page.set(at::READ_AHEAD, u64::from(self.read_ahead));
+                page.set(at::READ_AHEAD_DONE, u64::from(self.read_ahead_done));
+                return page.encode(report[1]);
+            }
+            page => {
+                let mut detail = steno_protocol::dict::Detail::new(page);
+                if page == steno_protocol::dict::detail::link::PAGE {
+                    detail.values = self.link_page;
+                }
+                return detail.encode(report[1]);
+            }
+        }
         let dict = self.engine.translator.dictionary();
         let main = (!dict.main.is_empty()).then_some(&dict.main);
         let mut answer = dict.overlay_mut().request(region, main, report, now_ms);
@@ -437,10 +567,13 @@ impl<'a> Brain<'a> {
         }
     }
 
-    /// A solver stroke's answer is queued: how long it took since `began`.
-    fn timed(&mut self, began: Option<u64>) {
+    /// A solver stroke's answer is queued: how long it took since `began`, and where that went.
+    fn timed(&mut self, began: Option<u64>, track: &Track) {
         if let (Some(now), Some(began)) = (self.stopwatch, began) {
-            self.timing.record(now().saturating_sub(began));
+            let now = now();
+            self.timing.record(now.saturating_sub(began));
+            let counters = self.counters();
+            self.phases.record(track, now, &counters);
         }
     }
 
@@ -515,6 +648,10 @@ impl<'a> Brain<'a> {
             self.held.push_back(Held::Keys(String::from(text)));
             return;
         }
+        self.keys_now(link, text);
+    }
+
+    fn keys_now(&mut self, link: &mut BrainLink, text: &str) {
         for c in text.chars() {
             if self.prompt_key(link, c) {
                 continue;
@@ -535,21 +672,80 @@ impl<'a> Brain<'a> {
     /// A stroke from the F723 (frame `seq`): translate it and queue what it types (held behind a stroke that waits
     /// for keymux).
     pub fn stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, repeat: u8, now_ms: u32) {
+        // Whatever was being read ahead, this is the stroke that came: what was read of it is the solver's to use
+        // (its remembered readings, the walk it kept), the rest is dropped
+        let ahead = self.ahead.take();
+        let done = self.ahead_done.take();
+        if ahead == Some(bits) || done == Some(bits) {
+            self.read_ahead += 1;
+            self.read_ahead_done += u32::from(done == Some(bits));
+        }
         if self.waits() {
-            self.held.push_back(Held::Stroke(seq, bits, repeat));
+            let since = self.stopwatch.map(|now| now());
+            self.held.push_back(Held::Stroke(seq, bits, repeat, since));
             return;
         }
         self.run_stroke(link, seq, bits, repeat, now_ms);
     }
 
-    /// A stroke waits (for keymux, or to be read again): what comes after it waits behind it.
-    const fn waits(&self) -> bool {
-        self.pending.is_some() || self.reading_slow()
+    /// A stroke waits (for keymux, or to be read again), or something still waits behind one that did: what comes
+    /// now waits behind it.
+    fn waits(&self) -> bool {
+        self.pending.is_some() || self.busy()
     }
 
-    /// Whether a stroke waits to be read again, or a lookup to be searched ([`Self::read_slow`]).
-    pub const fn reading_slow(&self) -> bool {
-        self.slow.is_some() || self.search.is_some()
+    /// Whether an answer is owed that [`Self::read_slow`] works on: a stroke waits to be read again, a lookup to be
+    /// searched, or strokes that waited behind one of those to be read (one a call). The F723 is told
+    /// (`flags::BUSY`).
+    pub fn busy(&self) -> bool {
+        // Strokes that waited behind one that is answered now
+        let behind = !self.held.is_empty();
+        let free = self.pending.is_none();
+        self.slow.is_some() || self.search.is_some() || (behind && free)
+    }
+
+    /// Whether [`Self::read_slow`] has something to do: an answer is owed ([`Self::busy`]), or a stroke is being read
+    /// ahead.
+    pub fn reading_slow(&self) -> bool {
+        self.busy() || self.ahead.is_some()
+    }
+
+    /// The keys of a chord are coming up (`bits`: the stroke it is so far, which it nearly always stays): read it
+    /// ahead, a go at a time in [`Self::read_slow`], on the time until its last key is up. Nothing is typed and
+    /// nothing changes but what the solver remembers: when the stroke comes its readings are there, or the walk
+    /// that was cut short to go on from. Only where a stroke given up leaves no trace: no mode on, no stroke owed.
+    pub fn read_ahead(&mut self, bits: u32) {
+        let reader = self.engine.translator.reader();
+        if self.waits()
+            || self.offload
+            || self.prompt.is_some()
+            || reader.ahead_budget.is_none()
+            || !reader.reads_again()
+            || !self.takes_back(repeat::NO)
+        {
+            return;
+        }
+        if self.ahead_done != Some(bits) {
+            self.ahead = Some(bits);
+        }
+    }
+
+    /// One go at the stroke read ahead.
+    fn go_ahead(&mut self, bits: u32) {
+        let reader = self.engine.translator.reader();
+        let _ = reader.take_question();
+        reader.begin_stroke(true);
+        reader.set_ahead(true);
+        // Taken back whatever it reads (`Reader::ahead`): nothing comes of it here
+        let _ = self.translate(bits, repeat::NO);
+        let reader = self.engine.translator.reader();
+        reader.set_ahead(false);
+        let _ = reader.take_question();
+        if reader.ran_out() {
+            self.ahead = Some(bits);
+        } else {
+            self.ahead_done = Some(bits);
+        }
     }
 
     /// The window the board has up without keymux, and where it is.
@@ -730,37 +926,89 @@ impl<'a> Brain<'a> {
                 let ops = p.answer(&word, &outlines);
                 Self::queue_ops(link, seq, ops);
             }
-            self.release_held(link, now_ms);
             return true;
         }
         let Some(mut slow) = self.slow.take() else {
+            // Nothing is being read: the next of what waited behind
+            if self.pending.is_none() && !self.held.is_empty() {
+                self.release_held(link, now_ms);
+                return true;
+            }
+            // Nothing is owed: the stroke whose keys are coming up
+            if let Some(bits) = self.ahead.take() {
+                if self.pending.is_none() && self.takes_back(repeat::NO) {
+                    self.go_ahead(bits);
+                }
+                return true;
+            }
             return false;
         };
         slow.slices += 1;
-        let rewind = (slow.slices < SOLVER_SLICES).then(|| self.engine.snapshot());
+        let go = self.stopwatch.map(|now| now());
+        let retry = slow.slices < SOLVER_SLICES;
+        let rewind = (retry && !self.takes_back(slow.repeat)).then(|| self.engine.snapshot());
         let reader = self.engine.translator.reader();
         let _ = reader.take_question();
-        reader.begin_stroke(rewind.is_some());
+        reader.begin_stroke(retry);
         reader.set_slow(true);
         let ops = self.translate(slow.bits, slow.repeat);
         let reader = self.engine.translator.reader();
         reader.set_slow(false);
         let _ = reader.take_question();
-        if reader.ran_out()
-            && let Some(rewind) = rewind
-        {
-            self.engine.restore(rewind);
+        let ran_out = reader.ran_out();
+        self.went(&mut slow.track, go);
+        if retry && ran_out && self.taken_back(rewind) {
             self.slow = Some(slow);
             return true;
         }
         self.read_again += 1;
-        if reader.ran_out() {
+        if ran_out {
             self.read_again_late += 1;
+            self.phases.cut_short += 1;
         }
-        self.timed(slow.began);
+        self.timed(slow.began, &slow.track);
         Self::queue_ops(link, slow.seq, ops);
-        self.release_held(link, now_ms);
+        // What waited behind it goes on with the glue's next calls, a stroke each: the link is served in between
+        let _ = now_ms;
         true
+    }
+
+    /// A go at a stroke that began at `go` on the stopwatch is over.
+    fn went(&self, track: &mut Track, go: Option<u64>) {
+        if let (Some(now), Some(go)) = (self.stopwatch, go) {
+            let took = now().saturating_sub(go);
+            track.goes += 1;
+            track.going_us += took;
+            track.longest_us = track.longest_us.max(took);
+        }
+    }
+
+    /// The solver's counters and the page windows' now.
+    fn counters(&self) -> Counters {
+        let mut c = self.engine.translator.reader().counters();
+        if let Some(io) = self.io {
+            c.io = io();
+        }
+        c
+    }
+
+    /// Whether a stroke struck now that the solver gives up needs nothing kept to put back: the translator takes
+    /// it back itself (`Engine::takes_back_itself`; a repeat marks the strokes before it first, so it does not).
+    const fn takes_back(&self, repeat: u8) -> bool {
+        !matches!(repeat, repeat::FIRST | repeat::AGAIN) && self.engine.takes_back_itself()
+    }
+
+    /// A stroke whose reading ran out of time is as if never struck: put back from `rewind` (kept when the
+    /// translator could not take it back itself), else taken back by the translator. False when neither holds (the
+    /// stroke got through some other way: then what it typed stands).
+    fn taken_back(&mut self, rewind: Option<Snapshot>) -> bool {
+        match rewind {
+            Some(rewind) => {
+                self.engine.restore(rewind);
+                true
+            }
+            None => self.engine.translator.gave_up(),
+        }
     }
 
     fn translate(&mut self, bits: u32, kind: u8) -> Vec<OutputOp> {
@@ -794,31 +1042,44 @@ impl<'a> Brain<'a> {
         // Without keymux to answer, a stroke whose reading runs out of time is taken back untyped and read again
         // with more time once its ack is out (`read_slow`): a reading cut short types the keys read back as sounds
         let reader = self.engine.translator.reader();
-        let rewind = (!self.offload && erase.is_empty() && reader.reads_again())
-            .then(|| self.engine.snapshot());
+        let retry = !self.offload && erase.is_empty() && reader.reads_again();
+        // The engine as it is now, to put back: only when the translator cannot take the stroke back itself (a
+        // mode is on, the stroke is a repeat). Copying the history before every stroke cost more than most strokes
+        let rewind = (retry && !self.takes_back(repeat)).then(|| self.engine.snapshot());
         let began = self.stopwatch.map(|now| now());
+        let mut track = Track {
+            began: began.unwrap_or(0),
+            from: self.counters(),
+            ..Track::default()
+        };
         let reader = self.engine.translator.reader();
         let asked = reader.asked.get();
         let _ = reader.take_question();
-        reader.begin_stroke(rewind.is_some());
+        reader.begin_stroke(retry);
         let ops = self.translate(bits, repeat);
-        if let Some(rewind) = rewind
-            && self.engine.translator.reader().ran_out()
-        {
-            self.engine.restore(rewind);
-            let _ = self.engine.translator.reader().take_question();
+        self.went(&mut track, began);
+        if retry && self.engine.translator.reader().ran_out() && self.taken_back(rewind) {
+            let reader = self.engine.translator.reader();
+            let _ = reader.take_question();
+            // Why the first go was not enough: its one question, or several sharing it
+            if reader.asked.get().wrapping_sub(asked) > 1 {
+                self.phases.out_several += 1;
+            } else {
+                self.phases.out_one_question += 1;
+            }
             self.slow = Some(Slow {
                 seq,
                 bits,
                 repeat,
                 slices: 0,
                 began,
+                track,
             });
             return;
         }
         // A stroke the solver read: how long its answer took
         if self.engine.translator.reader().asked.get() != asked {
-            self.timed(began);
+            self.timed(began, &track);
         }
         let question = self.engine.translator.reader().take_question();
         let mut ops = ops;
@@ -858,6 +1119,7 @@ impl<'a> Brain<'a> {
         } else {
             self.engine.restore(p.before);
             let reader = self.engine.translator.reader();
+            reader.begin_stroke(false);
             reader.preset(p.question.run, String::from(text));
             let ops = self.translate(p.bits, p.repeat);
             let reader = self.engine.translator.reader();
@@ -881,15 +1143,25 @@ impl<'a> Brain<'a> {
         }
     }
 
+    /// What waited behind a stroke goes on, in order, up to and with the next stroke. The strokes after that one
+    /// wait for the next call ([`Self::read_slow`], which the glue calls between its link's transfers while
+    /// [`Self::reading_slow`]): each stroke's first go is a call of its own, so the brain's loop is never away from
+    /// its link for several strokes' goes on end, however many waited.
     fn release_held(&mut self, link: &mut BrainLink, now_ms: u32) {
-        while !self.waits()
+        while self.pending.is_none()
+            && self.slow.is_none()
+            && self.search.is_none()
             && let Some(held) = self.held.pop_front()
         {
             match held {
-                Held::Stroke(seq, bits, repeat) => {
+                Held::Stroke(seq, bits, repeat, since) => {
+                    if let (Some(now), Some(since)) = (self.stopwatch, since) {
+                        self.phases.waited(now().saturating_sub(since));
+                    }
                     self.run_stroke(link, seq, bits, repeat, now_ms);
+                    break;
                 }
-                Held::Keys(text) => self.keys(link, &text),
+                Held::Keys(text) => self.keys_now(link, &text),
             }
         }
     }
@@ -973,6 +1245,8 @@ impl<'a> Brain<'a> {
         self.pending = None;
         self.slow = None;
         self.search = None;
+        self.ahead = None;
+        self.ahead_done = None;
         // The text it typed is not where the caret is any more
         self.prompt = None;
         self.held.clear();

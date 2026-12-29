@@ -10,3 +10,6 @@ build-std = ["alloc", "core"]
 
 [env]
 ESP_LOG = "info"
+# The heap in constant time (esp-alloc's default, first fit, walks its list of holes on every call: with the solver's
+# remembered readings on the heap that is hundreds of holes, thousands of times a stroke)
+ESP_ALLOC_CONFIG_HEAP_ALGORITHM = "TLSF"

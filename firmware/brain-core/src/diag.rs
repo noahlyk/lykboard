@@ -94,6 +94,89 @@ pub struct LinkStats {
     next_beat_ms: Option<u32>,
 }
 
+/// The link's turnaround as the glue's loop times it, for the status (`steno_protocol::dict::detail::link`): how long
+/// the slave is not armed after a transfer (what the F723 clocks then gets nothing), and how long the F723 takes to
+/// clock a frame the brain's line asked it to fetch.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LinkTimes {
+    done_at: Option<u64>,
+    asked_at: Option<u64>,
+    rearm_us: u64,
+    rearms: u32,
+    rearm_max_us: u64,
+    answer_us: u64,
+    answers: u32,
+    answer_max_us: u64,
+    waited_out: u32,
+}
+
+impl LinkTimes {
+    pub const fn new() -> Self {
+        Self {
+            done_at: None,
+            asked_at: None,
+            rearm_us: 0,
+            rearms: 0,
+            rearm_max_us: 0,
+            answer_us: 0,
+            answers: 0,
+            answer_max_us: 0,
+            waited_out: 0,
+        }
+    }
+
+    /// The slave is armed at `now` (microseconds); `asking`: the brain's line asks the F723 to clock.
+    pub fn armed(&mut self, now: u64, asking: bool) {
+        if let Some(done) = self.done_at.take() {
+            let took = now.saturating_sub(done);
+            self.rearm_us += took;
+            self.rearms = self.rearms.saturating_add(1);
+            self.rearm_max_us = self.rearm_max_us.max(took);
+        }
+        self.asked_at = asking.then_some(now);
+    }
+
+    /// The brain's line asks now, for a frame armed earlier.
+    pub fn asked(&mut self, now: u64) {
+        self.asked_at.get_or_insert(now);
+    }
+
+    /// The F723 clocked the armed frame to its end.
+    pub fn done(&mut self, now: u64) {
+        if let Some(asked) = self.asked_at.take() {
+            let took = now.saturating_sub(asked);
+            self.answer_us += took;
+            self.answers = self.answers.saturating_add(1);
+            self.answer_max_us = self.answer_max_us.max(took);
+        }
+        self.done_at = Some(now);
+    }
+
+    /// The F723 was clocking when the slave was to be armed, and was waited out.
+    pub const fn waited_out(&mut self) {
+        self.waited_out = self.waited_out.saturating_add(1);
+    }
+
+    /// The link's part of the status page (the memory's values are the glue's own to add).
+    pub fn page(&self, stats: &LinkStats, resent: u32) -> steno_protocol::dict::Detail {
+        use steno_protocol::dict::detail::link as at;
+        let mut d = steno_protocol::dict::Detail::new(at::PAGE);
+        d.set(at::DONE_K, u64::from(stats.done / 1000));
+        d.set(at::FRAMED_K, u64::from(stats.framed / 1000));
+        d.set(at::REARM_US, self.rearm_us / u64::from(self.rearms.max(1)));
+        d.set(at::REARM_MAX_US, self.rearm_max_us);
+        d.set(at::ASKED, u64::from(self.answers));
+        d.set(
+            at::ANSWER_US,
+            self.answer_us / u64::from(self.answers.max(1)),
+        );
+        d.set(at::ANSWER_MAX_US, self.answer_max_us);
+        d.set(at::WAITED_OUT, u64::from(self.waited_out));
+        d.set(at::RESENT, u64::from(resent));
+        d
+    }
+}
+
 impl LinkStats {
     pub const fn new() -> Self {
         Self {
@@ -210,6 +293,40 @@ impl LinkStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_links_turnaround_is_timed_from_the_loops_marks() {
+        use steno_protocol::dict::detail::link as at;
+        let mut t = LinkTimes::new();
+        // Armed without asking, clocked 5 ms later, armed again 300 us after that and asking
+        t.armed(1_000, false);
+        t.done(6_000);
+        t.armed(6_300, true);
+        // The F723 took 250 us to clock it; then 500 us to arm, not asking, and the line pulled 2 ms into the wait
+        t.done(6_550);
+        t.armed(7_050, false);
+        t.asked(9_050);
+        t.asked(9_500);
+        t.done(9_450);
+        t.waited_out();
+        let stats = LinkStats {
+            done: 3_456,
+            framed: 2_100,
+            ..LinkStats::new()
+        };
+        let d = t.page(&stats, 12);
+        assert_eq!((d.get(at::DONE_K), d.get(at::FRAMED_K)), (3, 2));
+        assert_eq!((d.get(at::REARM_US), d.get(at::REARM_MAX_US)), (400, 500));
+        assert_eq!(
+            (
+                d.get(at::ASKED),
+                d.get(at::ANSWER_US),
+                d.get(at::ANSWER_MAX_US)
+            ),
+            (2, 325, 400)
+        );
+        assert_eq!((d.get(at::WAITED_OUT), d.get(at::RESENT)), (1, 12));
+    }
 
     const IDLE: Pads = Pads {
         cs: true,

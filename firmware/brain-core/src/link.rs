@@ -141,6 +141,12 @@ pub struct BrainLink {
     pub last_heard_ms: u32,
     /// A stroke is being read slowly (`Session::work`): every frame says so (`flags::BUSY`)
     busy: bool,
+    /// The frame last made said so, and the F723 has clocked one that did since the brain became busy: its line need
+    /// not ask again for that alone
+    sent_busy: bool,
+    busy_told: bool,
+    /// Frames made again because the F723's ack had not covered them yet
+    pub resent: u32,
 }
 
 impl BrainLink {
@@ -160,15 +166,22 @@ impl BrainLink {
         }
     }
 
-    /// Something waits to go out: the IRQ line to the F723. A busy brain asks too, so the F723 soon has the frame that
-    /// acknowledges the stroke and says the brain is busy.
+    /// Something waits to go out: the IRQ line to the F723. A brain that has become busy asks too, once, so the F723
+    /// soon has the frame that acknowledges the stroke and says the brain is busy. Once it has that frame the line is
+    /// let go until there is something to send: held low for as long as the brain was busy, it had the F723 clock
+    /// transfer after transfer into a slave that was reading and not armed (thousands a second, none with a frame).
     pub fn wants_irq(&self) -> bool {
-        self.unacked.is_some() || !self.queue.is_empty() || self.busy
+        let waiting = self.unacked.is_some() || !self.queue.is_empty();
+        let untold = self.busy && !self.busy_told;
+        waiting || untold
     }
 
     /// The brain is reading a stroke that takes long (or is done): the frames say so (`flags::BUSY`), and the F723 waits
     /// patiently for the answer instead of calling the brain lost.
     pub const fn set_busy(&mut self, on: bool) {
+        if !on {
+            self.busy_told = false;
+        }
         self.busy = on;
     }
 
@@ -190,6 +203,14 @@ impl BrainLink {
         self.queue.push_front(out);
     }
 
+    /// Everything waiting, taken out (the one unacknowledged first): for a caller that is its own F723 (the benchmark,
+    /// `brain-bench`).
+    pub fn take_queued(&mut self) -> Vec<Out> {
+        let mut out: Vec<Out> = self.unacked.take().map(|(_, o)| o).into_iter().collect();
+        out.extend(self.queue.drain(..));
+        out
+    }
+
     /// Drop everything waiting (the F723 restarted).
     pub fn clear(&mut self) {
         self.queue.clear();
@@ -199,14 +220,15 @@ impl BrainLink {
     /// The frame to have ready for the next transfer.
     #[allow(clippy::too_many_lines)] // one arm per message
     pub fn next_frame(&mut self, uptime_ms: u32, frame: &mut [u8; FRAME_LEN]) {
-        if self.unacked.is_none()
-            && let Some(out) = self.queue.pop_front()
-        {
+        if self.unacked.is_some() {
+            self.resent = self.resent.saturating_add(1);
+        } else if let Some(out) = self.queue.pop_front() {
             let seq = self.seq.next();
             self.unacked = Some((seq, out));
         }
         let ack = self.heard.unwrap_or(0);
         let busy = if self.busy { flags::BUSY } else { 0 };
+        self.sent_busy = self.busy;
         let _ = match &self.unacked {
             None => Message::Heartbeat { uptime_ms }.encode(
                 Header {
@@ -326,6 +348,10 @@ impl BrainLink {
             }
         };
         self.last_heard_ms = now_ms;
+        // The F723 clocked the frame made last (its own came with it): it knows the brain is busy, if that said so
+        if self.sent_busy && self.busy {
+            self.busy_told = true;
+        }
         // Acknowledged by exactly its own `seq` (frames go one at a time; a stale ack must not match a later frame)
         if let Some((seq, _)) = &self.unacked
             && header.ack == *seq

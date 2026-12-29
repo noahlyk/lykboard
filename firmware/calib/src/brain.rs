@@ -312,6 +312,7 @@ pub fn status_text(w: &dyn Wire) -> Result<String, String> {
     let _ = writeln!(out, "agreed with keymux: {:#x}", s.agreed);
     if f(tagteam::status_flags::FITTED) && f(tagteam::status_flags::UP) {
         out.push_str(&solver_text(w));
+        out.push_str(&detail_text(w));
     }
     Ok(out)
 }
@@ -361,6 +362,27 @@ fn solver_text(w: &dyn Wire) -> String {
             ""
         }
     )
+}
+
+/// The brain's own account of where a solver stroke's time goes, and of its link and memory (the pages of
+/// `steno_protocol::dict::Detail`, each a dictionary overlay status request the F723 relays): empty from a brain
+/// that has none (it answers the overlay's status instead). The requests carry no time and change nothing.
+fn detail_text(w: &dyn Wire) -> String {
+    use steno_protocol::dict::{Detail, detail};
+    let page = |page: u8| {
+        let answer = w
+            .exchange(&Detail::request(0, page), Duration::from_secs(5))
+            .ok()?;
+        Detail::read(&answer).filter(|d| d.page == page)
+    };
+    let mut out = String::new();
+    if let Some(d) = page(detail::solver::PAGE) {
+        let _ = detail::write_solver(&d, &mut out);
+    }
+    if let Some(d) = page(detail::link::PAGE) {
+        let _ = detail::write_link(&d, &mut out);
+    }
+    out
 }
 
 /// Before a lexicon push: does the brain say it can write the lexicon partition (cap `LEXICON_UPDATE`: a brain

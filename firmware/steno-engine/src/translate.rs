@@ -180,6 +180,24 @@ pub trait Reader {
     fn groups(&self, _: &[u32], _: &str, _: Option<u32>) -> Option<Vec<Vec<u32>>> {
         None
     }
+    /// (Board) Whether the reader may give the stroke being translated up ([`Self::gave_up`]).
+    fn may_give_up(&self) -> bool {
+        false
+    }
+    /// (Board) Whether the stroke being translated is given up: a reading ran out of its time, and the caller
+    /// strikes the stroke again later with more of it. The translator then stops and leaves everything as it was
+    /// before the stroke ([`Translator::gave_up`]), so nothing has to be copied beforehand to put back: copying the
+    /// history for every stroke cost the brain more than most strokes' translation.
+    fn gave_up(&self) -> bool {
+        false
+    }
+    /// (Board) Whether the stroke being translated is only read ahead: its keys are still coming up and it may yet
+    /// be another stroke. Every question of it is asked (so the reader has its answers when the stroke does come),
+    /// and then it is taken back as a stroke given up is, whatever was read; a stroke that is a macro or types
+    /// nothing is not gone into at all.
+    fn ahead(&self) -> bool {
+        false
+    }
 }
 
 /// No reader: the dictionaries alone.
@@ -591,6 +609,8 @@ pub struct Translator<D, R = NoReader> {
     /// reading alone is asked for only when no longer outline matched)
     defer: core::cell::Cell<bool>,
     deferred: core::cell::Cell<bool>,
+    /// (Board) The last stroke was given up by the reader and taken back whole ([`Self::gave_up`])
+    gave_up: bool,
 }
 
 impl<D: Dictionary> Translator<D, NoReader> {
@@ -618,6 +638,7 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             },
             defer: core::cell::Cell::new(false),
             deferred: core::cell::Cell::new(false),
+            gave_up: false,
             unmatched: false,
             transparent: false,
             ran_macro: false,
@@ -761,6 +782,13 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         self.ran_macro = false;
     }
 
+    /// (Board) Whether the last stroke struck was given up by the reader ([`Reader::gave_up`]) and taken back: it
+    /// typed nothing, and the history, the screen and the redo list are as they were before it. (A repeated
+    /// stroke's run marks on the strokes before it are not taken back: [`Self::repeat_stroke`].)
+    pub const fn gave_up(&self) -> bool {
+        self.gave_up
+    }
+
     /// Translate a finished stroke and say what to do with the keyboard, in order.
     pub fn stroke(&mut self, stroke: u32) -> Vec<OutputOp> {
         let ops = self.stroke_ops(stroke);
@@ -789,6 +817,15 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
     }
 
     fn strike(&mut self, stroke: u32, run: Option<u32>, earlier: usize) -> Vec<Op> {
+        // What a stroke the reader gives up is put back to
+        let before = (
+            self.unmatched,
+            self.transparent,
+            self.ran_macro,
+            self.stroke_start,
+            self.run,
+            self.last_added,
+        );
         self.begin_stroke();
         self.run = run;
         if let Some(run) = run {
@@ -796,7 +833,18 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         }
         self.stroke_start = self.hist.screen.len();
         let mut ops = Vec::new();
-        self.translate_stroke(stroke, &mut ops);
+        self.gave_up = !self.translate_stroke(stroke, &mut ops);
+        if self.gave_up {
+            (
+                self.unmatched,
+                self.transparent,
+                self.ran_macro,
+                self.stroke_start,
+                self.run,
+                self.last_added,
+            ) = before;
+            return Vec::new();
+        }
         self.last_added = self.added();
         self.tag_added(run);
         ops.extend(self.flush(None));
@@ -1024,7 +1072,8 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         merged
     }
 
-    fn translate_stroke(&mut self, stroke: u32, ops: &mut Vec<Op>) {
+    /// False when the reader gave the stroke up ([`Reader::gave_up`]): nothing was changed.
+    fn translate_stroke(&mut self, stroke: u32, ops: &mut Vec<Op>) -> bool {
         let max_len = self.dict.longest_key();
         // (Board) keymux looks the stroke up alone first, reader and all, though it only uses a reader's answer
         // for it when no longer outline matches. A reading costs the brain tens of milliseconds and a joined
@@ -1047,11 +1096,19 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         );
         self.defer.set(false);
         let deferred = self.deferred.take();
+        // (Board) Nothing is changed yet
+        if self.reader.gave_up() {
+            return false;
+        }
+        let ahead = self.reader.ahead();
         if self.classes_enabled && !self.reader.joins(stroke) {
             if let Some(text) = mapping.as_deref().filter(|m| is_transparent_mapping(m)) {
+                if ahead {
+                    return false;
+                }
                 self.transparent = true;
                 ops.extend(self.transparent_ops(stroke, text));
-                return;
+                return true;
             }
         }
         if let Some(found) = mapping_to_macro(mapping.as_deref(), stroke) {
@@ -1059,14 +1116,20 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
                 found.name.as_str(),
                 "undo" | "undo_word" | "undo_or" | "redo"
             );
+            if ahead {
+                return false;
+            }
             self.ran_macro = true;
-            self.translate_macro(&found, ops);
+            if !self.translate_macro(&found, ops) {
+                return false;
+            }
             if !keeps_redo && self.hist.to_do > 0 {
                 self.hist.redo.clear();
             }
-            return;
+            return true;
         }
-        self.hist.redo.clear();
+        // (Board) The redo list is dropped once the stroke is read: a stroke the reader gives up keeps it
+        let redo = core::mem::take(&mut self.hist.redo);
         let joined = self.reader.joins(stroke);
         let count = self.history_window(max_len, joined);
         let split = self.hist.state.translations.len() - count;
@@ -1099,10 +1162,16 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
                     .flatten()
             })
             .unwrap_or_else(|| Translation::new(vec![stroke], None));
+        // (Board) Every question of the stroke is asked by now, and nothing is changed yet
+        if self.reader.gave_up() || ahead {
+            self.hist.redo = redo;
+            return false;
+        }
         if translation.english.is_none() {
             self.unmatched = true;
         }
         self.translate_translation(translation);
+        true
     }
 
     /// The text before an outline whose text starts at `begins` on screen, as a [`Reader`] is told it: at most the
@@ -1161,7 +1230,8 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             .collect()
     }
 
-    fn translate_macro(&mut self, found: &Macro, ops: &mut Vec<Op>) {
+    /// False when the reader gave up a stroke the macro strikes ([`Reader::gave_up`]): nothing was changed.
+    fn translate_macro(&mut self, found: &Macro, ops: &mut Vec<Op>) -> bool {
         match found.name.as_str() {
             macro_name::UNDO => {
                 let count = Self::repeat_count(&found.cmdline).max(1);
@@ -1180,22 +1250,30 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
                     .last()
                     .and_then(|t| t.strokes.last())
                 else {
-                    return;
+                    return true;
                 };
-                self.translate_stroke(stroke, ops);
+                return self.translate_stroke(stroke, ops);
             }
             macro_name::RETRO_TOGGLE_ASTERISK | macro_name::RETROSPECTIVE_TOGGLE_ASTERISK => {
                 let Some(last) = self.hist.state.translations.last().cloned() else {
-                    return;
+                    return true;
                 };
                 if !last.origin.is_stroke() {
-                    return;
+                    return true;
                 }
+                // (Board) The one macro that changes the history before it asks the reader: what a stroke given
+                // up is put back to
+                let before = self.reader.may_give_up().then(|| self.hist.clone());
                 self.untranslate_translation(&last);
                 let Some(&stroke) = last.strokes.last() else {
-                    return;
+                    return true;
                 };
-                self.translate_stroke(stroke ^ STAR, ops);
+                if !self.translate_stroke(stroke ^ STAR, ops)
+                    && let Some(before) = before
+                {
+                    self.hist = before;
+                    return false;
+                }
             }
             macro_name::REPEAT_LAST_TRANSLATION => self.macro_repeat_translations(&found.cmdline),
             macro_name::REPEAT_LAST_WORD
@@ -1214,6 +1292,7 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             // An unknown macro does nothing (keymux logs it)
             _ => {}
         }
+        true
     }
 
     /// Take translations back from the end, last first, until `stop` says so for one that had an effect.
