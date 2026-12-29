@@ -118,10 +118,18 @@ The MMU maps about 32 MB of data-bus address space for rodata, PSRAM and everyth
 the dictionary (8 MB) do not fit at once. The brain takes a 20 MB virtual range (0x3CC0_0000-0x3DFF_FFFF, above
 rodata and the 8 MB of PSRAM: check on the chip) and maps:
 
-- the lexicon's hottest sections whole (`steno_solver::pin_plan`, 14 MB: the trie's nodes, 10.4 MB, and the
-  hottest tables after them, 98.5 % of its reads), read as slices;
-- the rest of the lexicon through a window of 64 pages of 64 KB, the dictionary through 32 (`steno_pages::Window`,
-  least recently used page remapped: ROM `Cache_Dbus_MMU_Set` + `Cache_Invalidate_Addr`).
+- nothing for the lexicon's hottest 5.4 MB (`steno_solver::pin_plan`, hottest first, `LEXICON_RAM` in `main.rs`: the
+  trie's node words and count blocks, the masks, the word text ends, the known-word table): they are copied into the
+  PSRAM at start and read there (a cache line from the PSRAM is quicker than one from the flash, and a stroke
+  fetches thousands);
+- the lexicon's next sections whole (14 MB), read as slices;
+- the rest of the lexicon (the name lane, the context tables) through a window of 64 pages of 64 KB, the dictionary
+  through 32 (`steno_pages::Window`, least recently used page remapped: ROM `Cache_Dbus_MMU_Set` +
+  `Cache_Invalidate_Addr`).
+
+The lexicon is flat format 3 (27.6 MB for lyk's 28.7 MB blob; `firmware/docs/solver-bench.md`): an image of format 2
+does not open (`dictionary true, solver false`, and `brain status` says NO LEXICON), so a brain from `a1b77f0` on needs
+its lexicon pushed again with a `lykboard-calib` built from the same commit.
 
 A partition whose image fits its pages is mapped whole instead. Page-miss counts and their estimated cost:
 `../docs/solver-bench.md`. Open on the chip: the virtual range next to PSRAM.
@@ -190,15 +198,17 @@ die of the command just sent.
   pushes. `brain recover` erases the overlay (its merged image pads the gap with 0xFF), not the dictionary.
 - Solver offload: with keymux there and agreed (`In::Host`), a miss the solver read is held up to 30 ms for keymux's
   reading (`In::OffloadAnswer`); keymux's wins when it comes in time.
-- Slow solver strokes (no keymux to ask): a stroke's first reading has keymux's 30 ms (`SOLVER_BUDGET_US`). lyk's
-  solver at beam 512 needs more for most solver strokes on this core (a desktop core's 0.5 ms median, 8 ms p99 a
-  stroke, times an estimated 50-70), and a reading cut short types the keys read back as sounds (`STWI` came out
-  "stwih" for *city*, 2026-12-28). So a stroke that runs out is taken back untyped and read again with up to 1.5 s
-  (`SOLVER_SLOW_BUDGET_US`) once the frame that acknowledges it is armed (`Session::work` in the transfer wait);
-  meanwhile every frame carries `flags::BUSY` and the F723 uses its patient timeouts (100 ms resends, 2 s), so a
-  long read is not a lost brain. Strokes struck meanwhile queue on the F723 and are typed after it, in order. The
-  real per-stroke time on the chip is not measured yet (`brain-core/tests/slow_solver.rs` models it at 2.5 ms per
-  deadline check).
+- Slow solver strokes (no keymux to ask): a stroke's first reading has keymux's 30 ms (`SOLVER_BUDGET_US`). One
+  that runs out is taken back untyped and read on in slices of 25 ms (`SOLVER_SLICE_US`) between the link's
+  transfers (`Session::work` in the transfer wait), the solver going on where the slice before stopped, up to 4 s in
+  all (`SOLVER_SLOW_BUDGET_US`; only then is a reading typed cut short, the keys read back as sounds: `STWI` came out
+  "stwih" for *city*, 2026-12-28). Every frame meanwhile carries `flags::BUSY`; the brain's loop is never away from
+  the link for longer than a slice (35 ms in the simulation; one reading of up to 1.5 s before, 1,085 ms seen on the
+  board). Strokes struck meanwhile queue on the F723 and are typed after it, in order.
+- Solver timing on the chip: `lykboard-calib brain status` prints the strokes the solver read since the brain
+  started, their time at the median, 95 % and 99 %, the longest, and a cache line's fetch from flash and from the
+  trie's copy in RAM (`steno_protocol::dict::SolverStats`, in the free bytes of a dictionary overlay status, which
+  the F723 relays whole: no F723 update needed).
 - Recovery: the F723 holds GPIO0 low and pulses EN (`lykboard_board::brain_link`), the brain starts in its mask-ROM
   loader, and the host streams an image through the F723's USART2 on PD5 / PD6 (vendor HID 0x85, `lykboard-calib
   brain recover target/brain-merged.bin`: SLIP, sync, optional baud change, flash begin / data, an MD5 check (no flash end), `otadata` erased so it

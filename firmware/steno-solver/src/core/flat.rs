@@ -8,7 +8,7 @@
 //! 0   "LYKF"            8   flat version      12  LYKS version    16  blob id (u64: FNV-1a of the LYKS blob)
 //! 24  stems shift      28  known shift       32  context table shift (0: none)   36 first morpheme
 //! 40  max stem         44  context unseen    48  section count    52  CRC-32 of bytes 64..end
-//! 56  total length     60  reserved
+//! 56  total length     60  flags (bit 0: every text a reading is made of is plain, [`Model::plain`])
 //! 64  sections: (offset u32, length u32) each, offsets 8-aligned from the image start
 //! ```
 //!
@@ -662,6 +662,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             rel: rel(),
             beam: super::BEAM,
             c,
+            plain: u32_at(&head, 60) & 1 != 0,
         };
         model.root = model.root_look_gap();
         model.ctab = model.consonant_tables();

@@ -819,6 +819,8 @@ pub struct Model<'a, S: Store<'a> = Mapped> {
     /// Positions kept per step ([`BEAM`] by default)
     beam: usize,
     c: Costs,
+    /// (Board) The packer found no text a reading is made of that begins as a macro does ([`Model::plain`])
+    plain: bool,
 }
 
 /// The web's bigram counts, as the context rule reads them: every word that is a pair's first or
@@ -1306,6 +1308,14 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             r_sound,
             er_sound,
         })
+    }
+
+    /// (Board) Whether every answer is plain text: nothing a reading is made of (a word, a known outline's text, a
+    /// suffix, a sound's or a key's spelling, a name; the name lane's too) begins with `=`, `{:` or `{*`, so no
+    /// answer is one of a dictionary's macros (keymux's `mapping_to_macro`). The packer looked at every text (the
+    /// image's header flag).
+    pub const fn plain(&self) -> bool {
+        self.plain
     }
 
     pub const fn word_count(&self) -> usize {

@@ -199,6 +199,11 @@ impl Reader for Solver<'_> {
         stroke & JOIN != 0
     }
 
+    fn plain(&self) -> bool {
+        // An answer given for keymux's (`preset`) is keymux's solver's: plain too
+        self.model.as_ref().is_some_and(Model::plain)
+    }
+
     fn groups(
         &self,
         strokes: &[u32],

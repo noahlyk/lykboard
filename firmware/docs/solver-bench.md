@@ -60,6 +60,51 @@ struck for the first time costs what it did: a host-made table of single-stroke 
 first time is the solver's own speed on the chip, which only a measurement on the brain settles (its status detail
 reports the longest hold-up of its loop, firmware 38dcf27 on).
 
+## Faster on the chip (2026-12-29)
+
+The owner's board, an hour of steno on brain `7597092`: the longest hold-up of the brain's loop 1,085 ms (one second
+reading of a stroke), and solver words "way too slow". No time of a stroke on the chip had been measured; the brain
+now measures it (below). What changed, each step held to keymux's and lyk's answers:
+
+| Step | What | Measured (host; lyk's backups, beam 512, stroke by stroke) |
+|---|---|---|
+| Flat format 3 | A trie node is one word (class, vowel, below, letters, lookahead, the skip's gap, drop) and a count byte in a block of twelve; a position carries its node's lookahead and gap; a consonant's cost against an edge is a table by the edge's class; the beam's slots are eight bytes | Lexicon reads a stroke mean 139,882 -> 75,439, p95 557,883 -> 284,403. Cache lines fetched a stroke (`--dcache`: 64 KB, 8 ways, 32 B lines in front of the image) mean 9,546 -> 4,534, p95 28,591 -> 10,688, p99 49,968 -> 16,896. Trie 10.4 -> 4.6 MB, image 34.3 -> 27.6 MB. Page-window remaps a stroke (14 MB pinned + 64 pages) 76 -> 35 |
+| The trie in RAM | The hottest 5.4 MB (node words, count blocks, masks, word text ends, known-word table) are copied into the PSRAM at start (`LEXICON_RAM`); the beam's lists are allocated first, so they lie in internal RAM | Not measurable on the host. A PSRAM line comes over eight data lines, a flash line over two or four; the brain times both at start (`brain status`) |
+| A joined stroke alone | keymux looks every stroke up alone first, the solver included, and uses that answer only when no longer outline matched. The solver's answers are never macros (the packer checks every text, header flag `plain`), so the board asks about a joined stroke alone only then | Solver questions for 8,623 strokes 29,502 -> 12,057; see the table below |
+| Slices | A stroke out of its first 30 ms is read on in slices of 25 ms between the link's transfers; the solver keeps the walk a slice cut short (the calls waiting, the stroke's readings) and goes on from it. Before: one second reading of up to 1.5 s, the stroke read from its start | `--slices` (1 to 8 steps a call): 0 of 12,150 strokes differ from one go |
+
+`64 B` cache lines were tried in the model: 4,173 lines a stroke instead of 4,513, each twice as long: not taken.
+Reading the run so far ahead while the board waits was tried and dropped: no gain on this sample (its first strokes
+are solver strokes already), and it cost a few ms on every stroke.
+
+The whole keyboard with time (`steno-diff TYPED=1 PASSES=1`, lyk's backups every 3000th: 1,677 sequences, 8,623
+strokes, one every 180 ms, **a deadline check still costing 2.1 ms of the brain's clock**, the estimate made before
+format 3, so the table shows what asking less and slicing give, not what the smaller trie and the RAM give):
+
+| Build | Stroke to typed p50 / p90 / p95 / p99 / max, ms | Longest the brain's loop was busy | Differ from keymux |
+|---|---|---|---|
+| `bff8990` (before) | 23.9 / 254.9 / 404.9 / 700.9 / 1,408 | 947 ms | 0 |
+| slices | 19.9 / 212.9 / 366.9 / 690.9 / 1,459 | 65 ms | 0 |
+| slices, a joined stroke alone asked last | **17.9 / 141.9 / 225.9 / 371.9 / 706** | **35 ms** | 0 |
+
+No key held past 200 ms, none left down, no report written over, no stroke dropped, the brain never lost, in any
+row. Remembered readings are 4096 runs now (the trie's copy has the PSRAM): the second pass of `PASSES=2` gains
+nothing on this sample (3,354 sequences are more runs than that); a word struck again in ordinary text does.
+
+**What a stroke costs on the chip is still an estimate.** Per solver question the model above charges the old cost.
+Counting instead (reads, cache lines, slot probes at the brain's 240 MHz, a PSRAM line 0.75 us against a flash line
+1.1 to 2 us) a question is about a quarter of what it was, so stroke to typed p95 is somewhere between 40 and 100 ms
+and p99 between 70 and 180 ms: the target (p95 under 40 ms, p99 under 100 ms) is **not shown met**. The brain settles
+it: `lykboard-calib brain status` prints, since the brain started, the strokes its solver read, their time from the
+stroke's frame to its answer queued at the median, 95 % and 99 % (the upper edge of a bucket: 1, 2, 3, 4, 6, 8, 10, 15, 20,
+30, 40, 50, 60, 80, 100, 150, ... ms), the longest, how many took more than their first 30 ms, and a cache line's
+fetch from flash and from where the trie is (4,096 reads spread over megabytes, timed at start).
+
+What is left if the chip says it is not enough, in the order the numbers point: the walk's steps shared between
+readings that go on with different sounds from the same positions (a third of the trie scans), the flash read in
+quad mode at 80 MHz if the board's flash is wired for it (a line in 1.1 us instead of about 2), the PSRAM at 80 MHz,
+the solver on the second core.
+
 ## Flash and address space
 
 | Image | Size |

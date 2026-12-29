@@ -109,6 +109,15 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
     }
     let small = <Model>::small(&mut r, c)?;
     let small_end = r.at;
+    // Board: whether every text a reading can be made of is plain (none begins as a dictionary's macros do: `=`,
+    // `{:` or `{*`; a name's `{Mc^}` is no macro): the header says so, and the translator then asks less
+    // ([`Model::plain`])
+    let fancy =
+        |text: &str| text.starts_with('=') || text.starts_with("{:") || text.starts_with("{*");
+    let mut plain = !(small.sound_spelling.iter().any(|t| fancy(t))
+        || small.suffixes.iter().any(|s| fancy(&s.1))
+        || small.two_suffixes.iter().any(|s| fancy(&s.2))
+        || small.spelling.iter().any(|s| fancy(&s.1)));
     // --- the rest of `Model::load`, as lyk has it ---
     let n = r.u32() as usize;
     let mut stems = Slots::new(n);
@@ -122,6 +131,7 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
         stem_outlines.push((0..len).map(|_| r.u32()));
         max_stem = max_stem.max(len);
         stem_text.push(&r.text());
+        plain &= !fancy(stem_text.get(i));
         stem_cost.push(rank_cost(r.u32(), c.rank_weight));
         let ends = r.u8();
         stem_nodes.push((0..ends).map(|_| r.u32()));
@@ -136,8 +146,9 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
     let n = r.u32() as usize;
     let mut words = TextsBuf::default();
     let mut word_cost = Vec::with_capacity(n);
-    for _ in 0..n {
+    for i in 0..n {
         words.push(&r.text());
+        plain &= !fancy(words.get(i));
         word_cost.push(rank_cost(r.u32(), c.rank_weight));
     }
     let n = r.u32() as usize;
@@ -169,6 +180,7 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
     let mut morpheme_prefix = Vec::with_capacity(n);
     for _ in 0..n {
         words.push(&r.text());
+        plain &= !fancy(words.get(words.len() - 1));
         word_cost.push(c.morpheme);
         morpheme_prefix.push(r.u8() != 0);
     }
@@ -262,12 +274,15 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
     } else {
         let inner = blob.get(r.at..r.at + nested)?;
         r.at += nested;
-        flatten(inner)?
+        let names = flatten(inner)?;
+        plain &= names.get(60).is_some_and(|flags| flags & 1 != 0);
+        names
     };
     let shown_start = r.at;
     let n = r.u32() as usize;
     for _ in 0..n {
-        let _ = (r.str(), r.str());
+        let (key, shown) = (r.str(), r.str());
+        plain &= !(fancy(&key) || fancy(&shown));
     }
     if r.at != blob.len() {
         return None;
@@ -364,6 +379,7 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
     w(44, unseen);
     w(48, sec::COUNT as u32);
     w(56, total);
+    w(60, u32::from(plain));
     header[16..24].copy_from_slice(&blob_id(blob).to_le_bytes());
     out.bytes[..HEADER].copy_from_slice(&header);
     for (i, (off, len)) in out.sections.iter().enumerate() {

@@ -485,9 +485,10 @@ impl<'a> Sim<'a> {
             let mut frame = [0u8; FRAME_LEN];
             self.session.link.next_frame(self.ms(), &mut frame);
             self.armed = Some(frame);
-            if self.brain.reading_slow() {
-                self.brain_runs(50, |s, b, now| s.work(b, now));
-            }
+        }
+        // While it waits for the F723 to clock: the next slice of a slow stroke
+        if self.brain.reading_slow() {
+            self.brain_runs(50, |s, b, now| s.work(b, now));
         }
     }
 

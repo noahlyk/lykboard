@@ -182,10 +182,10 @@ impl Board {
             let mut frame = [0u8; FRAME_LEN];
             self.session.link.next_frame(self.ms, &mut frame);
             self.armed = Some(frame);
-            // main.rs: a slow stroke is read while the frame with its ack is armed
-            if self.brain.reading_slow() {
-                self.brain_runs(|s, b, now| s.work(b, now));
-            }
+        }
+        // main.rs: a slow stroke is read in slices while a frame (with its ack) is armed
+        if self.ms >= self.free_at && self.received.is_none() && self.brain.reading_slow() {
+            self.brain_runs(|s, b, now| s.work(b, now));
         }
         let mut hands_tx = [0u8; FRAME_LEN];
         let was_up = self.link.alive(self.ms);

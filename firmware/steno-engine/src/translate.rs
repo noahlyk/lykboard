@@ -170,6 +170,11 @@ pub trait Reader {
     /// A reading of `strokes`, a run that is one word, typed after `before` (at most [`CONTEXT_BYTES`] of the text
     /// before, empty when unknown); `prev_stroke` is the stroke struck just before the run.
     fn read(&self, strokes: &[u32], before: &str, prev_stroke: Option<u32>) -> Option<String>;
+    /// (Board) Whether every reading is plain text: none begins with `=`, `{:` or `{*`, so none is a macro
+    /// (`mapping_to_macro`). The translator then asks about a joined stroke alone only when it needs the answer.
+    fn plain(&self) -> bool {
+        false
+    }
     /// How the reading of `strokes` split each stroke's keys into sounds, for writing the outline (keymux's
     /// `groups` export), if known.
     fn groups(&self, _: &[u32], _: &str, _: Option<u32>) -> Option<Vec<Vec<u32>>> {
@@ -582,6 +587,10 @@ pub struct Translator<D, R = NoReader> {
     next_run: u32,
     /// How many translations the last stroke put on the end of the history
     last_added: usize,
+    /// (Board) The reader is not asked now, only noted as wanted ([`Self::translate_stroke`]: a joined stroke's
+    /// reading alone is asked for only when no longer outline matched)
+    defer: core::cell::Cell<bool>,
+    deferred: core::cell::Cell<bool>,
 }
 
 impl<D: Dictionary> Translator<D, NoReader> {
@@ -607,6 +616,8 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
                 formatter: Formatter::new(options),
                 ..History::default()
             },
+            defer: core::cell::Cell::new(false),
+            deferred: core::cell::Cell::new(false),
             unmatched: false,
             transparent: false,
             ran_macro: false,
@@ -1015,14 +1026,27 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
 
     fn translate_stroke(&mut self, stroke: u32, ops: &mut Vec<Op>) {
         let max_len = self.dict.longest_key();
+        // (Board) keymux looks the stroke up alone first, reader and all, though it only uses a reader's answer
+        // for it when no longer outline matches. A reading costs the brain tens of milliseconds and a joined
+        // stroke's longer outline nearly always matches (the reader reads the run), so for a joined stroke the
+        // reader is asked about the stroke alone only then, with the same arguments. What is typed is the same:
+        // between here and there the answer could only matter as a macro, which a reader that answers plain text
+        // only ([`Reader::plain`]) never gives, and nothing mapped is the undo macro only for the undo stroke,
+        // which is not a joined one.
+        let alone_at = self.hist.state.translations.len();
+        self.defer
+            .set(self.reader.joins(stroke) && self.reader.plain() && stroke != UNDO_STROKE);
+        self.deferred.set(false);
         let mapping = self.lookup_with_prefix(
             max_len,
             &self.hist.state.translations,
             &[stroke],
             &[],
             Some(self.stroke_start),
-            self.hist.state.translations.len(),
+            alone_at,
         );
+        self.defer.set(false);
+        let deferred = self.deferred.take();
         if self.classes_enabled && !self.reader.joins(stroke) {
             if let Some(text) = mapping.as_deref().filter(|m| is_transparent_mapping(m)) {
                 self.transparent = true;
@@ -1050,7 +1074,19 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         let outlines = Self::outlines(window, stroke, joined);
         let translation = self
             .longest_match(split, &outlines, 2, &[])
-            .or_else(|| mapping.map(|m| Translation::new(vec![stroke], Some(m))))
+            .or_else(|| {
+                // (Board) The stroke alone: now the reader is asked, if it was not before
+                let mapping = if deferred {
+                    self.reader.read(
+                        &[stroke],
+                        self.before(Some(self.stroke_start)),
+                        self.stroke_before(alone_at),
+                    )
+                } else {
+                    mapping
+                };
+                mapping.map(|m| Translation::new(vec![stroke], Some(m)))
+            })
             .or_else(|| {
                 let suffixes = self.involved_suffixes(
                     stroke,
@@ -1671,6 +1707,10 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             return Some(found.to_string());
         }
         if self.is_one_word(strokes) {
+            if self.defer.get() {
+                self.deferred.set(true);
+                return None;
+            }
             return self
                 .reader
                 .read(strokes, self.before(begins), self.stroke_before(index));
