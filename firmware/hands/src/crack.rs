@@ -72,6 +72,9 @@ const SHORT: Short = Short {
 pub struct Crack {
     keys: [Real; NUM_KEYS],
     short: [[Short; 2]; PAIRS.len()],
+    /// Something may differ from `Crack::new()` (a step ran since the last reset): `reset` is one branch otherwise,
+    /// which matters because the scan resets it every scan while crack assist is off.
+    dirty: bool,
 }
 
 impl Default for Crack {
@@ -85,17 +88,20 @@ impl Crack {
         Self {
             keys: [REAL; NUM_KEYS],
             short: [[SHORT; 2]; PAIRS.len()],
+            dirty: false,
         }
     }
 
     /// Forgets everything: a key counts again only after it has been seen up.
     pub const fn reset(&mut self) {
-        *self = Self::new();
+        if self.dirty {
+            *self = Self::new();
+        }
     }
 
     /// Some key is counting by assist.
     pub fn busy(&self) -> bool {
-        self.short.iter().flatten().any(|s| s.held)
+        self.dirty && self.short.iter().flatten().any(|s| s.held)
     }
 
     /// One scan: `down` are the keys down by the normal thresholds, `depth` every key's depth after its dead zones,
@@ -113,6 +119,7 @@ impl Crack {
             self.reset();
             return out;
         }
+        self.dirty = true;
         for (i, k) in self.keys.iter_mut().enumerate() {
             if down[i] && !k.down {
                 k.down_at = ms;

@@ -263,6 +263,11 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
     /// Whether a layer above the base takes `key`: one that is on, or one an undecided layer-tap holds. What
     /// sits in the base layer outside the keymap (the board's steno capture) gets the key only if not.
     pub fn bound_above_base(&self, map: &impl Keymap<X>, key: u8) -> bool {
+        // Only the base layer on and no layer-tap undecided (the usual case: the board asks this for most keys every
+        // scan): nothing above the base can take the key, so nothing needs looking up.
+        if self.layers.layers().len() <= 1 && !self.mt.any_undecided() {
+            return false;
+        }
         let stack = self.layers.layers().iter().copied();
         Self::resolve_on(stack.chain(self.mt.undecided_layers()), map, key)
             .is_some_and(|(l, _)| l != 0)

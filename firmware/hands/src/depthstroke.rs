@@ -332,7 +332,8 @@ impl DepthStroke {
 
     /// Something is going on: a key is a candidate, arrived or held after its stroke. Profile switches wait for this.
     pub fn busy(&self) -> bool {
-        self.keys.iter().any(|t| t.phase != Phase::Idle)
+        // not primed: every key is `Track::new()` (reset or never stepped), so idle without a look at each
+        self.primed && self.keys.iter().any(|t| t.phase != Phase::Idle)
     }
 
     /// Number of decision traces waiting (the newest [`TRACES`]).
