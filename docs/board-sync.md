@@ -32,6 +32,7 @@ the board answers with its own. A job runs only when both sides set its bit.
 | 10 | `SETTINGS_SYNC` | always: the board answers `0x8D` (settings fingerprint) |
 | 11 | `STROKE_ECHO` | the firmware drives a brain: it reports what each stroke typed (`0x8F`, below) |
 | 12 | `KEYS_MIRROR` | the firmware drives a brain: the steno keys are mirrored on Plover HID for keymux's overlay (below) |
+| 13 | `HOST_KEYS` | the firmware drives a brain: keymux tells it when its history forgets or distrusts what is on screen (`0x90`, below) |
 
 **The caps are not fixed for a connection.** `STENO_ON_BOARD`, `DICT_OVERLAY` and `SOLVER_OFFLOAD` follow the brain,
 which is up seconds after the board and can reset on its own. keymux sends the hello again every second while
@@ -331,9 +332,24 @@ With `STROKE_ECHO` agreed the board sends, after it has queued the typing, what 
 |---|---|---|
 | 0x8F | StrokeEcho | `[1]` bit 0 more pieces follow, bit 1 the text is a key combination `[2..6]` stroke bits (0: not known) `[6..8]` backspaces `[8]` length `[9..]` UTF-8 (55 bytes a report) |
 
-keymux only shows it (overlay tape and keyboard); it types nothing from it. A stroke that types nothing and presses
-nothing (a mode change) is not echoed; engine commands come as `0x86`, and keymux runs the overlay's own
-(`overlay_control:...`) itself. The overlay shows the steno layer while the heartbeat reports the steno profile.
+keymux only shows it (overlay tape and keyboard); it types nothing from it. Each stroke's answer is one echo: every
+piece but the last has bit 0 set, a key combination's too, and a stroke that types nothing (a mode change, a capital
+for the next word, an engine command) still ends with one empty echo, so keymux's preview translator strikes every
+board stroke exactly once. Engine commands come as `0x86`, and keymux runs the overlay's own (`overlay_control:...`)
+itself. The overlay shows the steno layer while the heartbeat reports the steno profile.
+
+### What reached the PC besides the board: keymux to the board
+
+keymux's steno history forgets what is on screen when the focus moves to another window and distrusts it after a mouse
+button goes down. The board's brain keeps a history of its own, so with `HOST_KEYS` agreed keymux tells it the same:
+
+| code | name | host to board | answer |
+|---|---|---|---|
+| 0x90 | HostKeys | `[1]` length `[2..]` UTF-8 in the SPI link's `keys` language: `\u{c}` the caret may have moved (focus), `\u{e}` the screen may not be what was typed (a click); characters and `\u{8}` (backspace) are kept in the history as typed by hand | `[1]` status (`NO_BRAIN` while the brain is not up) |
+
+The board passes it to the brain in order with its strokes, as its own hand typing. Without keymux the board cannot
+know about a focus change on the PC, as a Plover machine cannot: its own arrows, shortcuts and mouse buttons still
+fence or distrust its history.
 
 ## Full pushes faster
 

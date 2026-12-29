@@ -276,3 +276,42 @@ fn taps_are_compared_key_by_key() {
     assert_eq!(e.text_now(), "cat Dog");
     assert!(e.taps().contains(&Tap::Unicode('\u{259}')));
 }
+
+#[test]
+fn a_focus_change_keymux_reports_starts_the_text_afresh() {
+    // keymux saw focus move (or a click): the board's brain forgets the text before the caret, as keymux's history
+    // does, so the next suffix and undo do not reach into text that is not there any more
+    use steno_protocol::link::keys::FENCE;
+    let before = strokes("KAT TKOG");
+    let after = strokes("-G * * KAT");
+    let mut sim = Sim::new(brain(), ID, Timing::default(), Inject::default());
+    sim.strike(&before, Strike::default());
+    assert!(sim.settle(5_000_000));
+    assert_eq!(
+        sim.host_keys(&FENCE.to_string()),
+        steno_protocol::tagteam::status::OK
+    );
+    sim.strike(&after, Strike::default());
+    assert!(sim.settle(5_000_000));
+    assert!(sim.check().clean());
+    // The reference: the engine told the same
+    let mut b = brain();
+    let mut e = Expected::default();
+    let run = |b: &mut Brain<'static>, e: &mut Expected, seq: &[u32]| {
+        for &s in seq {
+            for op in b.engine.stroke(s, Repeat::No) {
+                match op {
+                    OutputOp::Backspaces(n) => e.backspaces(n),
+                    OutputOp::Text(t) => e.text(&t),
+                    _ => {}
+                }
+            }
+        }
+    };
+    run(&mut b, &mut e, &before);
+    b.keys(&FENCE.to_string());
+    run(&mut b, &mut e, &after);
+    assert_eq!(sim.host.text(), e.text_now());
+    // Without it the suffix would have gone onto the word before
+    assert_ne!(expected(&[before, after].concat()).text_now(), e.text_now());
+}

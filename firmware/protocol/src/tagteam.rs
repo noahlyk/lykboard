@@ -55,6 +55,12 @@ pub mod cmd {
     /// Board to host, unasked: what a stroke the brain translated typed, for keymux's overlay only
     /// ([`super::StrokeEcho`]).
     pub const STROKE_ECHO: u8 = 0x8F;
+    /// Host to board ([`super::caps::HOST_KEYS`] agreed): what reached the PC that the board did not type, for the
+    /// brain's record of the text before the caret, as `link::keys` text: `[0x90, length, UTF-8 ...]` (`link::keys::FENCE`
+    /// when focus moved or a shortcut was pressed on another keyboard, `DISTRUST` after a mouse click, a backspace or
+    /// characters typed on another keyboard). Answer `[0x90, status]` (`NO_BRAIN` while the brain is not up: nothing
+    /// to keep in step).
+    pub const HOST_KEYS: u8 = 0x90;
     /// The range this module owns.
     pub const FIRST: u8 = 0x80;
     pub const LAST: u8 = 0xBF;
@@ -151,6 +157,10 @@ pub mod caps {
     /// stroke typed still comes as 0x8F. Off again when keymux stops asking (a hello without the bit, or keymux
     /// gone).
     pub const KEYS_MIRROR: u32 = 1 << 12;
+    /// keymux tells the board what reached the PC besides the board (a focus change, a mouse click, typing on another
+    /// keyboard: [`super::cmd::HOST_KEYS`]), as it tells its own steno history, so the board's brain does not go by text
+    /// that is not before the caret any more (a suffix or `*` backspacing in the wrong place).
+    pub const HOST_KEYS: u32 = 1 << 13;
 }
 
 /// Text bytes one [`StrokeEcho`] carries.

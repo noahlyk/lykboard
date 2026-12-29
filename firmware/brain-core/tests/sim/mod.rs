@@ -755,6 +755,19 @@ impl<'a> Sim<'a> {
         }
     }
 
+    /// keymux tells the board what reached the PC besides it (tag-team `HOST_KEYS`, as `link::keys` text): the
+    /// answer's status.
+    pub fn host_keys(&mut self, text: &str) -> u8 {
+        let mut r = [0u8; steno_protocol::tagteam::REPORT_LEN];
+        r[0] = steno_protocol::tagteam::cmd::HOST_KEYS;
+        r[1] = u8::try_from(text.len()).expect("fits a report");
+        r[2..2 + text.len()].copy_from_slice(text.as_bytes());
+        let ms = self.ms();
+        self.tagteam
+            .request(&mut self.link, &r, b"sim", 0, ms)
+            .map_or(0xFF, |answer| answer[1])
+    }
+
     /// The brain restarts (a brown-out, the F723's watchdog): it answers nothing for `down_us`, then starts with no
     /// text, no modes and a new link.
     pub fn restart_brain(&mut self, down_us: u64) {

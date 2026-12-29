@@ -276,7 +276,8 @@ impl TagTeam {
                 | caps::ROM_LOADER
                 | caps::STROKE_HANDOFF
                 | caps::STROKE_ECHO
-                | caps::KEYS_MIRROR;
+                | caps::KEYS_MIRROR
+                | caps::HOST_KEYS;
         }
         // The brain cannot translate while its dictionary is rewritten: steno is not on the board then
         if alive && self.brain.caps & sl::caps::ENGINE != 0 && !self.dict_updating() {
@@ -582,10 +583,33 @@ impl TagTeam {
             }
             cmd::DICT_STATUS..=cmd::DICT_CLEAR => self.dict_request(link, r, alive, now_ms),
             cmd::SETTINGS_FINGERPRINT => Some(self.settings.encode(r[1])),
+            cmd::HOST_KEYS => Some(short(cmd::HOST_KEYS, Self::host_keys(link, r, alive))),
             cmd::UNICODE | cmd::STENO_COMMAND | cmd::HANDOFF_STROKE | cmd::STROKE_ECHO => {
                 Some(short(r[0], status::BAD_ARGUMENT))
             }
             other => Some(short(other, status::UNKNOWN_COMMAND)),
+        }
+    }
+
+    /// What reached the PC besides the board ([`cmd::HOST_KEYS`]): passed to the brain in order with the strokes, as the
+    /// board's own typing by hand is (`link::keys`). The status of the answer.
+    fn host_keys(link: &mut HandsLink, r: &[u8; REPORT_LEN], alive: bool) -> u8 {
+        let n = usize::from(r[1]);
+        let Some(text) = r
+            .get(2..2 + n)
+            .and_then(|bytes| core::str::from_utf8(bytes).ok())
+        else {
+            return status::BAD_ARGUMENT;
+        };
+        if !alive {
+            return status::NO_BRAIN;
+        }
+        if text.chars().all(|c| link.key(c)) {
+            status::OK
+        } else {
+            // The link's queue is full: what did not fit is lost, and the brain cannot trust its record now
+            let _ = link.key(steno_protocol::link::keys::DISTRUST);
+            status::BUSY
         }
     }
 

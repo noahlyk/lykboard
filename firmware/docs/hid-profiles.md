@@ -15,7 +15,8 @@ range 0x80-0x87 and statuses 15-18 ("Protocol 6" below).
 | 0x70-0x7F | events: board to host, unasked (protocol 5) |
 | 0x80-0x87 | steno / tag-team (protocol 6): hello, Unicode, solver offload, brain update, brain status, ROM loader, steno command, Unicode mode |
 | 0x88-0x8E | board sync (tag-team version 3): dictionary overlay, settings fingerprint, stroke handoff; [`docs/board-sync.md`](../../docs/board-sync.md) |
-| 0x8F-0xBF | reserved for steno / tag-team; answered `UnknownCommand` |
+| 0x8F-0x90 | stroke echo (board to host), host keys (host to board): [`docs/board-sync.md`](../../docs/board-sync.md) |
+| 0x91-0xBF | reserved for steno / tag-team; answered `UnknownCommand` |
 | 0xC0-0xC5 | key LEDs: get, set, save, test, defaults, depth view (protocol 6 addition, below; 0xC6-0xCF answered `UnknownCommand`) |
 
 Written and tested on the host only (`common/tests/protocol_profiles.rs`,
@@ -576,12 +577,14 @@ fitted), `NoBrain` (15) to updates and the ROM loader. Without keymux nothing wa
 | 0x8D | SettingsFingerprint | `[1]` id | `[2]` 0 `[3]` id `[4..8]` FNV-1a hash of the stored settings (calibration excluded) `[8..12]` image sequence `[12]` bit 0 stored |
 | 0x8F | StrokeEcho | (board to host, with `STROKE_ECHO` (cap bit 11) agreed; display only) `[1]` bit 0 more pieces, bit 1 key combination `[2..6]` stroke bits `[6..8]` backspaces `[8]` len `[9..]` UTF-8 the stroke typed | none |
 | 0x8E | Stroke | (board to host, during a full dictionary push with `STROKE_HANDOFF` agreed) `[2..6]` stroke bits `[6]` repeat `[7..11]` board ms | none |
+| 0x90 | HostKeys | (host to board, with `HOST_KEYS` (cap bit 13) agreed) `[1]` len `[2..]` UTF-8 in the link's `keys` language: `\u{c}` focus moved, `\u{e}` a mouse click, for the brain's history | `[1]` status |
 
 **Capabilities** (hello `[2..6]`; a job runs only when both sides set its bit): bit 0 `CMD` keys, 1 profile
 events, 2 Unicode, 3 steno on the board (the brain is up with a dictionary: keymux passes the board's keys
 through), 4 solver offload, 5 brain update, 6 ROM loader; tag-team version 3 adds 7 dictionary overlay, 8 board
 keymap (the board's typing is final: keymux backs off), 9 stroke handoff, 10 settings sync, 11 stroke echo, 12 keys mirror
-(the steno keys also on Plover HID while keymux asks, for its overlay; `docs/board-sync.md`). keymux counts as there for 3 s after any request or
+(the steno keys also on Plover HID while keymux asks, for its overlay; `docs/board-sync.md`), 13 host keys (keymux tells the
+brain when the focus moved or the mouse clicked). keymux counts as there for 3 s after any request or
 heartbeat (0x62); then the agreed set is 0 and the brain is told so.
 
 **Updates** (0x83): begin, then chunks of up to 56 bytes in order (`offset` = bytes sent before), then commit. The
