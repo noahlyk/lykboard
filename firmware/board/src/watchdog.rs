@@ -52,18 +52,21 @@ pub fn healthy() {
     write(0);
 }
 
-/// Bootloader, once per reset: reads and clears the reset flags; true when the app has crashed so often that the
-/// bootloader should stay in DFU mode.
-pub fn crash_loop_at_boot() -> bool {
+/// Bootloader, once per reset, first: reads and clears the reset flags and leaves them for the app (`diag`).
+pub fn reset_cause_at_boot() -> ResetCause {
     let csr = pac::RCC.csr().read();
     pac::RCC.csr().modify(|w| w.set_rmvf(true));
     // the app reads the flags from here (`diag`); the word is in the RAM kept out of both memory.x files
     // SAFETY: a word-aligned reserved RAM word (flash_layout::RESET_CAUSE_ADDR), written here only.
     unsafe { core::ptr::write_volatile(RESET_CAUSE_ADDR as *mut u32, pack_cause(csr.0)) };
-    let cause = ResetCause {
+    ResetCause {
         power_on: csr.porrstf() || csr.borrstf(),
         watchdog: csr.wdgrstf(),
-    };
+    }
+}
+
+/// Bootloader, once per reset: true when the app has crashed so often that the bootloader should stay in DFU mode.
+pub fn crash_loop_at_boot(cause: ResetCause) -> bool {
     let (next, stay) = crash::at_boot(read(), cause);
     write(next);
     stay

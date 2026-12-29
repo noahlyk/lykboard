@@ -20,7 +20,10 @@ pub mod f723 {
     /// SWD to the module (to flash it from the F723; not used by this firmware yet).
     pub const RADIO_SWDIO: (u8, u8) = (b'D', 4);
     pub const RADIO_SWCLK: (u8, u8) = (b'D', 3);
-    /// Out: low or floating = sensors and muxes powered, high = off. The rail needs `power::RAIL_RAMP_US` to come up.
+    /// Out: low or floating = sensors and muxes powered, high = off.
+    ///
+    /// Driven low the rail needs `power::RAIL_RAMP_US` to come up; floating (after a reset) only R714 (1 M) pulls the
+    /// gate against C704, and it takes about 10 ms.
     pub const SENSORS_OFF: (u8, u8) = (b'B', 11);
     /// In: high = the power switch is in (on).
     pub const SWITCH_SENSE: (u8, u8) = (b'C', 13);

@@ -114,8 +114,9 @@ firmware/
   own tasks, so a host that never polls one cannot stall key reports or the Fn+B reboot (empty-report write times out
   at 20 ms). Bus reset returns to report protocol. Remote wakeup on (the board cannot meet the 2.5 mA suspend limit).
 - **Bootloader** (`bootloader/src/main.rs`): stays in DFU if the app asked (RAM word set by DFU DETACH, Fn+B or
-  `lykboard-calib bootloader`), if R1C1 is held at power-up (read once on PA0 after 500 us for the 2.2 k / 22 nF filter),
-  or if the app's vector table is invalid; else jumps to 0x0801_0000. The R1C1 threshold comes from the calibration
+  `lykboard-calib bootloader`; used once, never after a power-on or brown-out), if R1C1 is held at power-up (sensor
+  rail switched on and given 20 ms, then six readings on PA0 over 100 ms, each held and steady:
+  `common/src/bootkey.rs`), if the app crashed three times in a row, or if the app's vector table is invalid; else jumps to 0x0801_0000. The R1C1 threshold comes from the calibration
   page of the newest store image. Writes only app sectors, the first 16 bytes
   (stack pointer, reset vector) last, so an interrupted download stays in DFU. No rollback, no image CRC.
 

@@ -3,6 +3,7 @@
 //! Both are carried across a software reset in the last 16 bytes of RAM, which neither linker script hands out. The
 //! stop reason (`steno_common::diag::StopReason`) is for the next boot's diagnostics.
 
+use steno_common::crash::{ResetCause, boot_requested};
 use steno_common::diag::StopReason;
 use steno_common::flash_layout::{BOOT_REQUEST_ADDR, BOOT_REQUEST_MAGIC, STOP_REASON_ADDR};
 
@@ -49,12 +50,18 @@ pub fn reboot_into_bootloader(why: u8) -> ! {
     cortex_m::peripheral::SCB::sys_reset()
 }
 
-/// Reads and clears the request (bootloader side).
-pub fn take() -> bool {
+/// Withdraws any request (the app, before a reset that must start the app again).
+pub fn clear() {
     // SAFETY: as above.
-    unsafe {
-        let set = core::ptr::read_volatile(word()) == BOOT_REQUEST_MAGIC;
-        core::ptr::write_volatile(word(), 0);
-        set
-    }
+    unsafe { core::ptr::write_volatile(word(), 0) };
+    cortex_m::asm::dsb();
+}
+
+/// Reads and clears the request (bootloader side). Never true after a power-on or brown-out reset
+/// (`crash::boot_requested`).
+pub fn take(cause: ResetCause) -> bool {
+    // SAFETY: as above.
+    let set = boot_requested(unsafe { core::ptr::read_volatile(word()) }, cause);
+    clear();
+    set
 }

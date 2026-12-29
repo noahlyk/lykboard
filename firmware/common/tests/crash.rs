@@ -62,3 +62,17 @@ fn a_plain_reset_does_not_count() {
         assert_eq!(at_boot(word, SOFTWARE), (word, false));
     }
 }
+
+#[test]
+fn a_boot_request_counts_once_and_never_after_power_on() {
+    use steno_common::crash::boot_requested;
+    use steno_common::flash_layout::BOOT_REQUEST_MAGIC;
+    assert!(boot_requested(BOOT_REQUEST_MAGIC, SOFTWARE));
+    // the watchdog after a request (the bootloader cleared the word, so it is not seen twice either way)
+    assert!(boot_requested(BOOT_REQUEST_MAGIC, WATCHDOG));
+    // power-on or brown-out: the RAM may still hold the magic after a short dip, it is no request
+    assert!(!boot_requested(BOOT_REQUEST_MAGIC, POWER_ON));
+    for word in [0, 0xFFFF_FFFF, BOOT_REQUEST_MAGIC ^ 1, !BOOT_REQUEST_MAGIC] {
+        assert!(!boot_requested(word, SOFTWARE), "{word:#x}");
+    }
+}

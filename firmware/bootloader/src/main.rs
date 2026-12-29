@@ -2,8 +2,9 @@
 //!
 //! At reset (before any clock or USB set-up) it decides:
 //! - the app asked for DFU (RAM request word, set by the app's DFU runtime DETACH, Fn+B or `lykboard-calib
-//!   bootloader`), or
-//! - the bootloader key R1C1 is held (read once on its mux output, see lykboard_board::bootkey), or
+//!   bootloader`; read once and cleared, and never after a power-on or brown-out), or
+//! - the bootloader key R1C1 is held (sensor rail on and settled, then several readings on its mux output, see
+//!   lykboard_board::bootkey), or
 //! - the app has crashed (panic, fault, watchdog) several times in a row (`steno_common::crash`), or
 //! - there is no valid app (stack pointer / reset vector check),
 //!
@@ -122,7 +123,8 @@ fn calibration_page() -> &'static [u8] {
 
 fn jump_to_app() -> ! {
     // SAFETY: called before any peripheral or interrupt is set up (only the boot-key ADC read ran, and it put its
-    // registers back to reset state); the vector table was checked by `app_valid`.
+    // registers back to reset state; SENS_OFF floats again, the rail stays on through R714); the vector table was
+    // checked by `app_valid`.
     unsafe {
         let scb = &*cortex_m::peripheral::SCB::PTR;
         scb.vtor.write(APP.start);
@@ -135,10 +137,11 @@ fn jump_to_app() -> ! {
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let _ = spawner; // nothing to spawn: the USB device runs in main
-    let requested = boot_request::take();
-    let crash_loop = watchdog::crash_loop_at_boot();
-    let key_held = steno_common::bootkey::held(bootkey::read_raw(), calibration_page());
-    if !requested && !crash_loop && !key_held && app_valid() {
+    let cause = watchdog::reset_cause_at_boot();
+    let requested = boot_request::take(cause);
+    let crash_loop = watchdog::crash_loop_at_boot(cause);
+    // the key last: it takes about 22 ms, and is not read when the answer is already DFU
+    if !requested && !crash_loop && app_valid() && !bootkey::held(calibration_page()) {
         jump_to_app();
     }
 

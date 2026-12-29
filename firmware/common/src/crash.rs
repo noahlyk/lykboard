@@ -41,6 +41,15 @@ pub const fn record(word: u32) -> u32 {
     TAG | count(word).saturating_add(1) as u32
 }
 
+/// The bootloader's reading of the app's "stay in DFU" word (`flash_layout::BOOT_REQUEST_ADDR`).
+///
+/// Set by DFU DETACH, Fn+B or `lykboard-calib bootloader` right before a software reset. It counts only across a reset with the supply
+/// up: after a power-on or brown-out the RAM holds garbage, or after a short dip whatever it held before, so it never
+/// counts then. The bootloader clears the word at every boot, so a request is used once.
+pub const fn boot_requested(word: u32, cause: ResetCause) -> bool {
+    !cause.power_on && word == crate::flash_layout::BOOT_REQUEST_MAGIC
+}
+
 /// The bootloader's decision: the word to leave behind, and whether to stay in DFU mode.
 pub const fn at_boot(word: u32, cause: ResetCause) -> (u32, bool) {
     if cause.power_on {
