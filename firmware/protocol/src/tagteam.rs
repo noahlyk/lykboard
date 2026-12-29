@@ -69,6 +69,9 @@ pub mod cmd {
     /// of the brain, `[0x92, 0]` stop: keymux's lookup or add window is open. Answer `[0x92, status]`. It ends by
     /// itself with a new hello or keymux gone.
     pub const CAPTURE: u8 = 0x92;
+    /// The typer's self-test ([`super::TypeTest`]): the board's keyboard-report counters, and with the key the fixed
+    /// test text typed once through the real typer. Only `lykboard-calib typetest` sends it; keymux never does.
+    pub const TYPE_TEST: u8 = 0x93;
     /// The range this module owns.
     pub const FIRST: u8 = 0x80;
     pub const LAST: u8 = 0xBF;
@@ -213,6 +216,105 @@ impl HostLevels {
             }
         }
         Some(Self { levels })
+    }
+}
+
+/// What [`cmd::TYPE_TEST`] types: small letters, capitals (Shift), digits, spaces and runs of one letter, with a
+/// space at the end so that repeats stay apart. Nothing in it is a command anywhere a line is not sent (no Enter).
+pub const TYPE_TEST_TEXT: &str = "the Quick brown fff ssss Jumps over lazzy dogs 00112 xX ";
+
+/// A [`cmd::TYPE_TEST`] request types only with this at `[2..6]`: a stray or mistaken report never makes the board
+/// type.
+pub const TYPE_TEST_KEY: [u8; 4] = *b"TYPE";
+
+/// The typer's self-test (0x93). Request `[1]` 0: only the counters, 1: type [`TYPE_TEST_TEXT`] once, with
+/// [`TYPE_TEST_KEY`] at `[2..6]` (refused with `BUSY` while the typer has text of its own or a stroke is
+/// unanswered, `BAD_ARGUMENT` without the key). Answer: `[1]` status `[2]` flags (bit 0: the typer is busy)
+/// `[3..5]` steps queued, then five counters since power-up, each 4 bytes little endian from `[5]`: keyboard
+/// reports the scan task handed over, reports written to the USB endpoint, writes that failed, reports written over
+/// before the USB task took them (diag's report drops), reports the radio task took.
+///
+/// At rest `given == sent + write_errors + overwritten + radio`: a report that is in none of them never left the
+/// board, and its press or release never reached the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct TypeTest {
+    pub busy: bool,
+    pub queued: u16,
+    pub given: u32,
+    pub sent: u32,
+    pub write_errors: u32,
+    pub overwritten: u32,
+    pub radio: u32,
+}
+
+impl TypeTest {
+    /// The host's request: the counters, and with `type_it` the test text typed once.
+    pub fn request(type_it: bool) -> [u8; REPORT_LEN] {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::TYPE_TEST;
+        if type_it {
+            r[1] = 1;
+            r[2..6].copy_from_slice(&TYPE_TEST_KEY);
+        }
+        r
+    }
+
+    /// What a request asks: `Some(true)` type the text, `Some(false)` only the counters, `None` a request to type
+    /// without the key or an unknown operation.
+    pub fn asks(r: &[u8; REPORT_LEN]) -> Option<bool> {
+        match r[1] {
+            0 => Some(false),
+            1 if r[2..6] == TYPE_TEST_KEY => Some(true),
+            _ => None,
+        }
+    }
+
+    /// The board's answer with `status`.
+    pub fn encode(&self, status: u8) -> [u8; REPORT_LEN] {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::TYPE_TEST;
+        r[1] = status;
+        r[2] = u8::from(self.busy);
+        r[3..5].copy_from_slice(&self.queued.to_le_bytes());
+        let counters = [
+            self.given,
+            self.sent,
+            self.write_errors,
+            self.overwritten,
+            self.radio,
+        ];
+        for (i, c) in counters.iter().enumerate() {
+            r[5 + 4 * i..9 + 4 * i].copy_from_slice(&c.to_le_bytes());
+        }
+        r
+    }
+
+    /// The counters of an answer (whatever its status), `None` for another command.
+    pub fn decode(r: &[u8; REPORT_LEN]) -> Option<Self> {
+        if r[0] != cmd::TYPE_TEST {
+            return None;
+        }
+        let c =
+            |i: usize| u32::from_le_bytes([r[5 + 4 * i], r[6 + 4 * i], r[7 + 4 * i], r[8 + 4 * i]]);
+        Some(Self {
+            busy: r[2] & 1 != 0,
+            queued: u16::from_le_bytes([r[3], r[4]]),
+            given: c(0),
+            sent: c(1),
+            write_errors: c(2),
+            overwritten: c(3),
+            radio: c(4),
+        })
+    }
+
+    /// Reports that are in no counter: handed over and never sent, written over or taken by the radio. Not 0 at
+    /// rest means presses or releases were lost on the board.
+    pub const fn unaccounted(&self) -> u32 {
+        self.given
+            .wrapping_sub(self.sent)
+            .wrapping_sub(self.write_errors)
+            .wrapping_sub(self.overwritten)
+            .wrapping_sub(self.radio)
     }
 }
 

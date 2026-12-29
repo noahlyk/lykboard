@@ -317,10 +317,43 @@ pub fn typing(
     })
 }
 
+/// The typer's self-test (`lykboard-calib typetest`, tag-team 0x93): the keyboard-report counters, and when asked
+/// with the key and nothing else is being typed, the test text once through the typer, as a stroke's text goes.
+fn type_test(s: &mut Steno, buf: &[u8; REPORT_LEN]) -> [u8; REPORT_LEN] {
+    use super::diag;
+    use steno_protocol::tagteam::{TYPE_TEST_TEXT, TypeTest, status};
+    let busy = |s: &Steno| !s.typer.idle() || s.link.pending() > 0;
+    let st = match TypeTest::asks(buf) {
+        None => status::BAD_ARGUMENT,
+        Some(false) => status::OK,
+        Some(true) if busy(s) => status::BUSY,
+        Some(true) => {
+            // The queue is empty: it fits
+            let _ = s.typer.text(TYPE_TEST_TEXT);
+            // Text the brain did not type is on screen now: it forgets the text before the caret
+            let _ = s.link.key(steno_protocol::link::keys::FENCE);
+            status::OK
+        }
+    };
+    TypeTest {
+        busy: busy(s),
+        queued: u16::try_from(s.typer.queued()).unwrap_or(u16::MAX),
+        given: diag::REPORTS_GIVEN.load(Ordering::Relaxed),
+        sent: diag::REPORTS_SENT.load(Ordering::Relaxed),
+        write_errors: diag::REPORT_WRITE_ERRORS.load(Ordering::Relaxed),
+        overwritten: diag::REPORT_DROPS.load(Ordering::Relaxed),
+        radio: diag::REPORTS_RADIO.load(Ordering::Relaxed),
+    }
+    .encode(st)
+}
+
 /// A request in the tag-team range (0x80-0xBF): the answer to write now, if any.
 pub fn vendor_request(buf: &[u8; REPORT_LEN], ms: u32) -> Option<[u8; REPORT_LEN]> {
     STENO.lock(|s| {
         let s: &mut Steno = &mut s.borrow_mut();
+        if buf[0] == steno_protocol::tagteam::cmd::TYPE_TEST {
+            return Some(type_test(s, buf));
+        }
         let Steno {
             link,
             tagteam,
