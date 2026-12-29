@@ -139,6 +139,7 @@ pub fn filter(
             now_us,
         });
         s.keys.set_quiet(quiet);
+        pace_strokes(s);
         // keymux's overlay asks for the steno keys as they change: Plover HID mirrors them
         s.keys.set_keys_mirror(s.tagteam.keys_mirror(ms));
         s.keys.scan_layers(
@@ -160,6 +161,15 @@ pub fn stroke_keys() -> [bool; NUM_KEYS] {
         let s = s.borrow();
         core::array::from_fn(|k| s.keys.in_stroke(k))
     })
+}
+
+/// Strokes go no faster than their text is typed: a held stroke repeats only once the output so far is typed, and no
+/// stroke goes to the brain while the typer has a backlog (`steno_hands::typing::BACKLOG`), so its queue never fills
+/// and cuts text. The strokes wait in the link's queue meanwhile.
+fn pace_strokes(s: &mut Steno) {
+    s.keys
+        .set_output_busy(!s.typer.idle() || s.link.pending() > 0);
+    s.link.set_hold_strokes(s.typer.backlogged());
 }
 
 /// The Plover HID report the last scan made, once (`steno_common::plover`).
@@ -614,7 +624,8 @@ mod task {
                 Event::Output {
                     backspaces, text, ..
                 } => {
-                    // A full queue cuts the text; the next stroke's answer types on
+                    // A full queue cuts the text (the brain is told: `fence_if_dropped`); strokes are held back
+                    // before it comes to that (`pace_strokes`)
                     let _ = typer.backspaces(usize::from(backspaces));
                     let _ = typer.text(text);
                 }

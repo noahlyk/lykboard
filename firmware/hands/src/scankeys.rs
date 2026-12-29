@@ -155,6 +155,8 @@ pub struct ScanKeys {
     quiet: bool,
     /// keymux's overlay wants the steno keys on Plover HID: `Off` reads as `Mirror`
     keys_mirror: bool,
+    /// Output of strokes sent is still on its way (not answered, or not typed): a held stroke's repeat waits
+    output_busy: bool,
 }
 
 impl Default for ScanKeys {
@@ -180,6 +182,7 @@ impl ScanKeys {
             machine: false,
             quiet: false,
             keys_mirror: false,
+            output_busy: false,
         }
     }
 
@@ -189,6 +192,12 @@ impl ScanKeys {
     /// stopping sends one all-up report.
     pub const fn set_keys_mirror(&mut self, on: bool) {
         self.keys_mirror = on;
+    }
+
+    /// The strokes sent have output still on its way: the brain has not answered them, or the typer has not typed it
+    /// all. A held stroke's next repeat waits until it is done (`capture`, hold to repeat).
+    pub const fn set_output_busy(&mut self, on: bool) {
+        self.output_busy = on;
     }
 
     /// Dry mode (or the hold-off after it): from the next scan on no strokes and no Plover keys, see the module.
@@ -532,7 +541,7 @@ impl ScanKeys {
         if let Some((stroke, released)) = self.capture.take_question() {
             link.key_up(stroke, released);
         }
-        if let Some((stroke, kind)) = self.capture.tick(ms)
+        if let Some((stroke, kind)) = self.capture.tick(ms, !self.output_busy)
             && !link.stroke(stroke, kind, ms)
         {
             self.dropped += 1;

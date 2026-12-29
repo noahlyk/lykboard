@@ -14,7 +14,9 @@
 //!   the dictionary ([`Capture::take_question`], [`Capture::send_early`]).
 //! - **Sticky `+`** (lyk's `06-lyk-sticky-plus` mod): hold `+` and every stroke goes as its other keys come up.
 //! - **Hold to repeat**: tap a stroke, press it again and hold: after [`REPEAT_DELAY_MS`] it is sent again every
-//!   [`REPEAT_RATE_MS`] ([`Capture::tick`]).
+//!   [`REPEAT_RATE_MS`] ([`Capture::tick`]), but never before the last one's output is typed: a long translation
+//!   takes longer to type than the rate, and repeats that came faster would pile up in the typer until it cut the
+//!   text. As keymux's own repeat, whose typing holds its loop until it is done.
 
 use crate::chord::ChordState;
 use steno_common::keytable::{NUM_KEYS, key_index};
@@ -285,10 +287,12 @@ impl Capture {
         })
     }
 
-    /// The repeat due at `ms`, if any: `(stroke, link::repeat kind)`.
-    pub fn tick(&mut self, ms: u32) -> Option<(u32, u8)> {
+    /// The repeat due at `ms`, if any: `(stroke, link::repeat kind)`. `ready`: the output of the strokes sent so far
+    /// has been typed; until it is, a repeat that is due waits (and the next one is due [`REPEAT_RATE_MS`] after it).
+    pub fn tick(&mut self, ms: u32, ready: bool) -> Option<(u32, u8)> {
         if let Some((stroke, since)) = self.arming {
-            if ms.wrapping_sub(since) >= REPEAT_DELAY_MS
+            if ready
+                && ms.wrapping_sub(since) >= REPEAT_DELAY_MS
                 && self.chord.is_fresh()
                 && self.chord.pending() == stroke
             {
@@ -302,7 +306,7 @@ impl Capture {
             return None;
         }
         let (stroke, next) = self.repeating?;
-        if ms.wrapping_sub(next).cast_signed() < 0 {
+        if !ready || ms.wrapping_sub(next).cast_signed() < 0 {
             return None;
         }
         self.repeating = Some((stroke, ms.wrapping_add(REPEAT_RATE_MS)));

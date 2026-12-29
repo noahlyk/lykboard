@@ -373,6 +373,8 @@ pub struct Sim<'a> {
     was_alive: bool,
     /// What happened, when asked for (`Sim::trace` set to `Some`)
     pub trace: Option<Vec<String>>,
+    /// Strokes the F723 queued for the brain (repeats of a held stroke too)
+    pub strokes: usize,
 }
 
 impl<'a> Sim<'a> {
@@ -418,6 +420,7 @@ impl<'a> Sim<'a> {
             rng: 0x9E37_79B9_7F4A_7C15 ^ inject.corrupt_every ^ (inject.stall_every << 20),
             was_alive: false,
             trace: None,
+            strokes: 0,
         };
         s.run_for(40_000);
         assert!(s.link.alive(s.ms()), "the link comes up");
@@ -629,10 +632,15 @@ impl<'a> Sim<'a> {
     pub fn tick(&mut self) {
         self.us += self.timing.scan_us;
         let ms = self.ms();
+        // As `app/src/steno.rs` `pace_strokes`: no stroke faster than its text is typed
+        self.keys
+            .set_output_busy(!self.typer.idle() || self.link.pending() > 0);
+        self.link.set_hold_strokes(self.typer.backlogged());
         let pending = self.link.pending();
         self.keys.scan(&mut self.link, true, false, self.held, ms);
         if self.link.pending() > pending {
             self.stroke_up.push_back(self.us);
+            self.strokes += self.link.pending() - pending;
         }
         self.brain_step();
         self.link_step();
@@ -753,6 +761,21 @@ impl<'a> Sim<'a> {
             if self.us < next {
                 self.run_for(next - self.us);
             }
+        }
+    }
+
+    /// Tap `bits`, then press it again and hold it `hold_us` (hold to repeat: `steno_hands::capture`), and let go.
+    pub fn hold(&mut self, bits: u32, hold_us: u64) {
+        let keys = Self::keys_of(bits).expect("keys for every bit");
+        for press in [30_000, hold_us] {
+            for &key in &keys {
+                self.held[key] = true;
+            }
+            self.run_for(press);
+            for &key in &keys {
+                self.held[key] = false;
+            }
+            self.run_for(60_000);
         }
     }
 

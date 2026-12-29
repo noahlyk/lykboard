@@ -336,7 +336,8 @@ As in keymux:
 
 - **Sticky `+`:** hold it, and each stroke goes as its other keys come up.
 - **First-up:** entries with `{:firstup}` go when the first key comes up.
-- **Hold to repeat:** tap a stroke, press it again within 300 ms and hold 300 ms: it repeats every 40 ms. One `*`
+- **Hold to repeat:** tap a stroke, press it again within 300 ms and hold 300 ms: it repeats every 40 ms, or as
+  fast as its text is typed when that is slower (a long word: about 110 ms each), so no repeat is cut. One `*`
   takes the whole run back. A command stroke runs once for the held press, at 300 ms.
 - **Hand typing** on this keyboard (any profile but gaming, the Tab tap in steno included) is followed: spacing carries
   on, `*` takes it back.

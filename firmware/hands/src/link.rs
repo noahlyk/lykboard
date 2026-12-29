@@ -205,6 +205,8 @@ pub struct HandsLink {
     resumed: bool,
     /// When the brain was last lost, until it is up again ([`HandsLink::takes_strokes`])
     lost_at: Option<u32>,
+    /// Strokes stay queued, not sent ([`HandsLink::set_hold_strokes`]): the typer has a backlog
+    hold: bool,
 }
 
 /// Sent strokes remembered for [`HandsLink::answered_stroke`] (the brain holds a few behind one keymux reads).
@@ -309,7 +311,21 @@ impl HandsLink {
             answered: 0,
             resumed: false,
             lost_at: None,
+            hold: false,
         }
+    }
+
+    /// Keep strokes queued instead of sending them (or stop): the typer has more to type than one more answer may
+    /// add without filling its queue (`Typer::backlogged`). They go, in order, once it has typed some; a stroke is
+    /// never dropped for it (only one that does not fit the queue at all, as ever). What is queued behind a held
+    /// stroke waits with it.
+    pub const fn set_hold_strokes(&mut self, on: bool) {
+        self.hold = on;
+    }
+
+    /// The next item to send is a stroke that is held.
+    const fn front_held(&self) -> bool {
+        self.hold && self.queue_len > 0 && self.queue[self.queue_head].is_stroke()
     }
 
     /// The stroke bits the brain's last output or command answered (0: not known).
@@ -655,7 +671,8 @@ impl HandsLink {
                 .hello_sent_ms
                 .is_none_or(|t| now_ms.wrapping_sub(t) >= HELLO_MS);
         }
-        (self.in_flight.is_none() && (self.extras_len > 0 || self.queue_len > 0))
+        (self.in_flight.is_none()
+            && (self.extras_len > 0 || (self.queue_len > 0 && !self.front_held())))
             || self
                 .in_flight
                 .is_some_and(|f| now_ms.wrapping_sub(f.sent_ms) >= self.resend_ms())
@@ -710,10 +727,13 @@ impl HandsLink {
                 seq = self.seq.last();
             }
         } else {
-            let next = self
-                .take_extra()
-                .map(Carried::Extra)
-                .or_else(|| self.pop().map(Carried::Item));
+            let next = self.take_extra().map(Carried::Extra).or_else(|| {
+                if self.front_held() {
+                    None
+                } else {
+                    self.pop().map(Carried::Item)
+                }
+            });
             if let Some(w) = next {
                 seq = self.seq.next();
                 if let Carried::Item(Item::Stroke { bits, .. }) = w {

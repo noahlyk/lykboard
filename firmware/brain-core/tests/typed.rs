@@ -28,6 +28,7 @@ const DICT: &str = r#"{"KAT": "cat", "TKOG": "dog", "KAT/HROG": "catalog", "-G":
     "SKWR": "{#Control_L(a)}", "A*": "{^}{#BackSpace}", "TEFT": "test\nline", "STKPW": "{^ ^}",
     "SKHA": "ə", "SKHA/TPH": "ən", "KAEF": "café", "TKAERB": "—", "KWOET": "“quoted”",
     "SPHOEUL": "…", "TPAOEUF": "five", "T-FS": "{^s}{-|}",
+    "TKPWHR": "xavlegbmaofffassssitimiwoamndutroabcwapwaeiippohfffx",
     "HROPBG": "a long translation that does not fit in one frame of the link between the two chips, so it is sent in pieces, and every piece must be typed once, in order, with nothing lost and nothing twice, however the frames go: one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"}"#;
 
 fn image() -> &'static [u8] {
@@ -317,4 +318,58 @@ fn a_focus_change_keymux_reports_starts_the_text_afresh() {
     assert_eq!(sim.host.text(), e.text_now());
     // Without it the suffix would have gone onto the word before
     assert_ne!(expected(&[before, after].concat()).text_now(), e.text_now());
+}
+
+/// The owner's report (2026-12-29): a held stroke whose translation is a 52-character word with runs of the same
+/// letter, repeated for 5 s. Every repeat the board sends must reach the screen whole: no character lost.
+#[test]
+fn a_long_word_held_to_repeat_loses_no_character() {
+    const WORD: &str = "xavlegbmaofffassssitimiwoamndutroabcwapwaeiippohfffx";
+    // A full-speed host (1 ms polls) and the board's high-speed one (125 us)
+    for poll_us in [1_000, 125] {
+        held_word(WORD, poll_us);
+    }
+}
+
+fn held_word(word: &str, poll_us: u64) {
+    let timing = Timing {
+        poll_us,
+        ..Timing::default()
+    };
+    let mut sim = Sim::new(brain(), ID, timing, Inject::default());
+    sim.hold(strokes("TKPWHR")[0], 5_000_000);
+    let settled = sim.settle(60_000_000);
+    let faults = sim.check();
+    let got = sim.host.text();
+    let words: Vec<&str> = got.split_whitespace().collect();
+    let bad: Vec<(usize, &&str)> = words
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| **w != word)
+        .collect();
+    eprintln!(
+        "poll {poll_us} us: strokes {}, words {}, bad {}, {faults:?}, settled {settled}, chars {}",
+        sim.strokes,
+        words.len(),
+        bad.len(),
+        got.len()
+    );
+    assert!(bad.is_empty(), "words cut: {:?}", &bad[..bad.len().min(3)]);
+    // About 110 ms a word (53 characters, a report a millisecond): the repeats follow the typing
+    assert!(
+        words.len() >= 40,
+        "the repeats keep up with the typing: {}",
+        words.len()
+    );
+    assert_eq!(words.len(), sim.strokes, "a word for every stroke");
+    assert!(settled, "everything typed");
+    assert!(faults.clean(), "{faults:?}");
+}
+
+/// Long translations struck faster than they are typed: the strokes wait for the typer's backlog
+/// (`HandsLink::set_hold_strokes`) instead of its queue filling and cutting the text.
+#[test]
+fn long_translations_faster_than_the_typing_are_not_cut() {
+    let seq = strokes("HROPBG TKPWHR HROPBG TKPWHR HROPBG HROPBG TKPWHR HROPBG HROPBG");
+    check("long burst", &seq, FAST, Inject::default(), false);
 }

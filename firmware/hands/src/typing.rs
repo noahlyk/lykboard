@@ -104,6 +104,12 @@ pub const HISTORY: usize = 256;
 /// the text (a host that resumes sees only the last report).
 pub const STALL_SCANS: u16 = 2000;
 
+/// Steps queued past which no more strokes go to the brain (`HandsLink::set_hold_strokes`).
+///
+/// Room is left for an answer as long as the longest translation of a few hundred characters, so text the brain
+/// sends is never cut.
+pub const BACKLOG: usize = QUEUE / 2;
+
 /// The queue was full: the text was cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Full;
@@ -210,8 +216,15 @@ impl Typer {
         self.len
     }
 
+    /// More is queued than [`BACKLOG`]: no more strokes for the brain until some of it is typed.
+    pub const fn backlogged(&self) -> bool {
+        self.len > BACKLOG
+    }
+
+    /// A full queue cuts the text: what was cut is text the brain thinks is on screen ([`Self::take_dropped`]).
     const fn push(&mut self, step: Step) -> Result<(), Full> {
         if self.len == QUEUE {
+            self.dropped = true;
             return Err(Full);
         }
         self.steps[(self.head + self.len) % QUEUE] = step;
@@ -264,6 +277,7 @@ impl Typer {
             return Ok(false);
         };
         if QUEUE - self.len < n {
+            self.dropped = true;
             return Err(Full);
         }
         for &(usage, down) in &events[..n] {
