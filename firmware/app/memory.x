@@ -22,8 +22,11 @@ SECTIONS
 {
   .dma (NOLOAD) : ALIGN(4)
   {
+    __sdma = .;
     *(.dma .dma.*)
-    . = ALIGN(4);
+    /* padded to the MPU region that keeps it out of the data cache (board/src/cache.rs, DMA_REGION_SIZE) */
+    . = ALIGN(4096);
+    __edma = .;
   } > SRAM
   .sram (NOLOAD) : ALIGN(4)
   {
@@ -32,6 +35,10 @@ SECTIONS
     __esram = .;
   } > SRAM
 } INSERT AFTER .uninit;
+
+/* The DMA buffers' MPU region (board/src/cache.rs): 4 KB at the start of SRAM, nothing else in it. */
+ASSERT(__sdma == ORIGIN(SRAM), "lykboard-app: .dma must start SRAM (its MPU region's base)");
+ASSERT(__edma - __sdma == 4096, "lykboard-app: .dma outgrew its 4 KB MPU region: raise DMA_REGION_SIZE in board/src/cache.rs and here");
 
 /* At least 128 KB of stack between the SRAM statics and the top. The deepest chain measured in the release ELF is
  * about 102 KB (the vendor task's poll frame, 76 KB with the request handler inlined, plus save_pages and

@@ -363,9 +363,12 @@ async fn main(spawner: Spawner) {
     lykboard_board::tasktime::set_clock(clocks::SYSCLK_HZ);
     // embassy sets the flash wait states for 216 MHz but enables neither cache: without the instruction cache every
     // instruction fetch from flash (AXIM) pays about 8 cycles. Flash holds code only here (the data pages are read
-    // through the plain bus), so the instruction cache cannot go stale; the data cache stays off for the same
-    // reason in reverse (a page just written must be read back from flash, not from a cached line).
+    // through the plain bus), so the instruction cache cannot go stale.
     cp.SCB.enable_icache();
+    // The data cache too: the scan's work per pass is mostly loads from SRAM (the stack, the steno state, the
+    // keymaps) and flash (tables), each one over the bus matrix without it. The MPU keeps the DMA buffers, the
+    // boot words and the settings store's sectors out of it (`lykboard_board::cache`). Before any DMA starts.
+    lykboard_board::cache::enable_dcache(&mut cp.MPU, &mut cp.SCB, &mut cp.CPUID);
 
     let mut scanner = scan::Scanner::new(p.ADC1, p.ADC2, p.ADC3, p.DMA2);
     let mut store = store::Store::new(Flash::new_blocking(p.FLASH));

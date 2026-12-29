@@ -252,6 +252,42 @@ fn dma_buffer_is_placed_in_sram1_not_dtcm() {
     }
 }
 
+/// The data cache is on (`board/src/cache.rs`) and an MPU region of `DMA_REGION_SIZE` at the start of SRAM keeps every
+/// DMA buffer out of it: memory.x pads `.dma` to exactly that region and fails the link if it outgrows it, and every
+/// DMA buffer the app has is in the section.
+#[test]
+fn the_dma_buffers_fill_exactly_the_uncached_mpu_region() {
+    let x = util::read(util::firmware_file("app/memory.x"));
+    let c = util::read(util::firmware_file("board/src/cache.rs"));
+    let size: u32 = c
+        .lines()
+        .find_map(|l| l.strip_prefix("pub const DMA_REGION_SIZE: u32 = "))
+        .expect("DMA_REGION_SIZE")
+        .trim_end_matches(';')
+        .parse()
+        .unwrap();
+    assert!(size.is_power_of_two());
+    assert!(x.contains(&format!(". = ALIGN({size});\n    __edma = .;")));
+    assert!(x.contains(&format!("ASSERT(__edma - __sdma == {size},")));
+    assert!(x.contains("ASSERT(__sdma == ORIGIN(SRAM),"));
+    let (origin, _) = region(&x, "SRAM");
+    assert_eq!(origin % size, 0, "the region's base is aligned to its size");
+    for (file, name) in [
+        ("app/src/scan.rs", "static mut DMA_BUF"),
+        ("app/src/steno.rs", "static mut BRAIN_BUFS"),
+        ("app/src/leds.rs", "static mut FRAME_BUF"),
+    ] {
+        let s = util::read(util::firmware_file(file));
+        let at = s.find(name).expect(name);
+        assert!(
+            s[..at]
+                .trim_end()
+                .ends_with("#[unsafe(link_section = \".dma\")]"),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn the_link_fails_when_the_dtcm_is_over_90_percent_full() {
     let x = util::read(util::firmware_file("app/memory.x"));
