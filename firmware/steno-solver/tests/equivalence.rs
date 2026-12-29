@@ -191,3 +191,42 @@ fn the_vowel_key_parses_as_lyk_and_comes_from_keymuxs_bit_24() {
     );
     assert_eq!(steno_solver::from_host(1 << 23), JOIN);
 }
+
+/// (board) A working memory that remembers readings (`Scratch::remember_readings`) answers every run as a fresh one
+/// does, after any text: the readings of a run do not depend on the word before it, and the ones remembered are all
+/// that the word before could put first. Asked twice over, in several contexts, the second round from memory.
+#[test]
+#[ignore = "needs lyk's blob (LYK_SOLVER_BLOB)"]
+fn remembered_readings_answer_as_reading_again() {
+    let m = model();
+    let outlines = [
+        "STW-EU",
+        "#KOM/+-K",
+        "#KOM/+-K/+UL",
+        "#KOM/+A/+-N/+-K/+HE",
+        "KAT/+HROG",
+        "TKOG/+-S",
+        "RE/+PHEPL/+PWER",
+        "PROB/+-BL",
+        "WAUT/+-R",
+        "STOP/+OEFRZ",
+        "HAP/+PEU/+-PBS",
+        "TPHRAOEU/+-S",
+        "SKWR*EFRPS",
+        "PWAUL",
+    ];
+    let contexts = ["", "the ", "I ", "of the ", "Mr. ", "very ", "they "];
+    let mut memo = m.scratch();
+    memo.remember_readings(64);
+    for round in 0..2 {
+        for outline in outlines {
+            for context in contexts {
+                let fresh = m.answer_in(&mut m.scratch(), outline, context, false);
+                let got = m.answer_in(&mut memo, outline, context, false);
+                assert_eq!(got, fresh, "{outline} after {context:?}, round {round}");
+            }
+        }
+    }
+    let (hits, misses) = memo.memo_counts();
+    assert!(hits > misses, "{hits} hits, {misses} misses");
+}

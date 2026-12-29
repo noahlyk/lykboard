@@ -270,6 +270,9 @@ struct Typed {
     /// Sequences with a stroke the board's keys cannot strike, and those cut at an engine command
     no_keys: usize,
     cut: usize,
+    /// The brain, kept from one sequence to the next (restarted in between, as a new session: its solver keeps what it
+    /// remembers, as the board's does while it runs)
+    brain: Option<Brain<'static>>,
 }
 
 /// A keymux key (evdev code) as a keyboard-page HID usage (Linux's `hid_keyboard` table, inverted).
@@ -339,17 +342,34 @@ impl Diff<'_> {
             }
         }
         self.strokes += struck.len();
-        let model =
-            steno_solver::Model::open_whole(typed.lexicon, false).expect("the lexicon opens");
-        let mut solver = Solver::new(Some(model));
-        solver.clock = Some((sim::brain_us as fn() -> u64, SOLVER_BUDGET_US));
-        if std::env::var("NO_SLOW").is_err() {
-            solver.slow_budget = Some(SOLVER_SLOW_BUDGET_US);
+        let brain = if let Some(mut brain) = typed.brain.take() {
+            brain.restart();
+            brain
+        } else {
+            let model =
+                steno_solver::Model::open_whole(typed.lexicon, false).expect("the lexicon opens");
+            let mut solver = Solver::new(Some(model));
+            solver.clock = Some((sim::brain_us as fn() -> u64, SOLVER_BUDGET_US));
+            if std::env::var("NO_SLOW").is_err() {
+                solver.slow_budget = Some(SOLVER_SLOW_BUDGET_US);
+            }
+            if std::env::var("NO_MEMO").is_ok() {
+                solver.forget_readings();
+            }
+            Brain::new(
+                PackedDict::open(typed.dict, false).expect("the dictionary opens"),
+                solver,
+            )
+        };
+        // `WARM1=1`: every stroke of the sequence asked alone first (its readings remembered), as a table of
+        // single-stroke runs made on the host would give them: what that table would be worth
+        if std::env::var("WARM1").is_ok() {
+            use steno_engine::translate::Reader;
+            let reader = brain.engine.translator.reader();
+            for &s in &struck {
+                let _ = reader.read(&[s], "", None);
+            }
         }
-        let brain = Brain::new(
-            PackedDict::open(typed.dict, false).expect("the dictionary opens"),
-            solver,
-        );
         let id = steno_brain_core::session::Identity {
             caps: steno_brain_core::caps(true, true),
             slot: 0,
@@ -396,6 +416,10 @@ impl Diff<'_> {
         } else {
             None
         };
+        let text_board = board.host.text();
+        let (read_again, read_again_late) = (board.brain.read_again, board.brain.read_again_late);
+        let busy = board.busy();
+        typed.brain = Some(board.brain);
         let Some(kind) = kind else {
             return true;
         };
@@ -414,10 +438,10 @@ impl Diff<'_> {
    board read again {} (out of time again {}); {}",
                 strokes.join(" "),
                 want.text_now(),
-                board.host.text(),
-                board.brain.read_again,
-                board.brain.read_again_late,
-                board.busy()
+                text_board,
+                read_again,
+                read_again_late,
+                busy
             );
         }
         false
@@ -534,6 +558,16 @@ impl Diff<'_> {
                 t.cut
             );
             println!("  typed faults (all sequences): {:?}", t.faults);
+            if let Some(brain) = &t.brain {
+                let reader = brain.engine.translator.reader();
+                let (hits, misses) = reader.memo_counts();
+                println!(
+                    "  solver: questions {}, out of time {}, answered from remembered readings {hits} of {}",
+                    reader.asked.get(),
+                    reader.late.get(),
+                    hits + misses
+                );
+            }
         }
         for (kind, n) in &self.kinds {
             println!("  {kind}: {n}");
@@ -640,6 +674,7 @@ fn main() {
             faults: sim::Faults::default(),
             no_keys: 0,
             cut: 0,
+            brain: None,
         }
     });
 
@@ -771,8 +806,12 @@ fn main() {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(97);
             let schwa = std::env::var("SCHWA").is_ok();
+            let passes: usize = std::env::var("PASSES")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1);
             let mut unparsed = 0usize;
-            for line in text.lines().step_by(step.max(1)) {
+            for line in (0..passes).flat_map(|_| text.lines().step_by(step.max(1))) {
                 let Some(outline) = line
                     .trim()
                     .strip_prefix('"')

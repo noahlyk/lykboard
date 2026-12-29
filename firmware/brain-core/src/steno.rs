@@ -52,6 +52,11 @@ pub const SOLVER_BUDGET_US: u64 = 30_000;
 /// `PATIENT_TRIES`, 2 s).
 pub const SOLVER_SLOW_BUDGET_US: u64 = 1_500_000;
 
+/// Runs whose readings the solver remembers (`Scratch::remember_readings`): a megabyte or two of PSRAM at most. A word
+/// struck again, or the same stroke asked about after other text, is answered from them in microseconds instead of
+/// tens to hundreds of milliseconds, with the same answer.
+pub const MEMO_RUNS: usize = 8192;
+
 /// A run the solver was asked to read: what an offload question carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
@@ -94,9 +99,11 @@ pub struct Solver<'a> {
 
 impl<'a> Solver<'a> {
     pub fn new(model: Option<Model<'a, Paged>>) -> Self {
-        let scratch = model
+        let mut scratch = model
             .as_ref()
             .map_or_else(Scratch::new_empty, Model::scratch);
+        // A run asked again (a word struck again, a stroke after other text) is answered at once
+        scratch.remember_readings(MEMO_RUNS);
         Self {
             model,
             scratch: RefCell::new(scratch),
@@ -149,6 +156,16 @@ impl<'a> Solver<'a> {
     pub fn begin_stroke(&self, retrying: bool) {
         self.ran_out.set(false);
         self.retrying.set(retrying);
+    }
+
+    /// Remember no readings (every question read in full, as before `MEMO_RUNS`): for measuring.
+    pub fn forget_readings(&mut self) {
+        self.scratch.get_mut().remember_readings(0);
+    }
+
+    /// Solver questions answered from remembered readings, and questions read (`Scratch::memo_counts`).
+    pub fn memo_counts(&self) -> (u64, u64) {
+        self.scratch.borrow().memo_counts()
     }
 
     /// Whether a question since [`Self::begin_stroke`] ran out of time.

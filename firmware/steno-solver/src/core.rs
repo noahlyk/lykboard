@@ -502,6 +502,18 @@ pub struct Scratch {
     done: usize,
     /// The names model's own working memory, made on first use
     names: Option<Box<Scratch>>,
+    /// (board) Readings remembered by run ([`Scratch::remember_readings`])
+    memo: Option<Box<scratch::Memo>>,
+}
+
+/// (board) A reading remembered ([`Model::contenders`]): its text, own cost, kind and word id, as the ranking
+/// reads them.
+#[derive(Clone, Debug)]
+pub(crate) struct Cand {
+    text: String,
+    cost: u32,
+    kind: (bool, bool),
+    id: u32,
 }
 
 /// Where reading a run stands after each of its strokes, to go on from.
@@ -530,6 +542,7 @@ impl Scratch {
             expired: false,
             done: 0,
             names: None,
+            memo: None,
             best: u32::MAX,
             beam: Vec::new(),
             roots: Vec::new(),
@@ -1983,6 +1996,21 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         locked: Option<&str>,
         prev: Option<u32>,
     ) -> Vec<Reading> {
+        // (board) split in two: the readings, which do not depend on the word before, and their ranking, which does
+        let mut out = self.candidates_locked(sc, run, locked);
+        self.rank(&mut out, prev);
+        out.truncate(keep);
+        out
+    }
+
+    /// (board) [`Self::solve_locked`]'s readings before the ranking, in the order they were found: the same for the
+    /// same run and lock whatever comes before them (only the ranking reads the word before).
+    fn candidates_locked(
+        &self,
+        sc: &mut Scratch,
+        run: &[u32],
+        locked: Option<&str>,
+    ) -> Vec<Reading> {
         let k = run.len().min(MAX_RUN);
         let run = &run[..k];
         if k == 0 {
@@ -2049,18 +2077,24 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 None => out.push(reading),
             }
         }
-        // Precedence, not only cost: an outline a word is known or taught by, the whole run, is that
-        // word (`WAUT/+-R` *water*); then a word you know followed by ending chords, when they
-        // spell a real word, is that word (`PROB/+-BL` *probable*); only then the cheapest reading.
-        // A tie goes to the commoner word (ids run most common first): rarity is rounded to whole
-        // points, so *eight* and *ate* cost the same
-        // The word before the run moves a reading within its kind only, by what it takes off the
-        // cost: never past a whole-run outline or a known word with endings
-        for r in &mut out {
+        out
+    }
+
+    /// (board) The ranking of [`Self::solve_locked`] (lyk's, as it was there):     /// Precedence, not only cost: an outline a word is known or taught by, the whole run, is that
+    /// word (`WAUT/+-R` *water*); then a word you know followed by ending chords, when they
+    /// spell a real word, is that word (`PROB/+-BL` *probable*); only then the cheapest reading.
+    /// A tie goes to the commoner word (ids run most common first): rarity is rounded to whole
+    /// points, so *eight* and *ate* cost the same
+    /// The word before the run moves a reading within its kind only, by what it takes off the
+    /// cost: never past a whole-run outline or a known word with endings
+    ///
+    /// Each reading's key is worked out once (lyk worked it out at every comparison; the order is the same, the sort
+    /// stable either way).
+    fn rank(&self, out: &mut [Reading], prev: Option<u32>) {
+        for r in out.iter_mut() {
             r.context = self.context_points(prev, &r.text);
         }
-        // Stable: readings equal in all of that stay in the order they were found, a fixed order
-        out.sort_by_key(|r| {
+        out.sort_by_cached_key(|r| {
             let id = self.known(&r.text.to_lowercase());
             (
                 !r.exact,
@@ -2069,8 +2103,6 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 id.unwrap_or(u32::MAX),
             )
         });
-        out.truncate(keep);
-        out
     }
 
     /// Read `run` into `sc`'s progress stroke by stroke, going on from the run read before as far
@@ -2765,6 +2797,78 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         self.answer_locked(sc, tail, Some(&locked), prev)
     }
 
+    /// (board) The best reading of `run` after `locked` and the word before (`prev`), and its own cost:
+    /// [`Self::solve_locked`]'s first, from the working memory's remembered readings when it has them for this run
+    /// and lock ([`Scratch::remember_readings`]: the readings do not depend on the word before, only their ranking
+    /// does, so the answer is the same as reading the run again).
+    fn best_locked(
+        &self,
+        sc: &mut Scratch,
+        run: &[u32],
+        locked: Option<&str>,
+        prev: Option<u32>,
+    ) -> Option<(String, u32)> {
+        if let Some(cands) = sc.memo.as_mut().and_then(|m| m.get(run, locked)) {
+            return self.best_of(&cands, prev);
+        }
+        let mut out = self.candidates_locked(sc, run, locked);
+        if sc.memo.is_some() && !sc.expired && sc.done == run.len() {
+            let cands = self.contenders(&out);
+            if let Some(m) = sc.memo.as_mut() {
+                m.put(run, locked, cands);
+            }
+        }
+        self.rank(&mut out, prev);
+        out.into_iter().next().map(|r| (r.text, r.cost))
+    }
+
+    /// (board) The readings of [`Self::candidates_locked`]'s list that some word before could put first: those of
+    /// the best kind (exact, composed of a known word) whose cost is within twice the context's cap of the cheapest of
+    /// that kind (the word before moves a reading by at most the cap either way), in their order.
+    fn contenders(&self, out: &[Reading]) -> Vec<Cand> {
+        let all: Vec<Cand> = out
+            .iter()
+            .map(|r| {
+                let id = self.known(&r.text.to_lowercase());
+                Cand {
+                    text: r.text.clone(),
+                    cost: r.cost,
+                    kind: (!r.exact, !(r.composed && id.is_some())),
+                    id: id.unwrap_or(u32::MAX),
+                }
+            })
+            .collect();
+        let Some(kind) = all.iter().map(|c| c.kind).min() else {
+            return Vec::new();
+        };
+        let cheapest = all
+            .iter()
+            .filter(|c| c.kind == kind)
+            .map(|c| c.cost)
+            .min()
+            .unwrap_or(0);
+        let reach = 2 * self.c.context_cap;
+        all.into_iter()
+            .filter(|c| c.kind == kind && c.cost <= cheapest.saturating_add(reach))
+            .collect()
+    }
+
+    /// (board) The first of remembered contenders after the word before, as [`Self::rank`] orders them.
+    fn best_of(&self, cands: &[Cand], prev: Option<u32>) -> Option<(String, u32)> {
+        cands
+            .iter()
+            .enumerate()
+            .min_by_key(|&(i, c)| {
+                (
+                    c.kind,
+                    10 * i64::from(c.cost) - i64::from(self.context_points(prev, &c.text)),
+                    c.id,
+                    i,
+                )
+            })
+            .map(|(_, c)| (c.text.clone(), c.cost))
+    }
+
     /// What a run with no lock or late star in it types after `locked`.
     fn answer_locked(
         &self,
@@ -2777,16 +2881,13 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         // never dropped
         let (head, tail) = run.split_at(run.len().min(MAX_RUN));
         sc.done = head.len();
-        let best = self
-            .solve_locked(sc, head, 1, locked, prev)
-            .into_iter()
-            .next();
+        let best = self.best_locked(sc, head, locked, prev);
         // Out of time: the strokes read so far as their best reading, the rest read back ([`Scratch::set_deadline`])
         let (head, cut) = head.split_at(sc.done.min(head.len()));
         let limit = THRESHOLD + THRESHOLD_PER_STROKE * head.len() as u32;
         // Whether a reading is close enough goes by its own cost: the word before only reorders
         let mut text = match best {
-            Some(best) if best.cost <= limit && !head.is_empty() => best.text,
+            Some((best, cost)) if cost <= limit && !head.is_empty() => best,
             _ if head.is_empty() => format!("{}{}", locked.unwrap_or(""), self.read_back(cut)?),
             _ => format!("{}{}", locked.unwrap_or(""), self.read_back(head)?),
         };

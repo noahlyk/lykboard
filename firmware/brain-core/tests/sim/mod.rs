@@ -720,9 +720,10 @@ impl<'a> Sim<'a> {
         while !self.quiet() && self.us < end {
             self.tick();
         }
-        // The host has time to see the last release
+        let quiet = self.quiet();
+        // The host has time to see the last release (heartbeats keep the link busy now and then meanwhile)
         self.run_for(5_000);
-        self.quiet()
+        quiet
     }
 
     /// Board keys that make `bits`, one a bit, in key order (`None`: a bit no key has).

@@ -5,10 +5,46 @@
 //! open-addressing table keyed by node, stamped with the beam's generation like lyk's slots, does the same job in
 //! a few tens of KB: a slot of an older generation is empty for this one, exactly as lyk's stamp check reads it.
 
-use super::{Model, Scratch};
+use super::{Cand, Model, Scratch};
 use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+
+/// Readings remembered by run and lock ([`Scratch::remember_readings`]), the oldest forgotten first.
+pub struct Memo {
+    map: BTreeMap<(Vec<u32>, Option<String>), Vec<Cand>>,
+    order: VecDeque<(Vec<u32>, Option<String>)>,
+    cap: usize,
+    hits: u64,
+    misses: u64,
+}
+
+impl Memo {
+    pub(super) fn get(&mut self, run: &[u32], locked: Option<&str>) -> Option<Vec<Cand>> {
+        let key = (run.to_vec(), locked.map(String::from));
+        let found = self.map.get(&key).cloned();
+        if found.is_some() {
+            self.hits += 1;
+        } else {
+            self.misses += 1;
+        }
+        found
+    }
+
+    pub(super) fn put(&mut self, run: &[u32], locked: Option<&str>, cands: Vec<Cand>) {
+        let key = (run.to_vec(), locked.map(String::from));
+        if self.map.insert(key.clone(), cands).is_none() {
+            self.order.push_back(key);
+        }
+        while self.order.len() > self.cap {
+            if let Some(old) = self.order.pop_front() {
+                self.map.remove(&old);
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Entry {
@@ -120,6 +156,27 @@ impl Scratch {
         if let Some(names) = self.names.as_mut() {
             names.expired = false;
         }
+    }
+
+    /// Remember the readings of up to `runs` runs read in full (0: remember none): a run asked again (the same word
+    /// struck again, the same stroke after other text) is answered from them at once, the same answer as reading it
+    /// again. The readings of a run do not depend on the text before it, only their ranking does, and the
+    /// remembered ones are every reading that ranking could put first.
+    pub fn remember_readings(&mut self, runs: usize) {
+        self.memo = (runs > 0).then(|| {
+            Box::new(Memo {
+                map: BTreeMap::new(),
+                order: VecDeque::new(),
+                cap: runs,
+                hits: 0,
+                misses: 0,
+            })
+        });
+    }
+
+    /// Questions answered from remembered readings, and questions that had to be read.
+    pub fn memo_counts(&self) -> (u64, u64) {
+        self.memo.as_ref().map_or((0, 0), |m| (m.hits, m.misses))
     }
 
     /// A budget of beam steps for the next runs (`None`: none): the deadline in work instead of time, for tests and
