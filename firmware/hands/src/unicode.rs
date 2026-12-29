@@ -50,8 +50,8 @@
 //! - **macOS**: the "Unicode Hex Input" input source must be the active one. `Option` held, four hex digits per
 //!   UTF-16 unit, so two groups (the surrogate pair) above U+FFFF (as QMK's `quantum/unicode/unicode.c` does).
 //!
-//! The pause after a sequence is started ([`SETTLE`], 10 ms) is QMK's `UNICODE_TYPE_DELAY`; between all other
-//! reports the typer already waits for the host to take each one.
+//! The pause after a sequence is started ([`SETTLE`], 10 reports: 10 ms at the typer's one report a millisecond) is
+//! QMK's `UNICODE_TYPE_DELAY`; between all other reports the typer already waits for the host to take each one.
 //!
 //! # OS detection
 //!
@@ -331,9 +331,15 @@ const SHIFT: u8 = 0x80;
 const MOD_CTRL: u8 = 1;
 const MOD_SHIFT: u8 = 1 << (k::LSHIFT - k::LCTRL);
 
-/// Reports to wait where the host needs a moment (8 kHz: 80 = 10 ms).
-pub const SETTLE: u16 = 80;
-/// Reports of silence after a request to keymux (20 ms), for it to type the character before what follows.
+/// Reports to wait where the host needs a moment: 10 ms, QMK's `UNICODE_TYPE_DELAY`.
+///
+/// The typer gives one report a millisecond (`Typer::poll_paced`). It was 80 when it gave one every 8 kHz scan, and
+/// became 80 ms a character entered with `Ctrl+Shift+U` when the pacing came.
+pub const SETTLE: u16 = 10;
+/// Reports of silence after a request to keymux, for it to type the character before what follows: 160 ms.
+///
+/// At the typer's one report a millisecond that is room for keymux's helper; kept from the 8 kHz days (when it was
+/// 20 ms) on purpose: a character typed out of order is worse than a slow one.
 pub const KEYMUX_PAUSE: u16 = 160;
 
 /// What an interrupted sequence has left changed on the host, as bits of [`Op::Mark`].
