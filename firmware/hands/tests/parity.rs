@@ -703,8 +703,8 @@ fn escapes(got: &[Told]) -> usize {
     got.iter().filter(|t| **t == escape).count()
 }
 
-/// The top-left key is `{:normal}` besides leaving, every time; Fn with it is the game mode, not a way out. Esc, F8
-/// and F10 do nothing in steno.
+/// The top-left key is `{:normal}` besides leaving, every time; Fn with it is the game mode, not a way out. The Esc
+/// key is `{:normal}` too, staying in steno. F8 and F10 do nothing there.
 #[test]
 fn the_top_left_key_puts_the_engine_back_to_normal_and_leaves() {
     let mut b = Board::in_slot(STENO, true);
@@ -727,7 +727,8 @@ fn the_top_left_key_puts_the_engine_back_to_normal_and_leaves() {
     assert_eq!(b.slot(), STENO);
     for id in [ESC, F8, F10, TOP_RIGHT] {
         b.tap(id);
-        assert_eq!(escapes(&told(&mut b, &mut seq)), 0, "{id}");
+        let want = usize::from(id == ESC);
+        assert_eq!(escapes(&told(&mut b, &mut seq)), want, "{id}");
         assert_eq!(b.slot(), STENO, "{id} does not leave steno");
     }
 }

@@ -46,6 +46,8 @@ const VOWEL: u32 = META + 2;
 const AGREES: u32 = META + 3;
 /// The session options the packer was given: [`Options`]' flags as `0`/`1` characters.
 const OPTIONS: u32 = META + 4;
+/// How much of the entries [`PackedDict::outlines_of`] reads at once.
+const SCAN_BLOCK: usize = 8192;
 
 fn meta_key(kind: u32, strokes: &[u32]) -> Vec<u32> {
     let mut key = alloc::vec![kind];
@@ -320,6 +322,52 @@ impl<'a> PackedDict<'a> {
                 self.blob.text(text),
             ))
         })
+    }
+
+    /// Every outline whose translation is `word`, ignoring ASCII case, in one sequential pass over the entries
+    /// (read in blocks, so a paged image is walked once): `found(strokes, exact)`, `exact` when the case matches too.
+    pub fn outlines_of(&self, word: &str, mut found: impl FnMut(&[u32], bool)) {
+        if word.len() > SCAN_BLOCK / 2 {
+            return;
+        }
+        let mut block = alloc::vec![0u8; SCAN_BLOCK];
+        let (mut base, mut have) = (0, 0);
+        let mut at = 0;
+        let mut strokes = Vec::new();
+        for _ in 0..self.entries.count {
+            // The head (stroke count, strokes, text length) and a text no longer than `word` fit one block
+            let want = (3 + 4 * 255 + word.len()).min(self.blob.len() - at.min(self.blob.len()));
+            if at < base || at + want > base + have {
+                base = at;
+                have = SCAN_BLOCK.min(self.blob.len() - base);
+                self.blob.read(base, &mut block[..have]);
+            }
+            let head = &block[at - base..have];
+            let Some(&n) = head.first() else { return };
+            let len_at = 1 + 4 * usize::from(n);
+            let (Some(len), Some(codes)) = (head.get(len_at..len_at + 2), head.get(1..len_at))
+            else {
+                return;
+            };
+            let len = usize::from(u16::from_le_bytes([len[0], len[1]]));
+            if len == word.len()
+                && let Some(text) = head.get(len_at + 2..len_at + 2 + len)
+                && text.eq_ignore_ascii_case(word.as_bytes())
+            {
+                strokes.clear();
+                strokes.extend(
+                    codes
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|&c| u32::from_le_bytes(c)),
+                );
+                if strokes.first().is_some_and(|&s| s < META) {
+                    found(&strokes, text == word.as_bytes());
+                }
+            }
+            at += len_at + 2 + len;
+        }
     }
 
     /// The translation of `strokes`.

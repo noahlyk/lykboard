@@ -8,6 +8,7 @@
     clippy::literal_string_with_formatting_args
 )]
 
+use steno_brain_core::overlay::{Overlay, REGION_LEN, Via};
 use steno_brain_core::session::{Identity, Session};
 use steno_brain_core::steno::{Brain, Solver};
 use steno_brain_core::update::Flash;
@@ -23,7 +24,9 @@ use steno_hands::typing::{Typer, ascii_key};
 use steno_hands::typist::Typist;
 use steno_hands::unicode::Mode;
 use steno_protocol::link::{CommandKind, FRAME_LEN, Part};
-use steno_protocol::tagteam::unicode_mode;
+use steno_protocol::tagteam::{
+    Hello, REPORT_LEN, StenoCommand, TAGTEAM_VERSION, caps, cmd, status, unicode_mode,
+};
 
 const DICT: &str = r#"{"KAT": "cat", "TKOG": "dog", "-G": "{^ing}", "*": "=undo", "-T": "the",
     "+TKOG": "{^dog}", "+KAT": "{^cat}",
@@ -31,10 +34,13 @@ const DICT: &str = r#"{"KAT": "cat", "TKOG": "dog", "-G": "{^ing}", "*": "=undo"
     "SKWR-R": "{:transparent}{:engine:toggle}", "SKWR-P": "{:transparent}{:board:unicode:mac}",
     "PHRO*PBT": "{:transparent}{:outline:next}", "SP-LS": "{:retro_join}",
     "TKR*": "{:transparent}{:surround:each:`}", "R-R": "{:transparent}{:run:screenshot}",
+    "PHRO*D": "{:add_translation}", "PHRAOUP": "{:lookup}", "PHRO*P": "{:tape:peek}", "R-R/R-R": "{^\n^}",
+    "TPH-L": "{^\n^}",
     "R-RB": "{:transparent}{:shell:rm -rf x}"}"#;
 
-struct NoFlash;
-impl Flash for NoFlash {
+/// The overlay's region in memory; no partitions.
+struct Mem(Vec<u8>);
+impl Flash for Mem {
     const SECTOR: u32 = 4096;
     fn capacity(&self, _: Part) -> u32 {
         0
@@ -50,6 +56,23 @@ impl Flash for NoFlash {
     }
     fn activate(&mut self, _: Part, _: u32) -> Result<(), ()> {
         Err(())
+    }
+    fn overlay_len(&self) -> u32 {
+        self.0.len() as u32
+    }
+    fn overlay_read(&self, at: u32, out: &mut [u8]) -> Result<(), ()> {
+        out.copy_from_slice(&self.0[at as usize..at as usize + out.len()]);
+        Ok(())
+    }
+    fn overlay_write(&mut self, at: u32, data: &[u8]) -> Result<(), ()> {
+        for (to, &b) in self.0[at as usize..].iter_mut().zip(data) {
+            *to &= b;
+        }
+        Ok(())
+    }
+    fn overlay_erase(&mut self, at: u32) -> Result<(), ()> {
+        self.0[at as usize..at as usize + 4096].fill(0xFF);
+        Ok(())
     }
 }
 
@@ -77,6 +100,10 @@ struct Board {
     last: NkroReport,
     /// The steno profile is on
     steno: bool,
+    flash: Mem,
+    image: &'static [u8],
+    /// What the board sent keymux
+    reports: Vec<[u8; REPORT_LEN]>,
 }
 
 impl Board {
@@ -90,6 +117,8 @@ impl Board {
         let mut b = Builder::new();
         b.add_table(entries);
         let image: &'static [u8] = Box::leak(b.finish(1).into_boxed_slice());
+        let mut flash = Mem(vec![0xFF; REGION_LEN as usize]);
+        let overlay = Overlay::open(&mut Via(&mut flash));
         let mut board = Self {
             keys: ScanKeys::new(),
             link: HandsLink::new(b"t", 0),
@@ -97,7 +126,14 @@ impl Board {
             typist: Typist::new(),
             tagteam: TagTeam::new(true),
             session: Session::new(),
-            brain: Brain::new(PackedDict::open(image, true).unwrap(), Solver::new(None)),
+            brain: Brain::with_overlay(
+                PackedDict::open(image, true).unwrap(),
+                overlay,
+                Solver::new(None),
+            ),
+            flash,
+            image,
+            reports: Vec::new(),
             held: [false; NUM_KEYS],
             ms: 0,
             screen: String::new(),
@@ -119,7 +155,7 @@ impl Board {
         self.session.link.next_frame(self.ms, &mut brain_tx);
         self.link.next_frame(self.ms, &mut hands_tx);
         self.session
-            .on_frame(&mut self.brain, &mut NoFlash, &ID, self.ms, &hands_tx);
+            .on_frame(&mut self.brain, &mut self.flash, &ID, self.ms, &hands_tx);
         let event = self.link.on_frame(self.ms, &brain_tx);
         match event {
             Event::Output {
@@ -141,6 +177,10 @@ impl Board {
             _ => {}
         }
         self.tagteam.on_event(&mut self.link, &event, self.ms);
+        self.tagteam.poll(&mut self.link, self.ms);
+        while let Some(r) = self.tagteam.take_report() {
+            self.reports.push(r);
+        }
         if self.tagteam.take_leave() {
             self.steno = false;
         }
@@ -166,6 +206,47 @@ impl Board {
             }
         }
         self.last = *r;
+    }
+
+    /// keymux says hello (and keeps saying it is there).
+    fn keymux(&mut self) {
+        let hello = Hello {
+            version: TAGTEAM_VERSION,
+            caps: caps::STENO_ON_BOARD | caps::UNICODE | caps::STROKE_CAPTURE,
+            blob_id: 0,
+            dict_version: 0,
+            board_fw: b"t",
+            brain_fw: b"",
+        }
+        .encode();
+        self.request(&hello);
+        self.wait(20);
+    }
+
+    fn request(&mut self, r: &[u8; REPORT_LEN]) -> Option<[u8; REPORT_LEN]> {
+        self.tagteam.request(&mut self.link, r, b"t", 0, self.ms)
+    }
+
+    /// The engine commands sent to keymux since the last call.
+    fn commands(&mut self) -> Vec<String> {
+        core::mem::take(&mut self.reports)
+            .iter()
+            .filter(|r| r[0] == cmd::STENO_COMMAND)
+            .map(|r| {
+                let c = StenoCommand::decode(r).unwrap();
+                String::from_utf8(c.text.to_vec()).unwrap()
+            })
+            .collect()
+    }
+
+    /// The brain restarted (a power cycle): the overlay is read back from flash.
+    fn reboot_brain(&mut self) {
+        let overlay = Overlay::open(&mut Via(&mut self.flash));
+        self.brain = Brain::with_overlay(
+            PackedDict::open(self.image, true).unwrap(),
+            overlay,
+            Solver::new(None),
+        );
     }
 
     fn wait(&mut self, ms: u32) {
@@ -532,4 +613,178 @@ fn a_key_flickering_across_the_actuation_line_types_whole_strokes() {
             "period {period}: a key left down"
         );
     }
+}
+
+// The add and lookup windows without keymux (`steno_brain_core::prompt`)
+
+#[test]
+fn add_translation_alone_saves_the_entry_and_it_survives_a_power_cycle() {
+    let mut b = Board::new();
+    b.strike("TKOG");
+    assert_eq!(b.strike("PHRO*D"), "dogoutline? ");
+    // The outline as struck, `*` taking the last stroke back
+    assert_eq!(b.strike("STKPW -T *"), "dogoutline? STKPW");
+    assert_eq!(b.strike("PHRO*D"), "dogtext? ");
+    assert_eq!(b.strike("KAT TKOG *"), "dogtext? cat");
+    assert_eq!(b.strike("-G TPH-L"), "dog");
+    assert_eq!(b.strike("STKPW"), "dog catting");
+    b.reboot_brain();
+    assert_eq!(b.strike("STKPW"), "dog cattingcatting");
+}
+
+#[test]
+fn add_translation_alone_is_cancelled_by_undo_and_escape_and_leaves_nothing() {
+    let mut b = Board::new();
+    b.strike("TKOG PHRO*D STKPW");
+    assert_eq!(b.strike("* *"), "dog", "undo with no stroke left cancels");
+    b.strike("PHRO*D STKPW PHRO*D KAT");
+    assert_eq!(b.screen, "dogtext? cat");
+    // Undo past the text goes back to the outline
+    assert_eq!(b.strike("* *"), "dogoutline? STKPW");
+    // The Esc key in the steno profile (top left)
+    let esc = key_index("R4C1").unwrap();
+    b.set(&[esc], true);
+    b.set(&[esc], false);
+    b.wait(50);
+    assert_eq!(b.screen, "dog");
+    // Nothing was saved, and the text before goes on as it was
+    assert_eq!(b.strike("-G"), "dogging");
+    assert_eq!(b.strike("STKPW"), "dogging STKPW-");
+}
+
+#[test]
+fn lookup_alone_types_the_outlines_until_the_next_stroke() {
+    let mut b = Board::new();
+    b.strike("TKOG PHRO*D STKPW PHRO*D KAT TPH-L");
+    assert_eq!(b.strike("PHRAOUP"), "doglookup? ");
+    assert_eq!(b.strike("KAT"), "doglookup? cat");
+    assert_eq!(b.strike("TPH-L"), "dogcat = KAT, STKPW ");
+    assert_eq!(b.strike("*"), "dog", "undo only erases the answer");
+    b.strike("PHRAOUP TKOG TPH-L");
+    assert_eq!(b.screen, "dogdog = TKOG ");
+    // Any other stroke erases it and is read as ever
+    assert_eq!(b.strike("KAT"), "dog cat");
+}
+
+#[test]
+fn a_tape_peek_types_nothing_and_takes_no_place_in_the_history() {
+    let mut b = Board::new();
+    b.strike("TKOG KAT PHRO*P");
+    assert_eq!(b.screen, "dog cat");
+    assert_eq!(b.strike("*"), "dog");
+}
+
+// With keymux: every meta only the PC can do goes to it as a command, and nothing is typed. The command strings are the
+// ones keymux's tests run (`lykboard::end_to_end_tests`, `event_processor::machine`).
+
+#[test]
+fn every_meta_for_the_pc_reaches_keymux_as_a_command_and_types_nothing() {
+    const METAS: &[(&str, &str)] = &[
+        ("{:lookup}", "lookup"),
+        ("{PLOVER:LOOKUP}", "LOOKUP"),
+        ("{:add_translation}", "add_translation"),
+        ("{PLOVER:ADD_TRANSLATION}", "ADD_TRANSLATION"),
+        ("{:lookup:open}", "overlay_control:lookup:open"),
+        ("{:lookup:close}", "overlay_control:lookup:close"),
+        ("{:lookup:toggle}", "overlay_control:lookup:toggle"),
+        ("{:overlay:show}", "overlay_control:overlay:show"),
+        ("{:overlay:hide}", "overlay_control:overlay:hide"),
+        ("{:overlay:toggle}", "overlay_control:overlay:toggle"),
+        ("{:keyboard:toggle}", "overlay_control:keyboard:toggle"),
+        ("{:tape:toggle}", "overlay_control:tape:toggle"),
+        ("{:tape:clear}", "overlay_control:tape:clear"),
+        ("{:run:screenshot}", "run:screenshot"),
+    ];
+    for (entry, command) in METAS {
+        let dict = format!(r#"{{"KAT": "{entry}"}}"#);
+        let mut b = Board::with_dict(&dict);
+        b.keymux();
+        b.strike("KAT");
+        assert_eq!(b.screen, "", "{entry}");
+        assert_eq!(b.commands(), [*command], "{entry}");
+    }
+}
+
+#[test]
+fn keymux_takes_the_strokes_of_its_open_window_and_the_board_types_nothing_for_them() {
+    let mut b = Board::new();
+    b.keymux();
+    b.strike("TKOG");
+    let capture = |on: u8| {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::CAPTURE;
+        r[1] = on;
+        r
+    };
+    assert_eq!(b.request(&capture(1)).unwrap()[1], status::OK);
+    b.wait(10);
+    b.reports.clear();
+    b.strike("KAT -G");
+    assert_eq!(b.screen, "dog", "the board typed nothing");
+    let handed: Vec<u32> = b
+        .reports
+        .iter()
+        .filter(|r| r[0] == cmd::HANDOFF_STROKE)
+        .map(|r| u32::from_le_bytes([r[2], r[3], r[4], r[5]]))
+        .collect();
+    let lyk = Layout::lyk();
+    assert_eq!(
+        handed,
+        [
+            lyk.parse_stroke("KAT").unwrap(),
+            lyk.parse_stroke("-G").unwrap()
+        ]
+    );
+    assert_eq!(b.request(&capture(0)).unwrap()[1], status::OK);
+    b.wait(10);
+    assert_eq!(b.strike("KAT"), "dog cat");
+    // keymux gone: the strokes are the brain's again
+    assert_eq!(b.request(&capture(1)).unwrap()[1], status::OK);
+    b.wait(3_200);
+    assert_eq!(b.strike("-G"), "dog catting");
+}
+
+/// The same strokes and Escapes, to the letter, as keymux's `escape_on_a_steno_layer_is_the_boards_escape`
+/// (`event_processor/steno_tests.rs`).
+#[test]
+fn the_esc_key_in_steno_is_keymuxs_escape() {
+    const ESC_DICT: &str = r#"{"KAT": "{cat^}", "-PB": "and", "-S": "{-|}", "-T": "{:transparent}{:outline:raw}",
+        "-Z": "{:transparent}{:surround:each:`}", "*": "=undo"}"#;
+    let mut b = Board::with_dict(ESC_DICT);
+    let esc = key_index("R4C1").unwrap();
+    let tap = |b: &mut Board| {
+        b.set(&[esc], true);
+        b.set(&[esc], false);
+        b.wait(30);
+    };
+    b.strike("-PB -S");
+    tap(&mut b);
+    assert_eq!(b.strike("-PB"), "and and", "the capital let go");
+    b.strike("KAT");
+    tap(&mut b);
+    assert_eq!(b.strike("-PB"), "and and cat and", "the join let go");
+    b.strike("-T -PB");
+    tap(&mut b);
+    assert_eq!(b.strike("-PB"), "and and cat and -PB and", "raw mode off");
+    b.strike("-Z -PB");
+    tap(&mut b);
+    assert_eq!(
+        b.strike("-PB"),
+        "and and cat and -PB and `and` and",
+        "the wrap off"
+    );
+    let held = Board::keys_of("-PB");
+    b.set(&held, true);
+    tap(&mut b);
+    b.set(&held, false);
+    b.wait(40);
+    assert_eq!(
+        b.screen, "and and cat and -PB and `and` and",
+        "the stroke in progress let go"
+    );
+    assert_eq!(
+        b.strike("*"),
+        "and and cat and -PB and `and`",
+        "undo goes on: the history is kept"
+    );
 }

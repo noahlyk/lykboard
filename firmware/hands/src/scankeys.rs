@@ -26,6 +26,7 @@ use crate::capture::{Capture, StenoMap};
 use crate::depthstroke::DepthStroke;
 use crate::link::HandsLink;
 use crate::mode::{Mode, ModeSwitch};
+use steno_common::keymap::Action;
 use steno_common::keymap::Keyboard;
 use steno_common::keymaps::Keymap;
 use steno_common::keytable::{NUM_KEYS, key_index};
@@ -42,9 +43,13 @@ const fn at(id: &str) -> usize {
 }
 
 /// The top-left key (with Fn it is the game mode key instead). It leaves steno for the base profile (keymap), and in
-/// the steno profile it is also keymux's escape on a steno layer (the stroke held is let go and the engine goes
-/// back to normal). Esc (R4C1) is not: it does nothing in steno.
+/// the steno profile it is also keymux's escape on a steno layer.
 const TOP_LEFT: usize = at("R1C1");
+/// The Esc key. In the steno profile, with nothing bound to it (the default; Fn+Esc is Caps Lock), it is keymux's
+/// escape on a steno layer and types nothing: the stroke held is let go, every mode and everything armed too (the
+/// brain's `{:normal}`), or keymux's open window closes. A keymap that binds it keeps its own key, as a layer
+/// that remaps Escape does in keymux.
+const ESC: usize = at("R4C1");
 const FN: usize = at("R6C11");
 
 /// What the keymap's layers above the base say about a key.
@@ -55,6 +60,8 @@ pub trait Layers {
     fn press(&mut self, key: usize);
     /// A layer above the base binds the key, as things are now.
     fn binds(&self, key: usize) -> bool;
+    /// Nothing is bound to the key, on the base or above.
+    fn unbound(&self, key: usize) -> bool;
 }
 
 /// No layers: every steno key is the capture's.
@@ -69,6 +76,10 @@ impl Layers for NoLayers {
 
     fn binds(&self, _: usize) -> bool {
         false
+    }
+
+    fn unbound(&self, _: usize) -> bool {
+        true
     }
 }
 
@@ -90,6 +101,10 @@ impl Layers for KeymapLayers<'_> {
 
     fn binds(&self, key: usize) -> bool {
         self.kb.layer_binds(self.map, key)
+    }
+
+    fn unbound(&self, key: usize) -> bool {
+        !self.binds(key) && self.map.layers[0].get(key) == Some(&Action::NoOp)
     }
 }
 
@@ -400,11 +415,17 @@ impl ScanKeys {
             return Scan { keys, any_down };
         }
         let steno_down = own;
-        let esc = own[TOP_LEFT] && !keys[FN];
+        let esc = own[TOP_LEFT] && !keys[FN] || own[ESC] && layers.unbound(ESC);
         let pressed_esc = esc && !self.esc_down;
         self.esc_down = esc;
         if pressed_esc {
-            link.key(typed::ESCAPE);
+            if link.diverting() {
+                // keymux has the strokes (its window is open, or the brain cannot translate): no stroke has no keys,
+                // so this one is its escape
+                let _ = link.stroke(0, repeat::NO, ms);
+            } else {
+                link.key(typed::ESCAPE);
+            }
         }
         // Steno was left with keys still down: the stroke is abandoned (keymux `leave_mid_stroke: Discard`), and
         // keys pressed before every key is up make none

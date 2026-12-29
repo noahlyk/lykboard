@@ -238,7 +238,9 @@ impl Session {
                 repeat,
                 time_ms,
             } => self.stroke(brain, seq, bits, repeat, time_ms, now),
-            In::Keys { text } => brain.keys(core::str::from_utf8(text).unwrap_or("")),
+            In::Keys { text } => {
+                brain.keys(&mut self.link, core::str::from_utf8(text).unwrap_or(""));
+            }
             In::KeyUp { stroke, released } => {
                 let send =
                     self.updater.part() != Some(Part::Dict) && brain.sends_early(released, stroke);
@@ -298,6 +300,14 @@ impl Session {
                 let report = brain.dict_request(&mut Via(flash), report, now);
                 self.link.send(Out::DictReply { report });
             }
+        }
+        // An entry the board's own add window made (`crate::prompt`)
+        if let Some((strokes, text)) = brain.take_save()
+            && brain
+                .board_put(&mut Via(flash), &strokes, Some(&text), now)
+                .is_err()
+        {
+            brain.save_failed(&mut self.link);
         }
         if busy != self.updater.busy() {
             self.status(id, now);

@@ -200,6 +200,8 @@ pub struct TagTeam {
     flash_asked: Option<u32>,
     /// The PC's levels keymux sent last ([`cmd::HOST_LEVELS`]) and when, until the LEDs take them
     host_levels: Option<(tt::HostLevels, u32)>,
+    /// keymux takes the strokes for its open window ([`cmd::CAPTURE`])
+    capture: bool,
 }
 
 const fn short(command: u8, st: u8) -> [u8; REPORT_LEN] {
@@ -253,6 +255,7 @@ impl TagTeam {
             closing: false,
             flash_asked: None,
             host_levels: None,
+            capture: false,
         }
     }
 
@@ -286,7 +289,8 @@ impl TagTeam {
                 | caps::STROKE_HANDOFF
                 | caps::STROKE_ECHO
                 | caps::KEYS_MIRROR
-                | caps::HOST_KEYS;
+                | caps::HOST_KEYS
+                | caps::STROKE_CAPTURE;
         }
         // The brain cannot translate while its dictionary is rewritten: steno is not on the board then
         if alive && self.brain.caps & sl::caps::ENGINE != 0 && !self.dict_updating() {
@@ -312,9 +316,16 @@ impl TagTeam {
         )
     }
 
-    /// Strokes go to keymux now: the brain cannot translate them (booting, reset, silent, no dictionary, or its
-    /// dictionary being rewritten) and keymux agreed to the handoff. `alive`: the link to the brain is up.
+    /// Strokes go to keymux now: the brain cannot translate them ([`Self::brain_lost`]) and keymux agreed to the
+    /// handoff, or keymux takes them for its open window ([`cmd::CAPTURE`]). `alive`: the link to the brain is up.
     pub fn handing_off(&self, alive: bool, now_ms: u32) -> bool {
+        self.brain_lost(alive, now_ms)
+            || self.capture && self.agreed(alive, now_ms) & caps::STROKE_CAPTURE != 0
+    }
+
+    /// The brain cannot translate (booting, reset, silent, no dictionary, or its dictionary being rewritten) and
+    /// keymux takes its strokes meanwhile.
+    fn brain_lost(&self, alive: bool, now_ms: u32) -> bool {
         let ready =
             alive && self.up && self.brain.caps & sl::caps::ENGINE != 0 && !self.dict_updating();
         !ready && self.agreed(alive, now_ms) & caps::STROKE_HANDOFF != 0
@@ -519,6 +530,9 @@ impl TagTeam {
                     return Some(short(cmd::HELLO, status::BAD_ARGUMENT));
                 };
                 self.host_caps = h.caps;
+                if h.caps & caps::STROKE_CAPTURE == 0 {
+                    self.capture = false;
+                }
                 let up = alive && self.up;
                 let reply = Hello {
                     version: tt::TAGTEAM_VERSION,
@@ -600,6 +614,16 @@ impl TagTeam {
                     status::OK
                 }),
             )),
+            cmd::CAPTURE => {
+                let st = if self.agreed(alive, now_ms) & caps::STROKE_CAPTURE == 0 || r[1] > 1 {
+                    status::BAD_ARGUMENT
+                } else {
+                    self.capture = r[1] == 1;
+                    self.poll(link, now_ms);
+                    status::OK
+                };
+                Some(short(cmd::CAPTURE, st))
+            }
             cmd::UNICODE | cmd::STENO_COMMAND | cmd::HANDOFF_STROKE | cmd::STROKE_ECHO => {
                 Some(short(r[0], status::BAD_ARGUMENT))
             }
@@ -1105,11 +1129,16 @@ impl TagTeam {
                 self.push(steno_protocol::dict::answer(c, st, 0, id));
             }
         }
-        // Stroke handoff: while the brain cannot translate and keymux takes them, strokes go to keymux
-        let handing_off = self.handing_off(alive, now_ms);
-        link.set_divert(handing_off);
+        // keymux gone: its window is too (it asks again when it is back and still has one)
+        if !self.host_here(now_ms) {
+            self.capture = false;
+        }
+        // Stroke handoff: while the brain cannot translate and keymux takes them, or keymux's window is open,
+        // strokes go to keymux
+        link.set_divert(self.handing_off(alive, now_ms));
+        let lost = self.brain_lost(alive, now_ms);
         // Strokes queued for a brain that was lost go first: they are older
-        while handing_off && let Some(bits) = link.take_unsent() {
+        while lost && let Some(bits) = link.take_unsent() {
             self.push(
                 steno_protocol::dict::HandoffStroke {
                     bits,

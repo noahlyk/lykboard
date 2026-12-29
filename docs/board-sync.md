@@ -34,6 +34,7 @@ the board answers with its own. A job runs only when both sides set its bit.
 | 12 | `KEYS_MIRROR` | the firmware drives a brain: the steno keys are mirrored on Plover HID for keymux's overlay (below) |
 | 13 | `HOST_KEYS` | the firmware drives a brain: keymux tells it when its history forgets or distrusts what is on screen (`0x90`, below) |
 | 14 | `HOST_LEVELS` | always: keymux sends the PC's volume, microphone and display brightness for the knob meters (`0x91`, below) |
+| 15 | `STROKE_CAPTURE` | the firmware drives a brain: keymux takes the strokes while its lookup or add window is open (`0x92`, below) |
 
 **The caps are not fixed for a connection.** `STENO_ON_BOARD`, `DICT_OVERLAY` and `SOLVER_OFFLOAD` follow the brain,
 which is up seconds after the board and can reset on its own. keymux sends the hello again every second while
@@ -252,12 +253,10 @@ compacting is not a lost brain). Strokes struck during a compaction wait for it.
 
 ### Board-side edits
 
-The engine knows `{:add_translation}` (Plover's `{PLOVER:ADD_TRANSLATION}`) only as a command: on the board it goes
-to keymux as a `0x86` engine command, keymux opens its add window and saves to `00-user.json`, and the sync writes
-it to the overlay (origin host). The board has no screen, so **nothing makes an entry on the board itself today**.
-The hook is there: `Brain::board_put` (brain-core) writes an entry with origin board and its time estimate, which
-keymux pulls back; a future on-board add mode (stroke the outline, fingerspell the text) calls it.
-`lykboard-calib dict put --board` makes a board-origin entry for testing.
+With keymux there, `{:add_translation}` is keymux's window, which saves to `00-user.json`; the sync writes it to the
+overlay (origin host). Without keymux the brain's own add window ("Engine commands and keymux's windows" below)
+writes it with `Brain::board_put` (origin board, the brain's time estimate), and keymux pulls it back at the next
+connect. `lykboard-calib dict put --board` makes a board-origin entry for testing.
 
 ### keymux's sync (phase 2)
 
@@ -364,6 +363,31 @@ without keymux (or with a level keymux cannot read) that knob shows no meter.
 The board passes it to the brain in order with its strokes, as its own hand typing. Without keymux the board cannot
 know about a focus change on the PC, as a Plover machine cannot: its own arrows, shortcuts and mouse buttons still
 fence or distrust its history.
+
+## Engine commands and keymux's windows
+
+What only the PC can do reaches keymux as `0x86` engine commands, never as typed text: `{:lookup}` (and
+`{PLOVER:LOOKUP}`), `{:add_translation}`, `{:lookup:open|close|toggle}`, `{:overlay:...}`, `{:keyboard:...}`,
+`{:tape:toggle|clear}` and `{:run:NAME}`. keymux runs them as for its own strokes. `{:tape:peek}` types nothing on the
+board and takes no history; keymux shows the tape from the mirrored keys (`KEYS_MIRROR`). `{:shell:...}` never leaves
+the board; `{:engine:toggle|suspend}`, `{:normal}`, the outline, surround and retro metas run on the board.
+
+keymux's windows take no keyboard focus, so while one is open keymux (a) grabs the board's keyboard nodes and types what
+they send into the window (taken and released only with every key up) and (b) has the board hand its strokes over:
+
+| code | name | host to board | answer |
+|---|---|---|---|
+| 0x92 | Capture | `[1]` 1 strokes to keymux, 0 to the brain | `[1]` status |
+
+With `[1] = 1` every stroke is a `0x8E` and the board types nothing for it; keymux translates it, into the window's
+outline or into its query or text field. The board's Esc (which the board types nothing for) is then a `0x8E` with
+stroke bits 0. Capture ends with `[1] = 0`, a hello without the bit, or keymux gone (3 s).
+
+### Without keymux: add and lookup on the board
+
+With no keymux (`STENO_ON_BOARD` not agreed) `{:add_translation}` and `{:lookup}` open the brain's own windows: a short
+prompt typed into the focused field and taken back (`brain-core/src/prompt.rs`). The new entry goes into the overlay
+(origin board), survives power-off, and keymux pulls it into `00-user.json` when it next connects.
 
 ## Full pushes faster
 

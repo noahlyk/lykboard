@@ -309,7 +309,10 @@ fn a_focus_change_keymux_reports_starts_the_text_afresh() {
         }
     };
     run(&mut b, &mut e, &before);
-    b.keys(&FENCE.to_string());
+    b.keys(
+        &mut steno_brain_core::link::BrainLink::new(),
+        &FENCE.to_string(),
+    );
     run(&mut b, &mut e, &after);
     assert_eq!(sim.host.text(), e.text_now());
     // Without it the suffix would have gone onto the word before

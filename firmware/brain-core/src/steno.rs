@@ -22,6 +22,7 @@
 
 use crate::link::{BrainLink, Out};
 use crate::overlay::{Layered, Overlay, Region};
+use crate::prompt::{Kind, Next, Prompt, SHOWN, Stage, Struck};
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -30,7 +31,7 @@ use steno_engine::dict::PackedDict;
 use steno_engine::engine::{Engine, Repeat, Snapshot};
 use steno_engine::formatter::Options;
 use steno_engine::layout::{Layout, NUMBER};
-use steno_engine::translate::{OutputOp, Reader, Translator};
+use steno_engine::translate::{Dictionary, History, OutputOp, Reader, Translator};
 use steno_protocol::link::{CommandKind, keys, repeat};
 use steno_solver::{Deadline, Model, Paged, Scratch};
 
@@ -250,6 +251,17 @@ impl Reader for Solver<'_> {
     }
 }
 
+/// The window an engine command asks for: `{:add_translation}`, `{:lookup}` and `{:lookup:open}` / `toggle`.
+fn prompt_kind(command: &str) -> Option<Kind> {
+    match command {
+        "add_translation" => Some(Kind::Add),
+        "lookup" | "overlay_control:lookup:open" | "overlay_control:lookup:toggle" => {
+            Some(Kind::Lookup)
+        }
+        _ => None,
+    }
+}
+
 /// A stroke held for keymux's answer.
 struct Pending {
     seq: u16,
@@ -295,6 +307,14 @@ pub struct Brain<'a> {
     /// Strokes read again with more time, and how many of those ran out of it too (typed with what was read)
     pub read_again: u32,
     pub read_again_late: u32,
+    /// keymux is there and runs steno's windows itself (`STENO_ON_BOARD` agreed)
+    keymux: bool,
+    /// The board's own add or lookup window (`crate::prompt`), without keymux
+    prompt: Option<Prompt>,
+    /// An entry the add window made, for [`Self::take_save`]
+    save: Option<(Vec<u32>, String)>,
+    /// A word the lookup window searches for in [`Self::read_slow`], and the stroke that asked
+    search: Option<(u16, String)>,
 }
 
 impl<'a> Brain<'a> {
@@ -332,6 +352,10 @@ impl<'a> Brain<'a> {
             offloaded: 0,
             keymux_won: 0,
             offload_late: 0,
+            keymux: false,
+            prompt: None,
+            save: None,
+            search: None,
         }
     }
 
@@ -389,6 +413,7 @@ impl<'a> Brain<'a> {
     /// What keymux agreed to (`tagteam::caps`; the F723 sends it, 0 when keymux is not there).
     pub fn set_host(&mut self, link: &mut BrainLink, caps: u32, now_ms: u32) {
         self.offload = caps & steno_protocol::tagteam::caps::SOLVER_OFFLOAD != 0;
+        self.keymux = caps & steno_protocol::tagteam::caps::STENO_ON_BOARD != 0;
         if !self.offload
             && let Some(p) = self.pending.take()
         {
@@ -423,12 +448,15 @@ impl<'a> Brain<'a> {
     }
 
     /// What reached the PC outside steno (`link::keys`): keymux's journal of hand typing.
-    pub fn keys(&mut self, text: &str) {
+    pub fn keys(&mut self, link: &mut BrainLink, text: &str) {
         if self.waits() {
             self.held.push_back(Held::Keys(String::from(text)));
             return;
         }
         for c in text.chars() {
+            if self.prompt_key(link, c) {
+                continue;
+            }
             match c {
                 keys::BACKSPACE => {
                     self.engine.translator.history_mut().backspace();
@@ -454,18 +482,192 @@ impl<'a> Brain<'a> {
 
     /// A stroke waits (for keymux, or to be read again): what comes after it waits behind it.
     const fn waits(&self) -> bool {
-        self.pending.is_some() || self.slow.is_some()
+        self.pending.is_some() || self.reading_slow()
     }
 
-    /// Whether a stroke waits to be read again ([`Self::read_slow`]).
+    /// Whether a stroke waits to be read again, or a lookup to be searched ([`Self::read_slow`]).
     pub const fn reading_slow(&self) -> bool {
-        self.slow.is_some()
+        self.slow.is_some() || self.search.is_some()
+    }
+
+    /// The window the board has up without keymux, and where it is.
+    pub fn prompt(&self) -> Option<(Kind, Stage)> {
+        self.prompt.as_ref().map(|p| (p.kind(), p.stage()))
+    }
+
+    /// The entry the add window finished, once: written with [`Self::board_put`].
+    pub const fn take_save(&mut self) -> Option<(Vec<u32>, String)> {
+        self.save.take()
+    }
+
+    /// The entry [`Self::take_save`] gave could not be written: say so where the prompt was.
+    pub fn save_failed(&mut self, link: &mut BrainLink) {
+        Self::queue_ops(link, 0, alloc::vec![OutputOp::Text("add failed ".into())]);
+    }
+
+    /// Typed by hand while a prompt is up: whether the prompt took it.
+    fn prompt_key(&mut self, link: &mut BrainLink, c: char) -> bool {
+        let Some(p) = &mut self.prompt else {
+            return false;
+        };
+        match c {
+            keys::ENTERED => false,
+            keys::ESCAPE => {
+                let ops = p.erase();
+                self.prompt = None;
+                Self::queue_ops(link, 0, ops);
+                true
+            }
+            keys::FENCE | keys::DISTRUST => {
+                self.prompt = None;
+                false
+            }
+            c => {
+                if !p.by_hand(c) {
+                    self.prompt = None;
+                }
+                true
+            }
+        }
+    }
+
+    /// What `bits` means on a history of its own (nothing typed, nothing remembered by the engine).
+    fn struck_on(&mut self, kind: Kind, history: &mut History, bits: u32) -> Struck {
+        let translator = &mut self.engine.translator;
+        translator.reader().begin_stroke(false);
+        let ops = translator.on_shadow(history, |t| t.stroke(bits));
+        let _ = translator.reader().take_question();
+        let confirms = ops.iter().any(|op| match op {
+            OutputOp::Text(text) => text.contains('\n'),
+            OutputOp::Combo(combo) => {
+                let combo = combo.trim();
+                combo.eq_ignore_ascii_case("return") || combo.eq_ignore_ascii_case("kp_enter")
+            }
+            // The prompt's own stroke again (another window's is part of an outline)
+            OutputOp::Command(command) => prompt_kind(command) == Some(kind),
+            OutputOp::Backspaces(_) => false,
+        });
+        if confirms {
+            Struck::Confirm
+        } else {
+            Struck::Other(ops)
+        }
+    }
+
+    fn empty_history(&self) -> History {
+        let mut history = self.engine.translator.shadow();
+        history.fence();
+        history
+    }
+
+    /// A stroke while a prompt is up: `None` when it is the prompt's, else what to type before it (a result line
+    /// erased) as it is read as usual.
+    fn prompt_stroke(
+        &mut self,
+        link: &mut BrainLink,
+        seq: u16,
+        bits: u32,
+    ) -> Option<Vec<OutputOp>> {
+        let Some(mut p) = self.prompt.take() else {
+            return Some(Vec::new());
+        };
+        let undo = Layout::lyk().parse_stroke("*") == Some(bits);
+        let struck = match p.stage() {
+            // Undo takes back the text's last stroke while there is text
+            Stage::Text if undo && !p.has_text() => Struck::Undo,
+            Stage::Text => {
+                let mut history = core::mem::take(&mut p.history);
+                let struck = self.struck_on(p.kind(), &mut history, bits);
+                p.history = history;
+                struck
+            }
+            _ if undo => Struck::Undo,
+            _ => {
+                let mut history = self.empty_history();
+                self.struck_on(p.kind(), &mut history, bits)
+            }
+        };
+        let ops = match p.stroke(bits, struck) {
+            Next::Again(ops) => return Some(ops),
+            Next::Stay(ops) => {
+                self.prompt = Some(p);
+                ops
+            }
+            Next::Close(ops) => ops,
+            Next::Save(ops, strokes, text) => {
+                self.save = Some((strokes, text));
+                ops
+            }
+            Next::Search(ops, word) => {
+                self.prompt = Some(p);
+                self.search = Some((seq, word));
+                ops
+            }
+        };
+        Self::queue_ops(link, seq, ops);
+        None
+    }
+
+    /// A stroke that asked for a window while keymux is not there to open it: the board's own comes up after what the
+    /// stroke typed.
+    fn open_prompt(&mut self, ops: &mut Vec<OutputOp>) {
+        if self.keymux {
+            return;
+        }
+        let found = ops.iter().enumerate().find_map(|(at, op)| match op {
+            OutputOp::Command(command) => prompt_kind(command).map(|kind| (at, kind)),
+            _ => None,
+        });
+        let Some((at, kind)) = found else {
+            return;
+        };
+        ops.remove(at);
+        let history = self.empty_history();
+        let (prompt, shown) = Prompt::open(kind, history);
+        self.prompt = Some(prompt);
+        ops.extend(shown);
+    }
+
+    /// Every outline of `word` the dictionary and its overlay have, shortest first, written.
+    fn outlines_of(&self, word: &str) -> Vec<String> {
+        let dict = self.engine.translator.dictionary();
+        let overlay = dict.overlay();
+        let mut found: Vec<(bool, Vec<u32>)> = Vec::new();
+        dict.main.outlines_of(word, |strokes, exact| {
+            if overlay.entry(strokes).is_none() {
+                found.push((!exact, strokes.to_vec()));
+            }
+        });
+        for (strokes, entry) in overlay.iter() {
+            if entry.op == steno_protocol::dict::op::PUT && entry.text.eq_ignore_ascii_case(word) {
+                found.push((entry.text != word, strokes.clone()));
+            }
+        }
+        // The word as written first; then the fewest strokes, then the fewest keys
+        found.sort_by_key(|(loose, strokes)| {
+            let keys: u32 = strokes.iter().map(|s| s.count_ones()).sum();
+            (*loose, strokes.len(), keys, strokes.clone())
+        });
+        found.truncate(SHOWN);
+        found
+            .iter()
+            .map(|(_, strokes)| Layout::lyk().render_strokes(strokes))
+            .collect()
     }
 
     /// Read the stroke whose first reading ran out of time again, the solver given [`Solver::slow_budget`], and queue
     /// what it types, then what waited behind it. The glue calls it once the stroke's ack is on its way
     /// (`Session::work`), so the F723 is not left waiting for it. False with nothing to read.
     pub fn read_slow(&mut self, link: &mut BrainLink, now_ms: u32) -> bool {
+        if let Some((seq, word)) = self.search.take() {
+            let outlines = self.outlines_of(&word);
+            if let Some(p) = &mut self.prompt {
+                let ops = p.answer(&word, &outlines);
+                Self::queue_ops(link, seq, ops);
+            }
+            self.release_held(link, now_ms);
+            return true;
+        }
         let Some(slow) = self.slow.take() else {
             return false;
         };
@@ -496,12 +698,29 @@ impl<'a> Brain<'a> {
     }
 
     fn run_stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, repeat: u8, now_ms: u32) {
+        let Some(erase) = self.prompt_stroke(link, seq, bits) else {
+            return;
+        };
+        // `{:tape:peek}` shows keymux's tape while it is held (keymux does that from the keys mirrored to it): it types
+        // nothing and takes no place in the history
+        if self
+            .engine
+            .translator
+            .dictionary()
+            .lookup(&[bits])
+            .is_some_and(|entry| entry.trim().eq_ignore_ascii_case("{:tape:peek}"))
+        {
+            Self::queue_ops(link, seq, erase);
+            return;
+        }
         // Only a stroke no mode takes is asked about: the outline modes read on a copy
-        let before = (self.offload && self.engine.modes().plain()).then(|| self.engine.snapshot());
+        let before = (self.offload && erase.is_empty() && self.engine.modes().plain())
+            .then(|| self.engine.snapshot());
         // Without keymux to answer, a stroke whose reading runs out of time is taken back untyped and read again
         // with more time once its ack is out (`read_slow`): a reading cut short types the keys read back as sounds
         let reader = self.engine.translator.reader();
-        let rewind = (!self.offload && reader.reads_again()).then(|| self.engine.snapshot());
+        let rewind = (!self.offload && erase.is_empty() && reader.reads_again())
+            .then(|| self.engine.snapshot());
         let reader = self.engine.translator.reader();
         let _ = reader.take_question();
         reader.begin_stroke(rewind.is_some());
@@ -515,6 +734,11 @@ impl<'a> Brain<'a> {
             return;
         }
         let question = self.engine.translator.reader().take_question();
+        let mut ops = ops;
+        self.open_prompt(&mut ops);
+        if !erase.is_empty() {
+            ops.splice(0..0, erase);
+        }
         if let (Some(before), Some(question)) = (before, question) {
             link.send(Out::SolverOffload {
                 stroke_seq: seq,
@@ -578,7 +802,7 @@ impl<'a> Brain<'a> {
                 Held::Stroke(seq, bits, repeat) => {
                     self.run_stroke(link, seq, bits, repeat, now_ms);
                 }
-                Held::Keys(text) => self.keys(&text),
+                Held::Keys(text) => self.keys(link, &text),
             }
         }
     }
@@ -661,6 +885,9 @@ impl<'a> Brain<'a> {
     pub fn reset(&mut self) {
         self.pending = None;
         self.slow = None;
+        self.search = None;
+        // The text it typed is not where the caret is any more
+        self.prompt = None;
         self.held.clear();
         self.engine.translator.start_fresh();
     }

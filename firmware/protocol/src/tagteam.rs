@@ -65,6 +65,10 @@ pub mod cmd {
     /// reads them, for the board's knob meters ([`super::HostLevels`]). Sent when one changes and again every second;
     /// the board shows a level for 3 s after it came. Answer `[0x91, status]`.
     pub const HOST_LEVELS: u8 = 0x91;
+    /// Host to board ([`super::caps::STROKE_CAPTURE`] agreed): `[0x92, 1]` hand every stroke to keymux (0x8E) instead
+    /// of the brain, `[0x92, 0]` stop: keymux's lookup or add window is open. Answer `[0x92, status]`. It ends by
+    /// itself with a new hello or keymux gone.
+    pub const CAPTURE: u8 = 0x92;
     /// The range this module owns.
     pub const FIRST: u8 = 0x80;
     pub const LAST: u8 = 0xBF;
@@ -167,6 +171,9 @@ pub mod caps {
     pub const HOST_KEYS: u32 = 1 << 13;
     /// keymux sends the PC's levels for the knob meters ([`super::cmd::HOST_LEVELS`]). The board offers it always.
     pub const HOST_LEVELS: u32 = 1 << 14;
+    /// keymux takes the strokes while one of its windows is open ([`super::cmd::CAPTURE`]): the board types nothing
+    /// for them.
+    pub const STROKE_CAPTURE: u32 = 1 << 15;
 }
 
 /// The PC's levels (0x91, host to board): `[1]` which are known (bit 0 volume, 1 microphone, 2 display brightness)

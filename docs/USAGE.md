@@ -238,7 +238,8 @@ still rapid. LED colour white.
 | F1 | base, all layers off | base | F1 |
 | F9 | no home-row mods | base + no home-row mods | F9 |
 | top-right | steno | nothing | F12 |
-| F8, F10, Esc | plain keys | nothing | plain keys |
+| F8, F10 | plain keys | nothing | plain keys |
+| Esc | Esc | `{:normal}`, as Escape on keymux's steno layer (below) | plain keys |
 | Fn+top-left | game mode on / off | mode only, no switch | nothing |
 | Fn+Esc | Caps Lock | Caps Lock | nothing |
 | Fn+Space x3 | raw | raw | (leaves raw with one tap) |
@@ -352,8 +353,12 @@ As in keymux:
   they move the pointer. A key with nothing on that layer still strokes (the thumbs, except `Fn`+`Space`, the raw
   profile's gesture). Who a key belongs to is fixed when it goes down: one already down stays in its chord when `Fn`
   comes on, one pressed under `Fn` keeps its Fn action until it is up and never joins a chord. The steno slot's
-  actuation point applies to the Fn actions of steno keys too (press deep). Esc, F8, F10 and the top-right key do
+  actuation point applies to the Fn actions of steno keys too (press deep). F8, F10 and the top-right key do
   nothing here.
+- **Esc** is keymux's Escape on a steno layer: it types nothing and lets go of the stroke in progress (keys still down
+  type nothing), the outline modes, an armed wrap and whatever the last word armed for the next (capital, join,
+  prefix). Text and undo are kept. With a lookup or add window open it closes that instead. A saved steno keymap that
+  binds Esc keeps its own binding. Fn+Esc is Caps Lock.
 - **Leave:** the top-left key (the one that always works), F1 or your `{:engine:toggle}` stroke (base), or replug. A
   stroke still held is dropped. Esc, F8, F10 and Fn+Esc no longer leave. (Fn+Space three times goes to the raw profile.)
 
@@ -468,6 +473,16 @@ on the board; the default, **auto**, goes by the OS it detects from USB enumerat
   Num Lock (Windows) are switched and put back.
 - Untested on hardware: the OS detection and every sequence on a real PC.
 
+`{:add_translation}` and `{:lookup}` work with and without the PC. With keymux its windows open (strokes and keys of
+the board go into them). Without keymux the board types its own prompt into the focused field and takes it back:
+
+- add: `outline? ` then stroke the outline (`*` takes a stroke back), confirm with your new-line stroke or the add
+  stroke again, `text? ` then stroke the translation, confirm again. Saved on the board (kept over power-off, copied to
+  `00-user.json` when keymux next connects). Esc, or `*` with nothing left, cancels.
+- lookup: `lookup? ` then stroke or fingerspell the word, confirm: `word = OUTLINE, OUTLINE ` (four at most), erased
+  by the next stroke. Esc cancels.
+- A click or window switch ends either one without erasing what it typed.
+
 Only with the PC (they type nothing without it):
 
 | You lose | Why |
@@ -475,7 +490,7 @@ Only with the PC (they type nothing without it):
 | `{:run:NAME}` (your screenshot stroke) | the command runs on the PC; the name goes to keymux when connected |
 | `{:shell:...}` | never leaves the board |
 | `{:add_translation}` (your add stroke) | keymux opens its add window and saves the entry; the board sync brings it back to the board |
-| lookup, suggestions, tape, overlay, preview strokes | no screen |
+| suggestions, tape, overlay, preview strokes, `{:tape:peek}` | no screen |
 | forgetting text on window change or mouse click | the board sees only its own keys: after clicking elsewhere, `*` and `{:retro_join}` still think the old text is there; tap an arrow key to clear it |
 
 ### Dictionary and lexicon
