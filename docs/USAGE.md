@@ -61,7 +61,7 @@ Timing of a single press (no extra delay on top):
   after the CRC of the whole is checked, so a cut push is never opened as a half dictionary: at the next boot the brain has
   no dictionary (`calib brain status` says so, steno types strokes as their keys) until you push again. The old
   dictionary is not kept either, it was already erased in place. The lexicon works the same (`LYKF`). On the cell the button cuts the power in hardware, so nothing can wait there.
-- Plugging or unplugging restarts the keyboard after the same wait.
+- Plugging or unplugging restarts the keyboard after the same wait (unplugging: half a second without USB power first).
 - **Supply dips** (the cell cut by a press while the chip still runs, a weak cell): when the 3.3 V rail falls below
   2.85 to 2.99 V the F723 locks its flash, drops to 16 MHz, turns the LEDs off and waits; once the rail is back
   above 2.96 to 3.10 V for 50 ms it restarts (about the same as a replug). Below that it stays waiting until the
@@ -662,7 +662,7 @@ normal. `calib info` shows the state.
 | Fn + `'` | next look: solid, reactive, breathe, dark, wave, aurora, ripple (the last three: pastel effects over the whole board) |
 | Fn + `` ` `` | LEDs on / off |
 | tap Fn twice, then press it again and hold | lost in the dark: the Fn layer lights up dimly (LED keys white) even with the LEDs off, until you let go; the LED keys work meanwhile (on / off brings the LEDs back for good; brighter / dimmer only changes the brightness) |
-| T3 blinking magenta / black | the board is being updated (brain flash or recover, or about to enter the bootloader) |
+| T3 blinking magenta / black | the board is being updated (brain flash or recover, about to enter the bootloader, or in the bootloader's DFU mode) |
 
 **In steno** only the steno keys are lit, in the colours of keymux's steno overlay; everything else is off. At rest
 they are dim: the left hand (and ə on Q) amber, the vowels (A O E U) blue, the right hand purple, star, `+` and the

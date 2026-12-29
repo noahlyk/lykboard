@@ -47,19 +47,21 @@
     clippy::future_not_send
 )]
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use embassy_executor::Spawner;
-use embassy_futures::select::select;
+use embassy_futures::select::{select, select3};
 use embassy_stm32::bind_interrupts;
 use embassy_stm32::flash::{Blocking, Flash};
 use embassy_stm32::pac;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Timer;
-use embassy_usb::Builder;
 use embassy_usb::class::dfu::consts::{DfuAttributes, Status};
 use embassy_usb::class::dfu::dfu_mode::{self, DfuState};
+use embassy_usb::{Builder, Handler};
 use lykboard_board::usb::{Driver, InterruptHandler};
-use lykboard_board::{boot_request, bootkey, watchdog};
+use lykboard_board::{boot_request, bootkey, leds, watchdog};
 use panic_halt as _;
 use static_cell::StaticCell;
 use steno_common::flash_layout::{
@@ -99,6 +101,85 @@ const _: () = assert!(TRANSFER_SIZE.is_multiple_of(ROW));
 
 /// The new image is in flash and checked.
 static DOWNLOADED: Signal<ThreadModeRawMutex, ()> = Signal::new();
+/// The host has configured the device, and the bus is suspended.
+static CONFIGURED: AtomicBool = AtomicBool::new(false);
+static SUSPENDED: AtomicBool = AtomicBool::new(false);
+/// One of the two changed.
+static HOST_CHANGED: Signal<ThreadModeRawMutex, ()> = Signal::new();
+/// The LED supply is up.
+static LIT_UP: AtomicBool = AtomicBool::new(false);
+
+/// LED1's magenta (green, red, blue): a few mA, beside the 46 mA the dark chain takes.
+const MAGENTA: (u8, u8, u8) = (0, 48, 48);
+
+fn pixel(lit: bool) {
+    let (g, r, b) = if lit { MAGENTA } else { (0, 0, 0) };
+    leds::send_pixel(g, r, b);
+}
+
+fn lights_off() {
+    if LIT_UP.swap(false, Ordering::Relaxed) {
+        leds::pixel_supply(false);
+    }
+}
+
+/// Follows the host: the light is on only while the device is configured and the bus awake.
+struct HostState;
+
+impl HostState {
+    fn set(flag: &AtomicBool, value: bool) {
+        flag.store(value, Ordering::Relaxed);
+        HOST_CHANGED.signal(());
+    }
+}
+
+impl Handler for HostState {
+    fn enabled(&mut self, enabled: bool) {
+        if !enabled {
+            Self::set(&CONFIGURED, false);
+        }
+    }
+
+    fn reset(&mut self) {
+        SUSPENDED.store(false, Ordering::Relaxed);
+        Self::set(&CONFIGURED, false);
+    }
+
+    fn configured(&mut self, configured: bool) {
+        Self::set(&CONFIGURED, configured);
+    }
+
+    fn suspended(&mut self, suspended: bool) {
+        Self::set(&SUSPENDED, suspended);
+    }
+}
+
+/// Blinks T3's LED magenta while the board is in DFU mode (`dfu::Blink`). A sector erase stalls the core for up to
+/// a second or two, and the light holds through it.
+async fn blink() -> ! {
+    let mut schedule = dfu::Blink::new();
+    loop {
+        let host = CONFIGURED.load(Ordering::Relaxed) && !SUSPENDED.load(Ordering::Relaxed);
+        let wait = match schedule.step(host) {
+            dfu::Light::Off => {
+                lights_off();
+                HOST_CHANGED.wait().await;
+                continue;
+            }
+            dfu::Light::PowerUp => {
+                leds::pixel_supply(true);
+                LIT_UP.store(true, Ordering::Relaxed);
+                dfu::LED_SETTLE_MS
+            }
+            dfu::Light::Pixel(lit) => {
+                pixel(lit);
+                dfu::BLINK_HALF_MS
+            }
+        };
+        // a change of the host's state is acted on at once; the blink's time starts over with it
+        select(Timer::after_millis(wait.into()), HOST_CHANGED.wait()).await;
+    }
+}
 
 fn read_word(addr: u32) -> u32 {
     // SAFETY: addr is inside on-chip flash, which is always readable.
@@ -203,13 +284,21 @@ async fn main(spawner: Spawner) {
         usb_ids::GUID_DFU_MODE,
     );
 
+    static HOST_STATE: StaticCell<HostState> = StaticCell::new();
+    builder.handler(HOST_STATE.init(HostState));
+
     let mut usb = builder.build();
     // After a download the host still has to be told it worked (`steno_common::dfu`): restart a little later
-    select(usb.run(), async {
-        DOWNLOADED.wait().await;
-        Timer::after_millis(dfu::RESET_AFTER_MS).await;
-    })
+    select3(
+        usb.run(),
+        async {
+            DOWNLOADED.wait().await;
+            Timer::after_millis(dfu::RESET_AFTER_MS).await;
+        },
+        blink(),
+    )
     .await;
+    lights_off();
     if app_valid() {
         start_new_app().await;
     }
@@ -295,6 +384,10 @@ impl AppWriter {
             let (start, size) = SECTORS[s];
             if !dfu_write_allowed(start, size) {
                 return Err(Status::ErrAddress);
+            }
+            // lit through the erase, which stalls the core and with it the blink
+            if LIT_UP.load(Ordering::Relaxed) {
+                pixel(true);
             }
             self.flash
                 .blocking_erase(start - FLASH_BASE, start + size - FLASH_BASE)

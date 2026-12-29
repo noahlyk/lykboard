@@ -2,6 +2,11 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits, from `private/purchased.md` and from re-running the checks on the dates named; current status and open items are in `STATUS.md`. The keyboard PCB and the FR4 plate are ordered and shipped (12-13, 12-16); nothing has been assembled and no firmware has run on a board. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-29 (USB power detection, bootloader light)
+
+- **USB power is judged over time.** PGOOD was read once, 20 us after its pull-up: now it is watched for up to 50 ms at power-up, a battery boot restarts into USB on an intermittent signal too (and that restart starts USB even if PGOOD reads absent at that instant), and a USB boot falls back to the cell only after 500 ms without PGOOD and without a configured, awake host (`common/src/vbus.rs`, host-tested). Meant for USB hubs, where the board did not appear; **the cause there is not confirmed** (not run on the board).
+- **The bootloader blinks T3 magenta** at 4 Hz in DFU mode and during a download, once the host has configured it (`dfu::Blink`, host-tested; not run on the board). Needs the bootloader flashed over SWD (`cargo fw-boot-flash-swd`).
+
 ## 2026-12-28 (USB hardening for Windows)
 
 - **Control transfers the host abandons no longer hang the board.** embassy-usb 0.6 finishes a control transfer before it looks at the bus again, and the Synopsys OTG driver 0.3.3 waits for the status stage with nothing that ends the wait, so a host that sent a new SETUP or reset the bus instead (a timeout, Windows' port reset after its first descriptor read) left the board deaf until a replug. Now the OTG interrupt counts SETUPs and bus resets / suspends (`board/src/usb.rs`), and the control pipe wrapper (`common/src/usbctl.rs`) ends a stage still waiting when one comes, stops endpoint 0 IN and flushes its FIFO. Same fix as embassy-usb-synopsys-otg 0.5 (#7442, #7739), which needs embassy-usb 0.7 / embassy-usb-driver 0.3: not upgraded. Applies to app, PoC image and bootloader.
