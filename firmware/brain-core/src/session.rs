@@ -223,8 +223,13 @@ impl Session {
     ) {
         // For the status's pages
         brain.longest_loop_ms = self.longest_ms;
-        // A stroke waiting to be read again comes before what this frame brings
-        self.work(brain, now);
+        // A stroke waiting to be read again comes before what this frame brings. Only an answer that is owed: a
+        // stroke read ahead is the wait loop's work, between transfers. A go at it here and then the stroke itself,
+        // which this frame may well bring, were two goes with the link not served between them (174 ms seen on the
+        // board, the longest single go 92 ms)
+        if brain.busy() {
+            self.work(brain, now);
+        }
         // A stroke held for keymux past its deadline types the brain's own reading
         brain.poll(&mut self.link, now);
         let busy = self.updater.busy();
