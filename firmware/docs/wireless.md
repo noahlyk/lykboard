@@ -59,7 +59,9 @@ The default build (`cargo fw-build`) is the wired board's and has none of the F7
   down the same way, whatever the setting.
 - **Plugging or unplugging restarts the F723** (keys released, active profile kept; unsaved profile, keymap and LED
   edits are lost). Booted on the cell it never powers USB and runs the core at 108 MHz, with every peripheral clock
-  unchanged.
+  unchanged. The charger's PGOOD is watched for up to 50 ms at power-up, a board on the cell restarts into USB on an
+  intermittent signal too, and a USB boot drops to the cell only after 500 ms without PGOOD and without a configured,
+  awake host (`common/src/vbus.rs`): a hub port that sags under the load does not restart it.
 - **Tiers on the cell** (time since a key moved; a key "moves" at 8 % of travel):
 
 | Tier | After | Scan | Also |

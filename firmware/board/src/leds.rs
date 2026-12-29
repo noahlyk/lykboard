@@ -27,6 +27,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_stm32::gpio::{Level, Output, Speed};
 use embassy_stm32::mode::Async;
+use embassy_stm32::pac;
 use embassy_stm32::spi::{self, Spi, mode::Master};
 use embassy_stm32::time::Hertz;
 use steno_common::clocks::PCLK2_HZ;
@@ -244,3 +245,84 @@ pub fn force_off() {
     port.moder()
         .modify(|w| w.set_moder(pin, embassy_stm32::pac::gpio::vals::Moder::OUTPUT));
 }
+
+/// The core clock now, from the PLL factors and the AHB divider (the cell and USB boots differ).
+pub fn hclk_hz() -> u32 {
+    let pll = pac::RCC.pllcfgr().read().0;
+    let (m, n, p) = (pll & 0x3F, (pll >> 6) & 0x1FF, 2 * (((pll >> 16) & 3) + 1));
+    let hpre = (pac::RCC.cfgr().read().0 >> 4) & 0xF;
+    let ahb = match hpre {
+        0..=7 => 1,
+        8..=11 => 2 << (hpre - 8),
+        h => 64 << (h - 12),
+    };
+    steno_common::keytable::HSE_HZ / m.max(1) * n / p / ahb
+}
+
+/// The LED supply without the HAL's SPI driver, for [`send_pixel`]. On: the data pin is an output held low first;
+/// the supply then needs its settle time before the first frame. Off: data low, supply off.
+#[cfg(not(feature = "led-stb"))]
+pub fn pixel_supply(on: bool) {
+    let port = crate::bootkey::gpio(LED_DATA.0);
+    let pin = LED_DATA.1 as usize;
+    port.bsrr().write(|w| w.set_br(pin, true));
+    if on {
+        pac::RCC
+            .ahb1enr()
+            .modify(|w| w.0 |= 1 << (LED_DATA.0 - b'A') | 1 << (LED_EN.0 - b'A'));
+        cortex_m::asm::dsb();
+        port.moder()
+            .modify(|w| w.set_moder(pin, pac::gpio::vals::Moder::OUTPUT));
+        port.ospeedr()
+            .modify(|w| w.set_ospeedr(pin, pac::gpio::vals::Ospeedr::VERY_HIGH_SPEED));
+        let en = crate::bootkey::gpio(LED_EN.0);
+        let en_pin = LED_EN.1 as usize;
+        en.bsrr().write(|w| w.set_bs(en_pin, true));
+        en.moder()
+            .modify(|w| w.set_moder(en_pin, pac::gpio::vals::Moder::OUTPUT));
+    } else {
+        force_off();
+    }
+}
+
+/// One pixel (G, R, B, MSB first) on the LED data pin, bit-banged.
+///
+/// Against the cycle counter, interrupts masked for its 30 us: for images and moments without the SPI and DMA path (the bootloader, the charge light). SK6812 timing:
+/// 0.3 / 0.6 us high for 0 / 1 in a 1.25 us bit, then over 80 us low to latch. Only LED1 gets a colour; the others
+/// keep the dark they powered up with. Call [`pixel_supply`] first.
+#[cfg(not(feature = "led-stb"))]
+pub fn send_pixel(g: u8, r: u8, b: u8) {
+    // SAFETY: the debug block's trace enable and the DWT cycle counter; nothing else uses them here.
+    let cyc = unsafe {
+        let mut cp = cortex_m::Peripherals::steal();
+        cp.DCB.enable_trace();
+        cortex_m::peripheral::DWT::unlock();
+        cp.DWT.enable_cycle_counter();
+        &(*cortex_m::peripheral::DWT::PTR).cyccnt
+    };
+    let per_us = hclk_hz() / 1_000_000;
+    let (t0h, t1h, bit) = (per_us * 3 / 10, per_us * 6 / 10, per_us * 5 / 4);
+    let port = crate::bootkey::gpio(LED_DATA.0);
+    let pin = LED_DATA.1 as usize;
+    critical_section::with(|_| {
+        let mut start = cyc.read().wrapping_sub(bit);
+        for byte in [g, r, b] {
+            for k in (0..8).rev() {
+                let high = if byte >> k & 1 == 1 { t1h } else { t0h };
+                while cyc.read().wrapping_sub(start) < bit {}
+                start = cyc.read();
+                port.bsrr().write(|w| w.set_bs(pin, true));
+                while cyc.read().wrapping_sub(start) < high {}
+                port.bsrr().write(|w| w.set_br(pin, true));
+            }
+        }
+    });
+    let latch = cyc.read();
+    while cyc.read().wrapping_sub(latch) < per_us * 100 {}
+}
+
+/// `led-stb` boards take the LED data from TIM1 on the STB pad: no bit-banged pixel there.
+#[cfg(feature = "led-stb")]
+pub const fn pixel_supply(_: bool) {}
+#[cfg(feature = "led-stb")]
+pub const fn send_pixel(_: u8, _: u8, _: u8) {}

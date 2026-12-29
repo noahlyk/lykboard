@@ -67,11 +67,15 @@ pub fn output(pin: (u8, u8), high: bool, open_drain: bool) {
     mode(pin, Moder::OUTPUT);
 }
 
-/// USB 5 V present, readable before the HAL is up (the clock tree depends on it).
+/// USB 5 V present, readable before the HAL is up (the clock tree depends on it). Watches PGOOD for up to
+/// `vbus::BOOT_WATCH_MS` (`steno_common::vbus`).
 pub fn usb_power_at_boot(cpu_hz: u32) -> bool {
     input(pins::USB_POWER_N, Pupdr::PULL_UP);
-    crate::delay_us(20, cpu_hz);
-    usb_power()
+    steno_common::vbus::at_boot(|_| {
+        // the first delay is the pull-up's rise
+        crate::delay_us(1000, cpu_hz);
+        usb_power()
+    })
 }
 
 pub fn usb_power() -> bool {
@@ -239,12 +243,28 @@ fn backup_domain() {
 }
 
 const KEEP_MAGIC: u32 = 0x4C59_4B00;
+/// In the kept value: the restart was for USB power appearing.
+const KEEP_USB: u8 = 0x80;
 
-pub fn keep(value: u8) {
+/// Keeps `value` (below 0x80) for the next boot. `usb`: the restart is for USB power appearing, so the next boot
+/// starts USB even if PGOOD happens to read absent then (`take_usb_seen`).
+pub fn keep(value: u8, usb: bool) {
     backup_domain();
+    let value = value | if usb { KEEP_USB } else { 0 };
     pac::RTC
         .bkpr(0)
         .write(|w| w.0 = KEEP_MAGIC | u32::from(value));
+}
+
+/// Whether this boot follows a restart for USB power appearing; once. Call before `take_kept`.
+pub fn take_usb_seen() -> bool {
+    backup_domain();
+    let v = pac::RTC.bkpr(0).read().0;
+    let usb = v & !0xFF == KEEP_MAGIC && v as u8 & KEEP_USB != 0;
+    if usb {
+        pac::RTC.bkpr(0).write(|w| w.0 = v & !u32::from(KEEP_USB));
+    }
+    usb
 }
 
 /// The kept value, once.
@@ -403,70 +423,18 @@ const CHARGE_LEVEL: u8 = 12;
 #[cfg(not(feature = "led-stb"))]
 const LED_SETTLE_MS: u32 = 20;
 
-/// The core clock now, from the PLL factors and the AHB divider (the cell and USB boots differ).
-fn hclk_hz() -> u32 {
-    let pll = pac::RCC.pllcfgr().read().0;
-    let (m, n, p) = (pll & 0x3F, (pll >> 6) & 0x1FF, 2 * (((pll >> 16) & 3) + 1));
-    let hpre = (pac::RCC.cfgr().read().0 >> 4) & 0xF;
-    let ahb = match hpre {
-        0..=7 => 1,
-        8..=11 => 2 << (hpre - 8),
-        h => 64 << (h - 12),
-    };
-    steno_common::keytable::HSE_HZ / m.max(1) * n / p / ahb
-}
-
-/// One pixel (G, R, B, MSB first) on the LED data pin, bit-banged against the cycle counter: interrupts are masked
-/// here, so the SPI and DMA path of `leds` cannot run. SK6812 timing: 0.3 / 0.6 us high for 0 / 1 in a 1.25 us bit,
-/// then over 80 us low to latch. Only LED1 gets a colour; the others keep the dark they powered up with.
-#[cfg(not(feature = "led-stb"))]
-fn send_pixel(g: u8, r: u8, b: u8) {
-    // SAFETY: the debug block's trace enable and the DWT cycle counter; nothing else uses them here.
-    let cyc = unsafe {
-        let mut cp = cortex_m::Peripherals::steal();
-        cp.DCB.enable_trace();
-        cortex_m::peripheral::DWT::unlock();
-        cp.DWT.enable_cycle_counter();
-        &(*cortex_m::peripheral::DWT::PTR).cyccnt
-    };
-    let per_us = hclk_hz() / 1_000_000;
-    let (t0h, t1h, bit) = (per_us * 3 / 10, per_us * 6 / 10, per_us * 5 / 4);
-    let (port_letter, pin) = crate::leds::LED_DATA;
-    let port = crate::bootkey::gpio(port_letter);
-    let pin = pin as usize;
-    let mut start = cyc.read().wrapping_sub(bit);
-    for byte in [g, r, b] {
-        for k in (0..8).rev() {
-            let high = if byte >> k & 1 == 1 { t1h } else { t0h };
-            while cyc.read().wrapping_sub(start) < bit {}
-            start = cyc.read();
-            port.bsrr().write(|w| w.set_bs(pin, true));
-            while cyc.read().wrapping_sub(start) < high {}
-            port.bsrr().write(|w| w.set_br(pin, true));
-        }
-    }
-    let latch = cyc.read();
-    while cyc.read().wrapping_sub(latch) < per_us * 100 {}
-}
-
 /// The LED supply and the light. `on`: the supply is up (after `LED_SETTLE_MS`).
 #[cfg(not(feature = "led-stb"))]
 fn show(light: Light, on: &mut bool) {
     if matches!(light, Light::Dark) {
         if *on {
-            write(crate::leds::LED_DATA, false);
-            write(crate::leds::LED_EN, false);
+            crate::leds::pixel_supply(false);
             *on = false;
         }
         return;
     }
     if !*on {
-        let data = crate::leds::LED_DATA;
-        output(data, false, false);
-        port(data)
-            .ospeedr()
-            .modify(|w| w.set_ospeedr(data.1 as usize, pac::gpio::vals::Ospeedr::VERY_HIGH_SPEED));
-        output(crate::leds::LED_EN, true, false);
+        crate::leds::pixel_supply(true);
         stop(LED_SETTLE_MS);
         *on = true;
     }
@@ -476,7 +444,7 @@ fn show(light: Light, on: &mut bool) {
         (CHARGE_LEVEL, 0)
     };
     // sent at every wake: a pixel upset by noise is right again a second later
-    send_pixel(g, r, 0);
+    crate::leds::send_pixel(g, r, 0);
 }
 
 /// `led-stb` boards take the LED data from TIM1 on the STB pad: no charge light there.
@@ -501,7 +469,7 @@ const RESET_RAIL_MS: u32 = 30;
 pub fn reset_with_sensors_on(why: u8) -> ! {
     output(pins::SENSORS_OFF, false, false);
     crate::watchdog::pet();
-    crate::delay_us(RESET_RAIL_MS * 1000, hclk_hz());
+    crate::delay_us(RESET_RAIL_MS * 1000, crate::leds::hclk_hz());
     crate::boot_request::clear();
     crate::watchdog::healthy();
     crate::boot_request::note_stop(why);
@@ -579,7 +547,7 @@ pub fn power_off() -> ! {
                 break;
             }
             crate::watchdog::pet();
-            crate::delay_us(ON_SAMPLE_MS * 1000, hclk_hz());
+            crate::delay_us(ON_SAMPLE_MS * 1000, crate::leds::hclk_hz());
             t += ON_SAMPLE_MS;
         }
     }

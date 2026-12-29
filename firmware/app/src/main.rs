@@ -306,7 +306,9 @@ async fn main(spawner: Spawner) {
     let (usb_up, clocks) = (true, lykboard_board::clocks::config());
     // On the cell: no USB, half the core clock (`wireless`). The pin is read before the clocks are set up (HSI, 16 MHz)
     #[cfg(feature = "wireless")]
-    let (usb_up, clocks) = if lykboard_board::wireless::usb_power_at_boot(16_000_000) {
+    let (usb_up, clocks) = if lykboard_board::wireless::take_usb_seen()
+        || lykboard_board::wireless::usb_power_at_boot(16_000_000)
+    {
         (true, lykboard_board::clocks::config())
     } else {
         (false, lykboard_board::clocks::config_battery())
@@ -1296,7 +1298,7 @@ async fn scan_task(
                 if rig.update(s, &mut knobs, any_down, slot == steno::STENO_SLOT, ms) {
                     // the cable was plugged or unplugged: start over as the other keyboard (on the cell the rail
                     // may be gated off right now: switched on first, or the bootloader reads a press)
-                    lykboard_board::wireless::keep(slot as u8);
+                    lykboard_board::wireless::keep(slot as u8, !rig.usb_boot());
                     lykboard_board::wireless::reset_with_sensors_on(
                         steno_common::diag::StopReason::CABLE,
                     );

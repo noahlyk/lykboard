@@ -48,6 +48,7 @@ use steno_common::power::{
     SENSOR_SETTLE_US, Source, Tier, WAKE_DEPTH,
 };
 use steno_common::settings::TRAVEL_FULL;
+use steno_common::vbus::Cable;
 use steno_leds::engine::{Alert, HostState};
 
 use crate::scan::Scanner;
@@ -63,7 +64,6 @@ const GAIN_EVERY_MS: u32 = 10_000;
 const ANALOG_EVERY_MS: u32 = 250;
 /// The cell conversions while the switch reads out on USB: a reading every 10 ms (or every second scan, if slower).
 const SWITCH_ANALOG_MS: u32 = 5;
-const PLUG_DEBOUNCE_MS: u32 = 100;
 /// The WAKE line goes up this long before the first byte, and stays this long after the last.
 const WAKE_LEAD_US: u64 = 100;
 const WAKE_HOLD_MS: u32 = 5;
@@ -387,7 +387,7 @@ pub struct Rig {
     gain: GateGain<NUM_KEYS>,
     /// The chip was started with USB 5 V present (and so with USB up and the full clock).
     usb_boot: bool,
-    changed_since: Option<u32>,
+    cable: Cable,
     /// The restart for a plug or unplug waits for flash work in flight, like a shutdown.
     restart: Drain,
     gain_at: u32,
@@ -437,7 +437,7 @@ impl Rig {
             },
             gain: GateGain::new(),
             usb_boot,
-            changed_since: None,
+            cable: Cable::new(usb_boot),
             restart: Drain::new(),
             gain_at: now,
             analog_at: now.wrapping_sub(ANALOG_EVERY_MS),
@@ -451,6 +451,10 @@ impl Rig {
             busy_start: false,
             floor_on: false,
         }
+    }
+
+    pub const fn usb_boot(&self) -> bool {
+        self.usb_boot
     }
 
     pub const fn period_us(&self) -> u64 {
@@ -599,7 +603,10 @@ impl Rig {
         ms: u32,
     ) -> bool {
         let moving = activity || shared.distance.iter().any(|&d| d >= WAKE_DEPTH);
-        let vbus = hw::usb_power();
+        // the cable to plan by: what the chip booted with until a change is certain (`steno_common::vbus`)
+        let host = crate::leds::USB_CONFIGURED.load(Ordering::Relaxed)
+            && !super::SUSPENDED.load(Ordering::Relaxed);
+        let cable = self.cable.step(ms, hw::usb_power(), host);
         self.power.set_bench_radio(
             BENCH.load(Ordering::Relaxed) & u32::from(bench::RADIO_WHILE_WIRED) != 0,
         );
@@ -611,7 +618,7 @@ impl Rig {
             crate::steno::brain_flash_busy() || FLAGS_SAVE.load(Ordering::Relaxed) != NO_SAVE;
         let plan = self.power.update(&Inputs {
             now: ms,
-            vbus,
+            vbus: cable.present,
             configured: crate::leds::USB_CONFIGURED.load(Ordering::Relaxed),
             switch_on: hw::switch_on(),
             battery_mv: self.battery_new.take(),
@@ -642,13 +649,7 @@ impl Rig {
             .engine
             .set_confirm(wireless && plan.tier == Tier::Active);
         self.idle = !moving && shared.distance.iter().all(|&d| d < TRAVEL_FULL / 50);
-        let plugged = if vbus == self.usb_boot {
-            self.changed_since = None;
-            false
-        } else {
-            ms.wrapping_sub(*self.changed_since.get_or_insert(ms)) >= PLUG_DEBOUNCE_MS
-        };
-        if self.restart.step(ms, plugged, flash_busy) == Go::Now {
+        if self.restart.step(ms, cable.restart, flash_busy) == Go::Now {
             return true;
         }
         // waiting to shut down or restart: no new brain flash work
