@@ -1425,8 +1425,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "serde_json",
+ "steno-brain-core",
  "steno-engine",
  "steno-pages",
+ "steno-protocol",
  "steno-solver",
 ]
 

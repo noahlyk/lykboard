@@ -1,0 +1,956 @@
+//! The brain's solver strokes on a desktop, counted and priced as the ESP32-S3 pays for them.
+//!
+//! ```text
+//! brain-bench --lexicon LEXICON --dict DICT --runs BACKUPS [--step N] [--slips PCT] [--heap llff|tlsf]
+//!             [--internal KB,KB] [--slowdown K] [--remap-us U] [--no-slices] [--no-memo] [--limit N] [--host-only]
+//! ```
+//!
+//! - `LEXICON`: `steno-lexicon-pack`'s image of lyk's `05-lyk-solver.bin`; `DICT`: `steno-dict-pack`'s image of the same
+//!   folder; `BACKUPS`: lyk's `out/lyk/02-lyk-backups.json` (outlines its rules make that no dictionary holds: the
+//!   solver's), every `N`th. Generated data only: never a tape, never what somebody typed.
+//! - The strokes: a dictionary word, then a backup's run, stroke by stroke, one stream (the text before a run is what
+//!   the stream typed); `--slips PCT` of the runs get one key of one stroke toggled (a finger that slipped).
+//!
+//! Every stroke goes through `steno_brain_core`'s `Brain` as the brain's loop drives it (`Brain::stroke`, then
+//! `Brain::read_slow` while it reads slowly), three times:
+//!
+//! 1. **Reference**: no deadline, everything mapped whole. What every other pass must type (a digest per stroke).
+//! 2. **Host time**: the same, timed: this machine's time per solver stroke.
+//! 3. **The chip's model**: the lexicon and the dictionary read through counting pages laid out as the brain lays
+//!    them out (`brain/src/main.rs`: the hottest `LEXICON_RAM` copied into PSRAM, the next `LEXICON_PIN` mapped whole
+//!    from flash, the rest through a 64-page window; the dictionary through 32 pages), the ESP32-S3's data cache
+//!    (64 KB, 8 ways, 32 B lines) in front of all of it and of the heap's PSRAM region, the heap as esp-alloc lays
+//!    it out (first fit over the internal region then the PSRAM region; `llff` also counts the holes each call
+//!    walks), and the solver's budgets on a clock that is the sum of what was counted:
+//!
+//!    ```text
+//!    time = reads * (host ns per read * K)                  the core's own work (K: --slowdown, default 60;
+//!                                                           --read-ns fixes the product by hand)
+//!         + lines fetched from PSRAM * 1.14 us + from flash * 2.32 us     (measured on the board, brain status)
+//!         + page remaps * --remap-us (default 30)           MMU entry + 64 KB of cache lines invalidated: unmeasured
+//!         + heap calls * 0.4 us + holes walked * 0.05 us    (estimates)
+//!    ```
+//!
+//!    A block the heap puts in PSRAM costs its lines once (written when it is filled); what reading it back misses
+//!    is not seen here, so the heap's share is a lower bound.
+//!
+//! `--ahead MS`: the brain reads each stroke ahead (`Brain::read_ahead`) for MS of the model's time before the stroke
+//! comes: the time from a chord's first key up, when the keyboard chip tells the brain of it, to its last. The
+//! times are then from the stroke's coming, as ever.
+//!
+//! Prints counts and times only, never an outline or a word.
+
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::too_many_lines,
+    clippy::items_after_statements,
+    clippy::similar_names
+)]
+
+use std::alloc::{GlobalAlloc, Layout as MemLayout, System};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+use steno_brain_core::link::BrainLink;
+use steno_brain_core::steno::{Brain, SOLVER_AHEAD_US, SOLVER_BUDGET_US, SOLVER_SLICE_US, Solver};
+use steno_engine::dict::PackedDict;
+use steno_engine::layout::Layout;
+use steno_pages::Pages;
+use steno_solver::{Aligned, Model};
+
+// ---------------------------------------------------------------------------------------------------------------
+// What is counted. One thread, so plain cells behind a Sync wrapper.
+
+/// How many counters there are.
+const N: usize = 14;
+/// Reads of the lexicon by where the bytes live, and of the dictionary.
+const READS_RAM: usize = 0;
+const READS_PINNED: usize = 1;
+const READS_WINDOW: usize = 2;
+const READS_DICT: usize = 3;
+/// Cache lines fetched: PSRAM (the lexicon's copy), flash, PSRAM (the heap).
+const LINES_RAM: usize = 4;
+const LINES_FLASH: usize = 5;
+const LINES_HEAP: usize = 6;
+/// Page-window remaps: lexicon, dictionary.
+const REMAPS_LEXICON: usize = 7;
+const REMAPS_DICT: usize = 8;
+/// Heap calls (alloc and free), bytes asked for, bytes that landed in PSRAM, holes walked (first fit).
+const HEAP_CALLS: usize = 9;
+const HEAP_BYTES: usize = 10;
+const HEAP_PSRAM_BYTES: usize = 11;
+const HOLES: usize = 12;
+/// Looks at the solver's clock.
+const CHECKS: usize = 13;
+
+struct Shared<T>(T);
+// SAFETY: the benchmark is one thread
+unsafe impl<T> Sync for Shared<T> {}
+
+static COUNT: Shared<[Cell<u64>; N]> = Shared([const { Cell::new(0) }; N]);
+
+fn bump(which: usize, n: u64) {
+    let c = &COUNT.0[which];
+    c.set(c.get() + n);
+}
+
+/// The counters at one moment.
+#[derive(Clone, Copy, Default, Debug)]
+struct Snap([u64; N]);
+
+fn snap() -> Snap {
+    let mut s = [0u64; N];
+    for (v, c) in s.iter_mut().zip(&COUNT.0) {
+        *v = c.get();
+    }
+    Snap(s)
+}
+
+impl Snap {
+    fn since(self, then: Self) -> Self {
+        let mut d = [0u64; N];
+        for (i, v) in d.iter_mut().enumerate() {
+            *v = self.0[i] - then.0[i];
+        }
+        Self(d)
+    }
+    fn add(&mut self, o: Self) {
+        for (a, b) in self.0.iter_mut().zip(o.0) {
+            *a += b;
+        }
+    }
+    const fn reads(self) -> u64 {
+        self.0[READS_RAM] + self.0[READS_PINNED] + self.0[READS_WINDOW] + self.0[READS_DICT]
+    }
+}
+
+/// What the model charges, in nanoseconds.
+#[derive(Clone, Copy, Debug)]
+struct Price {
+    read: f64,
+    psram_line: f64,
+    flash_line: f64,
+    remap: f64,
+    heap_call: f64,
+    hole: f64,
+}
+
+static PRICE: Shared<Cell<Price>> = Shared(Cell::new(Price {
+    read: 0.0,
+    psram_line: 1140.0,
+    flash_line: 2320.0,
+    remap: 30_000.0,
+    heap_call: 400.0,
+    hole: 50.0,
+}));
+
+/// The model's time for counts, ns: the core's work, PSRAM lines of the lexicon, flash (lines and remaps), the heap.
+fn phases(s: Snap) -> [f64; 4] {
+    let p = PRICE.0.get();
+    [
+        s.reads() as f64 * p.read,
+        s.0[LINES_RAM] as f64 * p.psram_line,
+        (s.0[LINES_FLASH] as f64).mul_add(
+            p.flash_line,
+            (s.0[REMAPS_LEXICON] + s.0[REMAPS_DICT]) as f64 * p.remap,
+        ),
+        (s.0[LINES_HEAP] as f64).mul_add(
+            p.psram_line,
+            (s.0[HEAP_CALLS] as f64).mul_add(p.heap_call, s.0[HOLES] as f64 * p.hole),
+        ),
+    ]
+}
+
+/// The chip's clock by the model, microseconds: the brain's stopwatch.
+fn stopwatch() -> u64 {
+    (phases(snap()).iter().sum::<f64>() / 1000.0) as u64
+}
+
+/// The solver's deadline clock: the same, and a look at it is counted.
+fn solver_clock() -> u64 {
+    bump(CHECKS, 1);
+    stopwatch()
+}
+
+/// The page windows' reads and remaps, as the brain's glue hands them to its status.
+fn window_io() -> [u64; 4] {
+    let s = snap();
+    [
+        s.0[READS_WINDOW],
+        s.0[REMAPS_LEXICON],
+        s.0[READS_DICT],
+        s.0[REMAPS_DICT],
+    ]
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The data cache: 64 KB, 8 ways, 32 B lines, least recently used way replaced.
+
+const WAYS: usize = 8;
+const SETS: usize = (64 << 10) / 32 / WAYS;
+
+struct Dcache {
+    /// (line + 1, last use) per way of each set
+    ways: RefCell<Vec<(u64, u64)>>,
+    clock: Cell<u64>,
+}
+
+static DCACHE: Shared<Dcache> = Shared(Dcache {
+    ways: RefCell::new(Vec::new()),
+    clock: Cell::new(0),
+});
+
+/// Address spaces (the line number carries them, so they never share a tag).
+const AT_RAM: u64 = 1 << 32;
+const AT_FLASH: u64 = 2 << 32;
+const AT_DICT: u64 = 3 << 32;
+const AT_HEAP: u64 = 4 << 32;
+
+/// Touch the bytes `at..at + len`: the lines missed are added to counter `missed`.
+fn touch(at: u64, len: usize, missed: usize) {
+    let d = &DCACHE.0;
+    let Ok(mut ways) = d.ways.try_borrow_mut() else {
+        return;
+    };
+    if ways.is_empty() {
+        return;
+    }
+    let last = at + len.max(1) as u64 - 1;
+    for line in at >> 5..=last >> 5 {
+        let now = d.clock.get() + 1;
+        d.clock.set(now);
+        let set = (line as usize % SETS) * WAYS;
+        let ways = &mut ways[set..set + WAYS];
+        if let Some(w) = ways.iter_mut().find(|w| w.0 == line + 1) {
+            w.1 = now;
+            continue;
+        }
+        bump(missed, 1);
+        if let Some(w) = ways.iter_mut().min_by_key(|w| w.1) {
+            *w = (line + 1, now);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The heap as esp-alloc lays it out: an internal region, then the PSRAM region, first fit in address order.
+
+struct HeapSim {
+    /// Per region (the internal ones in the order esp-alloc was given them, the PSRAM last): its free stretches
+    /// (start, length), by start
+    holes: Vec<Vec<(u32, u32)>>,
+    /// Real pointer to (region, start, length)
+    live: HashMap<usize, (u8, u32, u32)>,
+    /// Count the holes a call walks (LLFF); TLSF walks none
+    walk: bool,
+}
+
+static HEAP_ON: AtomicBool = AtomicBool::new(false);
+static HEAP_BUSY: Shared<Cell<bool>> = Shared(Cell::new(false));
+static HEAP: Shared<RefCell<Option<HeapSim>>> = Shared(RefCell::new(None));
+
+impl HeapSim {
+    fn new(internal: &[u32], psram: u32, walk: bool) -> Self {
+        Self {
+            holes: internal
+                .iter()
+                .chain([&psram])
+                .map(|&size| vec![(0, size)])
+                .collect(),
+            live: HashMap::new(),
+            walk,
+        }
+    }
+
+    /// Whether region `r` is the PSRAM.
+    const fn psram(&self, r: usize) -> bool {
+        r + 1 == self.holes.len()
+    }
+
+    /// The first `n` holes of region `r` are walked.
+    fn walked(&self, r: usize, n: usize) {
+        if !self.walk {
+            return;
+        }
+        bump(HOLES, n as u64);
+        if self.psram(r) {
+            // A hole's head is in the PSRAM itself
+            for h in &self.holes[r][..n] {
+                touch(AT_HEAP + u64::from(h.0), 8, LINES_HEAP);
+            }
+        }
+    }
+
+    fn alloc(&mut self, ptr: usize, size: usize) {
+        let size = (size.max(8).next_multiple_of(4)) as u32;
+        bump(HEAP_CALLS, 1);
+        bump(HEAP_BYTES, u64::from(size));
+        for r in 0..self.holes.len() {
+            let Some(at) = self.holes[r].iter().position(|h| h.1 >= size) else {
+                self.walked(r, self.holes[r].len());
+                continue;
+            };
+            self.walked(r, at + 1);
+            let (start, len) = self.holes[r][at];
+            if len - size < 8 {
+                self.holes[r].remove(at);
+            } else {
+                self.holes[r][at] = (start + size, len - size);
+            }
+            if self.psram(r) {
+                bump(HEAP_PSRAM_BYTES, u64::from(size));
+                // Filled once: its lines come into the cache
+                touch(AT_HEAP + u64::from(start), size as usize, LINES_HEAP);
+            }
+            self.live.insert(ptr, (r as u8, start, size));
+            return;
+        }
+    }
+
+    fn free(&mut self, ptr: usize) {
+        let Some((r, start, size)) = self.live.remove(&ptr) else {
+            return;
+        };
+        let r = usize::from(r);
+        bump(HEAP_CALLS, 1);
+        let at = self.holes[r].partition_point(|h| h.0 < start);
+        self.walked(r, at);
+        let holes = &mut self.holes[r];
+        holes.insert(at, (start, size));
+        if at + 1 < holes.len() && holes[at].0 + holes[at].1 == holes[at + 1].0 {
+            holes[at].1 += holes[at + 1].1;
+            holes.remove(at + 1);
+        }
+        if at > 0 && holes[at - 1].0 + holes[at - 1].1 == holes[at].0 {
+            holes[at - 1].1 += holes[at].1;
+            holes.remove(at);
+        }
+    }
+}
+
+struct Counting;
+
+impl Counting {
+    fn with(f: impl FnOnce(&mut HeapSim)) {
+        if !HEAP_ON.load(Ordering::Relaxed) || HEAP_BUSY.0.replace(true) {
+            return;
+        }
+        if let Ok(mut heap) = HEAP.0.try_borrow_mut()
+            && let Some(heap) = heap.as_mut()
+        {
+            f(heap);
+        }
+        HEAP_BUSY.0.set(false);
+    }
+}
+
+// SAFETY: every call is the system allocator's; the model beside it only counts
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: MemLayout) -> *mut u8 {
+        // SAFETY: the caller's contract, passed on
+        let p = unsafe { System.alloc(layout) };
+        Self::with(|h| h.alloc(p as usize, layout.size()));
+        p
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: MemLayout) {
+        Self::with(|h| h.free(ptr as usize));
+        // SAFETY: the caller's contract, passed on
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: MemLayout, new_size: usize) -> *mut u8 {
+        // esp-alloc's is the default: a new block, a copy, the old one freed
+        // SAFETY: the caller's contract, passed on
+        let p = unsafe { System.realloc(ptr, layout, new_size) };
+        Self::with(|h| {
+            h.alloc(usize::MAX, new_size);
+            h.free(ptr as usize);
+            if let Some(block) = h.live.remove(&usize::MAX) {
+                h.live.insert(p as usize, block);
+            }
+        });
+        p
+    }
+}
+
+#[global_allocator]
+static GLOBAL: Counting = Counting;
+
+// ---------------------------------------------------------------------------------------------------------------
+// The images as the brain reads them.
+
+/// Where a stretch of the lexicon lives on the brain.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Ram,
+    Pinned,
+    Window,
+}
+
+/// A window of `slots` 64 KB pages, the least recently used remapped: only which pages are in it.
+struct Lru {
+    slots: usize,
+    pages: RefCell<Vec<(u32, u64)>>,
+    clock: Cell<u64>,
+}
+
+impl Lru {
+    const fn new(slots: usize) -> Self {
+        Self {
+            slots,
+            pages: RefCell::new(Vec::new()),
+            clock: Cell::new(0),
+        }
+    }
+    /// Whether `page` was in the window (else it is mapped now).
+    fn hit(&self, page: u32) -> bool {
+        let now = self.clock.get() + 1;
+        self.clock.set(now);
+        let mut pages = self.pages.borrow_mut();
+        if let Some(p) = pages.iter_mut().find(|p| p.0 == page) {
+            p.1 = now;
+            return true;
+        }
+        if pages.len() < self.slots {
+            pages.push((page, now));
+        } else if let Some(p) = pages.iter_mut().min_by_key(|p| p.1) {
+            *p = (page, now);
+        }
+        false
+    }
+    /// The pages of `offset..offset + len` that had to be mapped.
+    fn misses(&self, offset: u32, len: usize) -> u64 {
+        let last = offset + len.max(1) as u32 - 1;
+        (offset >> 16..=last >> 16)
+            .filter(|&p| !self.hit(p))
+            .count() as u64
+    }
+}
+
+struct LexiconPages<'a> {
+    image: &'a [u8],
+    /// (start, end, place), by start; what is in no span is read through the window
+    spans: Vec<(u32, u32, Place)>,
+    window: Lru,
+}
+
+impl Pages for LexiconPages<'_> {
+    fn len(&self) -> u32 {
+        self.image.len() as u32
+    }
+    fn read(&self, offset: u32, out: &mut [u8]) {
+        let at = self.spans.partition_point(|s| s.0 <= offset);
+        let place = at
+            .checked_sub(1)
+            .map(|k| self.spans[k])
+            .filter(|s| offset < s.1)
+            .map_or(Place::Window, |s| s.2);
+        match place {
+            Place::Ram => {
+                bump(READS_RAM, 1);
+                touch(AT_RAM + u64::from(offset), out.len(), LINES_RAM);
+            }
+            Place::Pinned => {
+                bump(READS_PINNED, 1);
+                touch(AT_FLASH + u64::from(offset), out.len(), LINES_FLASH);
+            }
+            Place::Window => {
+                bump(READS_WINDOW, 1);
+                bump(REMAPS_LEXICON, self.window.misses(offset, out.len()));
+                touch(AT_FLASH + u64::from(offset), out.len(), LINES_FLASH);
+            }
+        }
+        out.copy_from_slice(&self.image[offset as usize..offset as usize + out.len()]);
+    }
+}
+
+struct DictPages<'a> {
+    image: &'a [u8],
+    window: Lru,
+}
+
+impl Pages for DictPages<'_> {
+    fn len(&self) -> u32 {
+        self.image.len() as u32
+    }
+    fn read(&self, offset: u32, out: &mut [u8]) {
+        bump(READS_DICT, 1);
+        bump(REMAPS_DICT, self.window.misses(offset, out.len()));
+        touch(AT_DICT + u64::from(offset), out.len(), LINES_FLASH);
+        out.copy_from_slice(&self.image[offset as usize..offset as usize + out.len()]);
+    }
+}
+
+/// The brain's shares (`brain/src/main.rs`).
+const LEXICON_RAM: u32 = 5632 << 10;
+const LEXICON_PIN: u32 = 14 << 20;
+const LEXICON_SLOTS: usize = 64;
+const DICT_SLOTS: usize = 32;
+
+/// Where each hot section of the lexicon lives, as the brain's start decides it.
+fn layout_of(image: &[u8], ram: u32) -> Vec<(u32, u32, Place)> {
+    let whole = steno_pages::Whole(image);
+    let (mut ram_left, mut pin_left) = (ram, LEXICON_PIN);
+    let mut spans = Vec::new();
+    for (off, len) in steno_solver::pin_plan(&whole, u32::MAX) {
+        let span =
+            ((off + len).div_ceil(steno_pages::PAGE) - off / steno_pages::PAGE) * steno_pages::PAGE;
+        if len <= ram_left {
+            ram_left -= len;
+            spans.push((off, off + len, Place::Ram));
+        } else if span <= pin_left {
+            pin_left -= span;
+            spans.push((off, off + len, Place::Pinned));
+        }
+    }
+    spans.sort_unstable_by_key(|s| s.0);
+    spans
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The strokes.
+
+struct Rng(u64);
+
+impl Rng {
+    const fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+}
+
+/// The stream: (stroke, whether it belongs to a run of the solver's).
+fn stream(
+    dict: &PackedDict<'_>,
+    backups: &str,
+    step: usize,
+    slips: u64,
+    limit: usize,
+) -> Vec<(u32, bool)> {
+    let notation = dict.notation(Layout::lyk());
+    // Single strokes that type a plain word: what stands between the runs
+    let words: Vec<u32> = dict
+        .iter()
+        .filter(|(s, text)| {
+            s.len() == 1 && s[0] < steno_engine::dict::META && !text.contains(['{', '}', '=', '#'])
+        })
+        .map(|(s, _)| s[0])
+        .collect();
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut out = Vec::new();
+    let mut runs = 0usize;
+    for line in backups.lines().step_by(step.max(1)) {
+        let Some((outline, _)) = line
+            .trim()
+            .strip_prefix('"')
+            .and_then(|l| l.split_once("\": \""))
+        else {
+            continue;
+        };
+        let Some(mut run) = notation.parse_strokes(outline) else {
+            continue;
+        };
+        if runs >= limit {
+            break;
+        }
+        runs += 1;
+        if !words.is_empty() {
+            out.push((words[(rng.next() % words.len() as u64) as usize], false));
+        }
+        if rng.next() % 100 < slips {
+            // One of the 22 steno keys (not the number key, not the join key) of one stroke, toggled
+            let at = (rng.next() % run.len() as u64) as usize;
+            let key = 1u32 << (rng.next() % 22);
+            if (run[at] ^ key) & 0x3F_FFFF != 0 {
+                run[at] ^= key;
+            }
+        }
+        out.extend(run.into_iter().map(|s| (s, true)));
+    }
+    out
+}
+
+/// What one stroke cost.
+#[derive(Clone, Copy, Default)]
+struct Cost {
+    /// The solver was asked
+    solver: bool,
+    /// Goes at it (1: read in its first budget)
+    goes: u32,
+    questions: u32,
+    /// Host time (the timed pass) or the model's, ns
+    ns: f64,
+    /// The longest single go, ns
+    longest_go: f64,
+    counts: Snap,
+    digest: u64,
+}
+
+/// One pass of the stream through a brain. `clock`: the time now, ns. `ahead`: each stroke is read ahead for this
+/// long before it comes (ns: the time its chord's keys take to come up), when the brain reads ahead at all.
+fn pass(
+    brain: &mut Brain<'_>,
+    strokes: &[(u32, bool)],
+    clock: &dyn Fn() -> f64,
+    ahead: f64,
+) -> Vec<Cost> {
+    let mut link = BrainLink::new();
+    let mut out = Vec::with_capacity(strokes.len());
+    for (i, &(bits, _)) in strokes.iter().enumerate() {
+        if ahead > 0.0 {
+            // The first key of the chord comes up: the brain is told, and reads until the last one is up
+            let from = clock();
+            brain.read_ahead(bits);
+            while brain.reading_slow() && clock() - from < ahead {
+                brain.read_slow(&mut link, 0);
+            }
+        }
+        let asked = brain.engine.translator.reader().asked.get();
+        let (c0, t0) = (snap(), clock());
+        brain.stroke(&mut link, i as u16, bits, 0, 0);
+        let mut longest = clock() - t0;
+        let mut goes = 1;
+        while brain.reading_slow() {
+            let t = clock();
+            brain.read_slow(&mut link, 0);
+            longest = longest.max(clock() - t);
+            goes += 1;
+        }
+        let ns = clock() - t0;
+        let counts = snap().since(c0);
+        let questions = brain.engine.translator.reader().asked.get() - asked;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for frame in link.take_queued() {
+            format!("{frame:?}").hash(&mut hasher);
+        }
+        out.push(Cost {
+            solver: questions > 0,
+            goes,
+            questions,
+            ns,
+            longest_go: longest,
+            counts,
+            digest: hasher.finish(),
+        });
+    }
+    out
+}
+
+fn percentiles(mut v: Vec<f64>) -> [f64; 6] {
+    v.sort_by(f64::total_cmp);
+    let n = v.len().max(1);
+    let at = |p: usize| v.get((n - 1) * p / 100).copied().unwrap_or(0.0);
+    [
+        v.iter().sum::<f64>() / n as f64,
+        at(50),
+        at(90),
+        at(95),
+        at(99),
+        at(100),
+    ]
+}
+
+fn ms(ns: f64) -> String {
+    format!("{:.1}", ns / 1e6)
+}
+
+fn line(name: &str, v: Vec<f64>, show: impl Fn(f64) -> String) {
+    let p = percentiles(v);
+    println!(
+        "  {name:<34} mean {:>9}  p50 {:>9}  p90 {:>9}  p95 {:>9}  p99 {:>9}  max {:>9}",
+        show(p[0]),
+        show(p[1]),
+        show(p[2]),
+        show(p[3]),
+        show(p[4]),
+        show(p[5])
+    );
+}
+
+const USAGE: &str = "brain-bench --lexicon FILE --dict FILE --runs BACKUPS.json [--step N] [--slips PCT] [--limit N] \
+                     [--heap llff|tlsf] [--internal KB,KB] [--lexicon-ram KB] [--slowdown K] [--read-ns N] [--remap-us U] \
+                     [--ahead MS] [--no-slices] [--no-memo] [--host-only]";
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let (mut lexicon, mut dict, mut runs) = (None, None, None);
+    let (mut step, mut slips, mut limit) = (3000usize, 0u64, usize::MAX);
+    let (mut walk, mut internal_kb, mut ram_kb) = (true, vec![160u32], LEXICON_RAM >> 10);
+    let (mut slowdown, mut slices, mut memo, mut host_only) = (60.0f64, true, true, false);
+    let (mut read_ns, mut ahead_ms) = (None, 0.0f64);
+    while let Some(a) = args.next() {
+        let mut number = || -> f64 {
+            args.next().and_then(|v| v.parse().ok()).unwrap_or_else(|| {
+                eprintln!("{a} takes a number\n{USAGE}");
+                std::process::exit(2)
+            })
+        };
+        match a.as_str() {
+            "--step" => step = number() as usize,
+            "--slips" => slips = number() as u64,
+            "--limit" => limit = number() as usize,
+            "--internal" => {
+                internal_kb = args
+                    .next()
+                    .map(|v| v.split(',').filter_map(|k| k.parse().ok()).collect())
+                    .unwrap_or_default();
+            }
+            "--lexicon-ram" => ram_kb = number() as u32,
+            "--slowdown" => slowdown = number(),
+            "--read-ns" => read_ns = Some(number()),
+            "--ahead" => ahead_ms = number(),
+            "--remap-us" => {
+                let mut p = PRICE.0.get();
+                p.remap = number() * 1000.0;
+                PRICE.0.set(p);
+            }
+            "--lexicon" => lexicon = args.next(),
+            "--dict" => dict = args.next(),
+            "--runs" => runs = args.next(),
+            "--no-slices" => slices = false,
+            "--no-memo" => memo = false,
+            "--host-only" => host_only = true,
+            "--heap" => walk = args.next().as_deref() != Some("tlsf"),
+            _ => {
+                eprintln!("{USAGE}");
+                std::process::exit(2);
+            }
+        }
+    }
+    let (Some(lexicon), Some(dict), Some(runs)) = (lexicon, dict, runs) else {
+        eprintln!("{USAGE}");
+        std::process::exit(2)
+    };
+    let lexicon = Aligned::from_bytes(&std::fs::read(&lexicon).expect("the lexicon image"));
+    let dict_image = Aligned::from_bytes(&std::fs::read(&dict).expect("the dictionary image"));
+    let backups = std::fs::read_to_string(&runs).expect("the backups");
+    let whole_dict = PackedDict::open(dict_image.bytes(), false).expect("the dictionary opens");
+    let strokes = stream(&whole_dict, &backups, step, slips, limit);
+    drop(backups);
+    let in_runs = strokes.iter().filter(|s| s.1).count();
+    println!(
+        "{} strokes: {} of the solver's runs (every {step}th backup, {slips} % with a slipped key), {} dictionary words between",
+        strokes.len(),
+        in_runs,
+        strokes.len() - in_runs
+    );
+
+    let fast_brain = || {
+        let model = Model::open_whole(lexicon.bytes(), false).expect("the lexicon opens");
+        let mut solver = Solver::new(Some(model));
+        if !memo {
+            solver.forget_readings();
+        }
+        Brain::new(
+            PackedDict::open(dict_image.bytes(), false).expect("opens"),
+            solver,
+        )
+    };
+    // 1 and 2: the reference, then the same timed
+    let start = Instant::now();
+    let host_clock = || start.elapsed().as_nanos() as f64;
+    let reference = pass(&mut fast_brain(), &strokes, &host_clock, 0.0);
+    let host = pass(&mut fast_brain(), &strokes, &host_clock, 0.0);
+    let solver_strokes = reference.iter().filter(|c| c.solver).count();
+    println!(
+        "the solver was asked on {solver_strokes} strokes ({:.2} questions each)",
+        reference
+            .iter()
+            .map(|c| f64::from(c.questions))
+            .sum::<f64>()
+            / solver_strokes.max(1) as f64
+    );
+    println!("this machine, one thread, per solver stroke, ms:");
+    line(
+        "time",
+        host.iter().filter(|c| c.solver).map(|c| c.ns).collect(),
+        |v| format!("{:.3}", v / 1e6),
+    );
+
+    if host_only {
+        return;
+    }
+    // 3: the chip's model
+    let spans = layout_of(lexicon.bytes(), ram_kb << 10);
+    let size_of = |place: Place| -> u32 {
+        spans
+            .iter()
+            .filter(|s| s.2 == place)
+            .map(|s| s.1 - s.0)
+            .sum()
+    };
+    let (in_ram, pinned) = (size_of(Place::Ram), size_of(Place::Pinned));
+    let lex_pages = LexiconPages {
+        image: lexicon.bytes(),
+        spans,
+        window: Lru::new(LEXICON_SLOTS),
+    };
+    let dict_pages = DictPages {
+        image: dict_image.bytes(),
+        window: Lru::new(DICT_SLOTS),
+    };
+    *DCACHE.0.ways.borrow_mut() = vec![(0, 0); SETS * WAYS];
+    // The heap as the brain's start leaves it: the solver's lists first, then the engine
+    let psram_kb = 8192 - (in_ram >> 10);
+    let internal: Vec<u32> = internal_kb.iter().map(|kb| kb << 10).collect();
+    *HEAP.0.borrow_mut() = Some(HeapSim::new(&internal, psram_kb << 10, walk));
+    HEAP_ON.store(true, Ordering::Relaxed);
+    let model = Model::open_pages(&lex_pages, false).expect("the lexicon opens through pages");
+    let mut solver = Solver::new(Some(model));
+    if !memo {
+        solver.forget_readings();
+    }
+    solver.clock = Some((solver_clock as fn() -> u64, SOLVER_BUDGET_US));
+    solver.stopwatch = Some(stopwatch);
+    if slices {
+        solver.slow_budget = Some(SOLVER_SLICE_US);
+    }
+    if ahead_ms > 0.0 {
+        solver.ahead_budget = Some(SOLVER_AHEAD_US);
+    }
+    let mut brain = Brain::new(
+        PackedDict::open_pages(&dict_pages, false).expect("opens"),
+        solver,
+    );
+    // As the glue sets it up: the status page of this pass is printed below
+    brain.stopwatch = Some(stopwatch);
+    brain.io = Some(&window_io);
+    // The price of the core's work: what makes the model's compute K times this machine's time over the stream
+    // (the reads counted in a pass without a deadline: the reference's own work, read by read)
+    let total_host: f64 = host.iter().filter(|c| c.solver).map(|c| c.ns).sum();
+    let mut price = PRICE.0.get();
+    {
+        HEAP_ON.store(false, Ordering::Relaxed);
+        let model = Model::open_pages(&lex_pages, false).expect("opens");
+        let mut solver = Solver::new(Some(model));
+        if !memo {
+            solver.forget_readings();
+        }
+        let mut counted = Brain::new(
+            PackedDict::open_pages(&dict_pages, false).expect("opens"),
+            solver,
+        );
+        let trial = pass(&mut counted, &strokes, &|| 0.0, 0.0);
+        let reads: u64 = trial
+            .iter()
+            .filter(|c| c.solver)
+            .map(|c| c.counts.reads())
+            .sum();
+        // (--read-ns: a price fixed by hand, to compare two builds on a machine that is busy with other work)
+        price.read = read_ns.unwrap_or_else(|| slowdown * total_host / reads.max(1) as f64);
+        HEAP_ON.store(true, Ordering::Relaxed);
+    }
+    PRICE.0.set(price);
+    println!(
+        "the chip's model: lexicon {:.1} MB in PSRAM, {:.1} MB mapped whole, the rest through {LEXICON_SLOTS} pages; \
+         heap {internal_kb:?} KB internal + {psram_kb} KB PSRAM, {}; a read {:.0} ns of the core ({slowdown} x this machine)",
+        f64::from(in_ram) / 1e6,
+        f64::from(pinned) / 1e6,
+        if walk { "first fit (LLFF)" } else { "TLSF" },
+        price.read
+    );
+    let model_clock = || phases(snap()).iter().sum::<f64>();
+    let chip = pass(&mut brain, &strokes, &model_clock, ahead_ms * 1e6);
+    HEAP_ON.store(false, Ordering::Relaxed);
+
+    let differ = chip
+        .iter()
+        .zip(&reference)
+        .filter(|(a, b)| a.digest != b.digest)
+        .count();
+    let of = |f: &dyn Fn(&Cost) -> f64| -> Vec<f64> {
+        chip.iter().filter(|c| c.solver).map(f).collect()
+    };
+    let count = |which: usize| of(&|c| c.counts.0[which] as f64);
+    println!(
+        "the chip by the model, per solver stroke ({} of them):",
+        chip.iter().filter(|c| c.solver).count()
+    );
+    line("stroke to answer, ms", of(&|c| c.ns), ms);
+    line("  the core's work, ms", of(&|c| phases(c.counts)[0]), ms);
+    line(
+        "  PSRAM lines (lexicon), ms",
+        of(&|c| phases(c.counts)[1]),
+        ms,
+    );
+    line(
+        "  flash lines and remaps, ms",
+        of(&|c| phases(c.counts)[2]),
+        ms,
+    );
+    line(
+        "  heap (calls, holes, PSRAM), ms",
+        of(&|c| phases(c.counts)[3]),
+        ms,
+    );
+    line("longest single go, ms", of(&|c| c.longest_go), ms);
+    let int = |v: f64| format!("{v:.0}");
+    line("goes at the stroke", of(&|c| f64::from(c.goes)), int);
+    line("questions", of(&|c| f64::from(c.questions)), int);
+    line("reads: lexicon in PSRAM", count(READS_RAM), int);
+    line("reads: lexicon mapped whole", count(READS_PINNED), int);
+    line("reads: lexicon through window", count(READS_WINDOW), int);
+    line("reads: dictionary", count(READS_DICT), int);
+    line("lines fetched: PSRAM (lexicon)", count(LINES_RAM), int);
+    line("lines fetched: flash", count(LINES_FLASH), int);
+    line("lines fetched: PSRAM (heap)", count(LINES_HEAP), int);
+    line("remaps: lexicon window", count(REMAPS_LEXICON), int);
+    line("remaps: dictionary window", count(REMAPS_DICT), int);
+    line("heap calls", count(HEAP_CALLS), int);
+    line("heap bytes asked for", count(HEAP_BYTES), int);
+    line(
+        "heap bytes that land in PSRAM",
+        count(HEAP_PSRAM_BYTES),
+        int,
+    );
+    line("holes walked", count(HOLES), int);
+    line("looks at the clock", count(CHECKS), int);
+    let sliced = chip.iter().filter(|c| c.solver && c.goes > 1).count();
+    let mut total = Snap::default();
+    chip.iter()
+        .filter(|c| c.solver)
+        .for_each(|c| total.add(c.counts));
+    let share = phases(total);
+    let all: f64 = share.iter().sum();
+    println!(
+        "  read in more than one go: {sliced}; where the time goes: the core {:.0} %, PSRAM lines {:.0} %, flash {:.0} %, heap {:.0} %",
+        100.0 * share[0] / all,
+        100.0 * share[1] / all,
+        100.0 * share[2] / all,
+        100.0 * share[3] / all
+    );
+    line(
+        "dictionary strokes, ms",
+        chip.iter().filter(|c| !c.solver).map(|c| c.ns).collect(),
+        ms,
+    );
+    // The brain's own account of the same pass, as `lykboard-calib brain status` prints it from the chip
+    let longest_go = of(&|c| c.longest_go).into_iter().fold(0.0, f64::max);
+    let mut page = brain.phases.page((longest_go / 1e6).ceil() as u32);
+    page.set(
+        steno_protocol::dict::detail::solver::READ_AHEAD,
+        u64::from(brain.read_ahead),
+    );
+    page.set(
+        steno_protocol::dict::detail::solver::READ_AHEAD_DONE,
+        u64::from(brain.read_ahead_done),
+    );
+    println!("the same pass by the brain's own status page:");
+    let mut text = String::new();
+    let _ = steno_protocol::dict::detail::write_solver(&page, &mut text);
+    for l in text.lines() {
+        println!("  {l}");
+    }
+    println!(
+        "strokes whose typing differs from the reference: {differ} of {}",
+        chip.len()
+    );
+    if differ > 0 {
+        std::process::exit(1);
+    }
+}

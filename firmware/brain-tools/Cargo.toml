@@ -17,3 +17,5 @@ serde_json = { version = "1.0.140", features = ["preserve_order"] }
 steno-pages = { path = "../pages" }
 steno-engine = { path = "../steno-engine", features = ["std"] }
 steno-solver = { path = "../steno-solver", features = ["std"] }
+steno-brain-core = { path = "../brain-core" }
+steno-protocol = { workspace = true }
