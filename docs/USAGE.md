@@ -410,8 +410,8 @@ other; a last round of real words (one-stroke outlines of common words, from you
 the board ends it). Each prompt says whether the board made exactly that, or what it made instead.
 
 After each round the tool fits every steno key to how it moved: its actuation between its deepest brush while it was
-not meant (99th percentile, plus 60) and its shallowest intended press (5th percentile, less 60), its release below how
-far it settles while held (5th percentile, less 60) and otherwise as high as that allows, so rolled strokes come apart
+not meant (99th percentile, plus 60) and its shallowest intended press (5th percentile, less 60), its release below the lowest
+a held press settled (less 60) and otherwise as high as that allows, so rolled strokes come apart
 sooner. A key whose brushes reach its presses is called UNSAFE and left alone (look at its keycap, switch, the PCB
 flexing). Every change is replayed on the recording and put back if it makes more errors; depth strokes are replayed
 too and switched on only when clearly better. The changes go to the steno slot in RAM, with the reason, and the next

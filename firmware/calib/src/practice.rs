@@ -14,7 +14,7 @@
 //!
 //! After each round everything recorded so far is fitted (`fit`), safely: per key the actuation goes between the
 //! deepest brush of that key while it was not meant (99th percentile, plus a margin) and its shallowest intended press
-//! (5th percentile, less a margin), the release below how far a held key settles (5th percentile, less a margin) and
+//! (5th percentile, less a margin), the release below the lowest a held key settled (less a margin) and
 //! otherwise as high as that allows (two strokes rolled into each other come apart sooner). A key whose brushes reach
 //! its intended presses has no safe actuation and is left alone (and named). Then the fitted settings are replayed on
 //! the recording: a key whose change makes more errors there is put back. The depth-stroke engine, with the reach of
@@ -820,7 +820,7 @@ pub const MIN_SAMPLES: usize = 6;
 pub const PRESS_MARGIN: u16 = 60;
 /// ... and this far above the deepest brushes (99th percentile).
 pub const BRUSH_MARGIN: u16 = 60;
-/// The release stays this far below how far a held key settles (5th percentile).
+/// The release stays this far below the lowest a held key settled.
 pub const SETTLE_MARGIN: u16 = 60;
 /// Actuation and release at least this far apart (the noise of a held key).
 pub const GAP_MIN: u16 = 100;
@@ -887,8 +887,9 @@ fn key_fit(km: &KeyMotion, cur: &KeyParams) -> Result<(u16, u16, String), Verdic
         )));
     }
     let act = round10(u16::midpoint(lo, hi)).clamp(lo, hi);
+    // the lowest a held press went: a release above it ends a single-key stroke early (a split)
     let settle = (km.settle.len() >= MIN_SAMPLES)
-        .then(|| quantile(&km.settle, 0.05))
+        .then(|| quantile(&km.settle, 0.0))
         .flatten();
     let rel_cap = act.saturating_sub(GAP_MIN);
     let rel = settle
@@ -904,7 +905,7 @@ fn key_fit(km: &KeyMotion, cur: &KeyParams) -> Result<(u16, u16, String), Verdic
         )));
     }
     let why = format!(
-        "presses 5th pct {p5}, brushes 99th pct {b99}, settles to {}",
+        "presses 5th pct {p5}, brushes 99th pct {b99}, held presses settled to {} at the lowest",
         settle.map_or_else(|| "? (too few holds)".to_owned(), |s| s.to_string())
     );
     Ok((act, rel, why))
@@ -1120,7 +1121,7 @@ fn med(v: &[f64]) -> String {
 pub fn motion_text(m: &Motion) -> String {
     let map = StenoMap::LYK;
     let mut s = String::from(
-        "  key    is   presses  5th/50th pct  settles 5th  brushes 99th  down/up/held ms (median)\n",
+        "  key    is   presses  5th/50th pct  settled (lowest)  brushes 99th  down/up/held ms (median)\n",
     );
     for k in steno_keys() {
         let km = &m.keys[k];
@@ -1135,7 +1136,7 @@ pub fn motion_text(m: &Motion) -> String {
             km.intended.len(),
             q(&km.intended, 0.05),
             q(&km.intended, 0.5),
-            q(&km.settle, 0.05),
+            q(&km.settle, 0.0),
             q(&km.brush, 0.99),
             med(&km.down_ms),
             med(&km.up_ms),
