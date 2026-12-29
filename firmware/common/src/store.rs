@@ -425,11 +425,7 @@ pub fn settings_fingerprint(img: &Image<'_>) -> u32 {
             h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
         }
     };
-    let knobs = if img.knobs.len() == crate::protocol_knob::PAGE_LEN {
-        &img.knobs[..crate::protocol_knob::SPEEDS_AT]
-    } else {
-        img.knobs
-    };
+    let knobs = crate::protocol_knob::settings_part(img.knobs);
     for page in [img.profiles, img.keymaps, img.leds, knobs] {
         eat(&(page.len() as u32).to_le_bytes());
         eat(page);

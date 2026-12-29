@@ -7,6 +7,7 @@
     clippy::assert_is_empty
 )]
 
+use steno_common::crc::Crc32;
 use steno_common::engine::Engine;
 use steno_common::hid::consumer::{
     BRIGHTNESS_DOWN, BRIGHTNESS_UP, VOLUME_DOWN as DOWN, VOLUME_UP as UP,
@@ -16,9 +17,13 @@ use steno_common::keymap::{Action, Keyboard};
 use steno_common::keymaps::Keymap;
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::knob::{
-    KnobInput, KnobOut, KnobSettings, Knobs, TUNES, Tune, codes, keep_down, tune,
+    KNOBS, KnobInput, KnobOut, KnobSettings, Knobs, NUM_KNOBS, NUM_TUNES, Output, Socd, TUNES,
+    Tune, codes, keep_down, tune,
 };
 use steno_common::profile::ProfileSet;
+use steno_common::protocol_knob::{
+    PAGE_LEN, Request, TUNE_LEN, TUNE_LEN_V1, from_page, settings_part, to_page,
+};
 use steno_common::settings::{KNOB_PULSE_MS, KNOB_ZERO_DEPTH};
 
 const U: usize = 0;
@@ -55,6 +60,9 @@ struct Board {
     wheel: Vec<(u32, i8)>,
     pan: Vec<(u32, i8)>,
     arrows: Vec<(u32, u8)>,
+    /// (time, steps) of the LED brightness, and the last `led_held`.
+    led: Vec<(u32, i8)>,
+    led_held: [u16; 2],
 }
 
 impl Board {
@@ -87,6 +95,8 @@ impl Board {
             wheel: Vec::new(),
             pan: Vec::new(),
             arrows: Vec::new(),
+            led: Vec::new(),
+            led_held: [0; 2],
         };
         b.run(20);
         b
@@ -111,6 +121,10 @@ impl Board {
             let out: KnobOut =
                 self.knobs
                     .step(&input, &self.engine, &self.settings, shift, self.now);
+            self.led_held = out.led_held;
+            if out.led != 0 {
+                self.led.push((self.now, out.led));
+            }
             if out.wheel != 0 {
                 self.wheel.push((self.now, out.wheel));
             }
@@ -816,4 +830,201 @@ fn every_end_survives_the_wire() {
         assert_eq!(Action::decode(a.encode().unwrap()), Some(a));
     }
     assert!(Action::Knob(14).validate().is_err());
+}
+
+// ---- the two keys of a pair together (`Tune::socd`)
+
+/// A board with `U` and `D` on the ends of pair `k`, every tuning in mode `socd`.
+fn pair_board(k: usize, socd: Socd) -> Board {
+    let mut b = Board::new();
+    b.map.layers[0][b.keys[U]] = Action::Knob(2 * k as u8);
+    b.map.layers[0][b.keys[D]] = Action::Knob(2 * k as u8 + 1);
+    for t in &mut b.settings.tunes {
+        t.socd = socd;
+    }
+    b
+}
+
+/// The steps sent so far by each end of pair `k`.
+fn steps_of(b: &Board, k: usize) -> [usize; 2] {
+    [0, 1].map(|end| match KNOBS[k].out[end] {
+        Output::Consumer(u) => b.reports.iter().filter(|r| r.1 == u).count(),
+        Output::Key(u) => b.arrows.iter().filter(|r| r.1 == u).count(),
+        Output::Wheel(n) => b.wheel.iter().filter(|r| r.1.signum() == n).count(),
+        Output::Pan(n) => b.pan.iter().filter(|r| r.1.signum() == n).count(),
+        Output::Led(n) => b.led.iter().filter(|r| r.1.signum() == n).count(),
+    })
+}
+
+/// The steps of each end over the next `ms`.
+fn steps_in(b: &mut Board, k: usize, ms: u32) -> [usize; 2] {
+    let before = steps_of(b, k);
+    b.run(ms);
+    let after = steps_of(b, k);
+    [after[0] - before[0], after[1] - before[1]]
+}
+
+#[test]
+fn every_pair_nets_its_two_keys() {
+    for k in 0..NUM_KNOBS {
+        for socd in [Socd::Depth, Socd::DepthVelocity] {
+            // one tap of each key is one step, its own way
+            let mut b = pair_board(k, socd);
+            for (key, want) in [(U, [1, 0]), (D, [1, 1])] {
+                b.move_to(key, 1000, 25);
+                b.move_to(key, 0, 25);
+                b.run(500);
+                assert_eq!(steps_of(&b, k), want, "pair {k} {socd:?}");
+            }
+            // the up key alone, deep
+            let mut b = pair_board(k, socd);
+            b.press(U, 1000);
+            b.run(1000);
+            let alone = steps_in(&mut b, k, 3000)[0];
+            // a lighter press of the other one, inside the repeat zone, trims it
+            b.press(D, 850);
+            b.run(1000);
+            let [up, down] = steps_in(&mut b, k, 3000);
+            assert!(
+                up > 0 && up < alone && down == 0,
+                "pair {k}: {up} of {alone}, {down}"
+            );
+            // equal depths: nothing either way
+            b.press(D, 1000);
+            b.run(500);
+            assert_eq!(steps_in(&mut b, k, 3000), [0, 0], "pair {k}");
+            // the other key let go: the first is back at once, spin-up and all
+            b.move_to(D, 0, 8);
+            let [up, down] = steps_in(&mut b, k, 1000);
+            assert!(
+                up * 3 + 2 >= alone && down == 0,
+                "pair {k}: {up} of {alone}"
+            );
+        }
+        // off: each key runs on its own
+        let mut b = pair_board(k, Socd::Off);
+        b.press(U, 1000);
+        b.press(D, 1000);
+        b.run(1000);
+        let [up, down] = steps_in(&mut b, k, 2000);
+        assert!(up > 2 && up.abs_diff(down) <= 1, "pair {k}: {up} {down}");
+    }
+}
+
+/// The up key deep and repeating, the down key brought to 850 in `ms`: the steps of each end in the 150 ms after.
+fn nudge(k: usize, socd: Socd, ms: u32) -> [usize; 2] {
+    let mut b = pair_board(k, socd);
+    b.press(U, 1000);
+    b.run(1000);
+    b.move_to(D, 850, ms);
+    steps_in(&mut b, k, 150)
+}
+
+#[test]
+fn a_fast_opposite_stroke_counts_for_more_and_fades() {
+    // the wheel: 40 steps a second, so the short window shows it
+    let k = 2;
+    let plain = nudge(k, Socd::Depth, 10);
+    let fast = nudge(k, Socd::DepthVelocity, 10);
+    assert!(
+        fast[0] < plain[0] || fast[1] > plain[1],
+        "{fast:?} {plain:?}"
+    );
+    // eased down, there is next to nothing extra
+    let slow = nudge(k, Socd::DepthVelocity, 400);
+    let slow_plain = nudge(k, Socd::Depth, 400);
+    assert!(
+        slow[0].abs_diff(slow_plain[0]) <= 1,
+        "{slow:?} {slow_plain:?}"
+    );
+    // once faded it is the depths alone
+    let [mut depth, mut both] = [Socd::Depth, Socd::DepthVelocity].map(|socd| {
+        let mut b = pair_board(k, socd);
+        b.press(U, 1000);
+        b.run(1000);
+        b.move_to(D, 850, 10);
+        b.run(400);
+        b
+    });
+    let (x, y) = (steps_in(&mut depth, k, 3000), steps_in(&mut both, k, 3000));
+    assert!(x[0].abs_diff(y[0]) <= 1 && x[1] == y[1], "{x:?} {y:?}");
+    // a key alone has no extra weight: a fast press gives what it gave before
+    let [x, y] = [Socd::Depth, Socd::DepthVelocity].map(|socd| {
+        let mut b = pair_board(k, socd);
+        b.move_to(U, 1000, 10);
+        steps_in(&mut b, k, 300)
+    });
+    assert_eq!(x, y);
+}
+
+#[test]
+fn letting_go_of_both_or_the_winner_is_silent() {
+    for k in 0..NUM_KNOBS {
+        let mut b = pair_board(k, Socd::DepthVelocity);
+        b.press(U, 1000);
+        b.press(D, 800);
+        b.run(1000);
+        let before = steps_of(&b, k);
+        // the winner lifts fast while the other stays: no more of its steps
+        b.spring(U);
+        assert_eq!(steps_in(&mut b, k, 30)[0], 0, "pair {k}");
+        b.spring(D);
+        b.run(1000);
+        assert_eq!(steps_of(&b, k)[0], before[0], "pair {k}");
+    }
+}
+
+#[test]
+fn the_blink_sees_the_net_drive() {
+    let k = codes::LED_UP as usize / 2;
+    let mut b = pair_board(k, Socd::Depth);
+    b.press(U, 700);
+    assert_eq!(b.led_held, [700, 0]);
+    b.press(D, 700);
+    assert_eq!(b.led_held, [1, 1]);
+    b.press(D, 900);
+    let [up, down] = b.led_held;
+    assert!(up == 0 && (700..900).contains(&down), "{down}");
+    for t in &mut b.settings.tunes {
+        t.socd = Socd::Off;
+    }
+    b.run(5);
+    assert_eq!(b.led_held, [700, 900]);
+}
+
+/// A page as the version 1 firmware wrote it, and a tuning from a host that knows nothing of the new fields.
+#[test]
+fn version_1_settings_still_read() {
+    let mut s = KnobSettings::DEFAULT;
+    s.tunes[tune::SCROLL].rate = 22;
+    s.tunes[tune::SCROLL].socd = Socd::Off;
+    s.speeds[3] = 77;
+    let v2 = to_page(&s);
+    let mut v1 = v2[..8].to_vec();
+    v1[4] = 1;
+    for t in v2[8..8 + NUM_TUNES * TUNE_LEN].chunks(TUNE_LEN) {
+        v1.extend_from_slice(&t[..TUNE_LEN_V1]);
+    }
+    v1.extend_from_slice(&s.speeds);
+    let mut crc = Crc32::new();
+    crc.update(&v1);
+    v1.extend_from_slice(&crc.finish().to_le_bytes());
+    assert_eq!(settings_part(&v1).len(), 8 + NUM_TUNES * TUNE_LEN_V1);
+    // as the store reads it back, padded out
+    v1.resize(PAGE_LEN, 0xFF);
+    let got = from_page(&v1);
+    s.tunes[tune::SCROLL].socd = Socd::DepthVelocity;
+    assert_eq!(got, s);
+    assert_eq!(settings_part(&v2).len(), 8 + NUM_TUNES * TUNE_LEN);
+
+    let mut wire = Request::Set(
+        0,
+        Tune {
+            socd: Socd::Off,
+            ..Tune::DEFAULT
+        },
+    )
+    .encode();
+    wire[2 + TUNE_LEN_V1..].fill(0);
+    assert_eq!(Request::decode(&wire), Ok(Request::Set(0, Tune::DEFAULT)));
 }

@@ -651,8 +651,9 @@ limits: `../firmware/docs/leds.md`.
 
 ## Analog knobs (volume, brightness, scroll, arrows)
 
-A pair of keys can work as a knob that turns faster the deeper it is pressed. Each pair works on its own, and nothing
-depends on how long a press takes.
+A pair of keys can work as a knob that turns faster the deeper it is pressed. The pairs are independent of each other,
+the two keys of one pair work together ([Two keys together](#two-keys-together)), and nothing depends on how long a
+press takes.
 
 | Pair | Keymap actions | By default |
 |---|---|---|
@@ -691,10 +692,37 @@ calib keymap set typing nav R4C10 knob:right
 | led (42 fine steps bottom to top, about 1.5 s held at the bottom; the shown brightness glides between them; stops at both ends) | 50 %, 90 % | 28/s | 0.4 s |
 
 Letting go is told from easing off by speed: a key rising near the speed its own spring would throw it back at sends
-nothing; slower, the finger is in control and the rate just follows the depth. With **both** keys of a pair down they
-are one rocker: the up key's rate minus the down key's, so the deeper one wins and equal depths stand still. How much
+nothing; slower, the finger is in control and the rate just follows the depth. How much
 one step changes is the host's step. Rapid trigger does not apply to these keys while they are down. The numbers are
 not tried on hardware, so expect to tune them.
+
+### Two keys together
+
+Every pair (volume, mic, brightness, scroll both ways, arrows, LED brightness) makes **one** signed rate from its two
+keys, so the opposite key is a brake and a fine adjustment:
+
+| Do, while one key repeats | Result |
+|---|---|
+| touch the other key shallower than the repeat zone | one step back (its press), the speed unchanged |
+| rest the other key lighter, inside the repeat zone | slower, at once |
+| press both equally deep | stands still |
+| press the other one deeper | turns round |
+| stab the other key quickly | for about 150 ms it counts for up to twice as much: a harder nudge back |
+| lift either key fast | its weight is gone at once |
+
+The rate is `curve(up) - curve(down)`, each key through the pair's own `zero` / `full` / `power` curve. The second key
+skips the spin-up: it shares the first one's. While both are in the repeat zone, a key's rate is multiplied by
+`1 + boost`, where `boost` = `velocity-gain` x its downward speed / its spring speed (at most 1), fading linearly to 0
+over `velocity-decay-ms`. A key alone is never boosted, so one tap stays one step. The LED meter and the end-of-range
+blink follow the same net result.
+
+| `knob set <name> ...` | Default | |
+|---|---|---|
+| `--socd off\|depth\|depth+velocity` | `depth+velocity` | `off`: each key repeats on its own |
+| `--velocity-gain` 0-400 (percent) | 100 | extra weight at spring speed |
+| `--velocity-decay-ms` 10-1000 | 150 | how long it lasts |
+
+These are not tried on hardware yet.
 
 ### Tuning
 
@@ -707,6 +735,7 @@ calib knob set arrows --rate 90 --onset 400 --shape 2   # top rate (steps/s), sp
 calib knob set scroll --zero 400 --full 900 --power 2   # where repeat starts and tops out (1000 = bottom), curve
 calib knob set volume --knee 60 --stab off              # when a lift counts as let go (% of spring speed), stab step
 calib knob set arrows --hold 3                          # ms a repeat waits so that letting go can cancel it
+calib knob set scroll --velocity-gain 200 --velocity-decay-ms 120   # or --socd depth / off
 calib knob save                                          # until then the change is RAM only
 ```
 

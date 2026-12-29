@@ -15,6 +15,7 @@ use steno_common::extras::{DepthBind, MAX_BINDS, WasdMode, bind_flag};
 use steno_common::keymap::Action;
 use steno_common::keymaps::{KeyMode, LAYER_NAMES, MtSettings, NUM_LAYERS};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS};
+use steno_common::knob::{NUM_TUNES, Socd, TUNE_NAMES, Tune};
 use steno_common::plover::Mode as PloverMode;
 use steno_common::profile::{KeyParams, NUM_SLOTS, RtMode, SLOT_NAMES, field};
 use steno_common::protocol::{KEYS_PER_STATUS, KeyStatus, Request, Response, Target, flag, flag2};
@@ -29,6 +30,7 @@ use steno_leds::config::{LedConfig, Mode, SLOTS as LED_SLOTS, Sync};
 use crate::brain::Wire;
 use crate::kc;
 use crate::keymaps::{self, KeyLink};
+use crate::knobs::{self, KnobLink};
 use crate::leds;
 use crate::profiles::{self, Link};
 use crate::ronlite::{self, Node, V, err};
@@ -36,9 +38,9 @@ use crate::stroke;
 
 pub const FORMAT_VERSION: i64 = 1;
 
-/// Everything `config` needs from the board: the profile requests, the keymap requests and the LED requests.
-pub trait ConfigLink: Link + KeyLink + Wire {}
-impl<T: Link + KeyLink + Wire> ConfigLink for T {}
+/// Everything `config` needs from the board: the profile, keymap, LED and knob requests.
+pub trait ConfigLink: Link + KeyLink + Wire + KnobLink {}
+impl<T: Link + KeyLink + Wire + KnobLink> ConfigLink for T {}
 
 pub const USAGE: &str = "\
 config (every setting of the board as one text file in keymux's config.ron style; the board is the only truth,
@@ -142,11 +144,76 @@ pub struct LedCfg {
     pub colors: Vec<(usize, Rgb)>,
 }
 
+/// One tuning as the file gives it: (number field, value) pairs, then the others.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct KnobCfg {
+    /// Index into `TUNE_NAMES`.
+    pub index: usize,
+    /// (index into `KNOB_NUMBERS`, value).
+    pub numbers: Vec<(usize, u16)>,
+    pub stab: Option<bool>,
+    pub socd: Option<Socd>,
+}
+
+const KNOB_SOCDS: [(&str, Socd); 3] = [
+    ("Off", Socd::Off),
+    ("Depth", Socd::Depth),
+    ("DepthVelocity", Socd::DepthVelocity),
+];
+
+/// The number fields of a tuning, in the order `dump` writes them.
+const KNOB_NUMBERS: [&str; 10] = [
+    "velocity_gain",
+    "velocity_decay_ms",
+    "zero",
+    "full",
+    "rate",
+    "power",
+    "knee",
+    "onset_ms",
+    "shape_halves",
+    "hold_ms",
+];
+
+fn knob_number(t: &Tune, i: usize) -> u16 {
+    match i {
+        0 => t.velocity_gain,
+        1 => t.velocity_decay,
+        2 => t.zero,
+        3 => t.full,
+        4 => t.rate,
+        5 => t.power.into(),
+        6 => t.knee.into(),
+        7 => t.onset,
+        8 => t.shape_halves.into(),
+        _ => t.hold.into(),
+    }
+}
+
+/// `v` into field `i`; a byte field too big for its byte is made too big for `Tune::validate`.
+fn set_knob_number(t: &mut Tune, i: usize, v: u16) {
+    let byte = u8::try_from(v).unwrap_or(u8::MAX);
+    match i {
+        0 => t.velocity_gain = v,
+        1 => t.velocity_decay = v,
+        2 => t.zero = v,
+        3 => t.full = v,
+        4 => t.rate = v,
+        5 => t.power = byte,
+        6 => t.knee = byte,
+        7 => t.onset = v,
+        8 => t.shape_halves = byte,
+        _ => t.hold = byte,
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Config {
     /// Indexed by slot.
     pub slots: [SlotCfg; NUM_SLOTS],
     pub leds: Option<LedCfg>,
+    /// The analog knobs' tunings the file names.
+    pub knobs: Vec<KnobCfg>,
     /// The read-only calibration section: key and its value.
     pub calibration: Vec<(usize, Node)>,
     /// What was read and not used: keymux settings the board has no equivalent for.
@@ -609,6 +676,42 @@ fn parse_leds(n: &Node) -> Result<LedCfg, String> {
     Ok(c)
 }
 
+fn parse_knobs(n: &Node) -> Result<Vec<KnobCfg>, String> {
+    let mut all: Vec<KnobCfg> = Vec::new();
+    for (k, v) in n.as_map("knobs")? {
+        let name = k.as_str("a tuning's name")?;
+        let index = TUNE_NAMES.iter().position(|n| *n == name).ok_or_else(|| {
+            err(
+                k.line,
+                format!("unknown tuning {name:?} ({})", TUNE_NAMES.join(", ")),
+            )
+        })?;
+        if all.iter().any(|c| c.index == index) {
+            return Err(err(k.line, format!("tuning {name} is written twice")));
+        }
+        let mut c = KnobCfg {
+            index,
+            ..KnobCfg::default()
+        };
+        for (f, v, line) in v.as_struct("a tuning")? {
+            match f.as_str() {
+                "socd" => c.socd = Some(ident_enum(v, "socd", &KNOB_SOCDS)?),
+                "stab" => c.stab = Some(v.as_bool("stab")?),
+                other => {
+                    let i = KNOB_NUMBERS
+                        .iter()
+                        .position(|n| *n == other)
+                        .ok_or_else(|| err(*line, format!("knobs: unknown field {other:?}")))?;
+                    let x = v.as_int(other, 0, i64::from(u16::MAX))?;
+                    c.numbers.push((i, u16::try_from(x).unwrap_or(u16::MAX)));
+                }
+            }
+        }
+        all.push(c);
+    }
+    Ok(all)
+}
+
 /// Reads and checks the whole file; nothing is sent anywhere.
 pub fn parse_config(text: &str) -> Result<Config, String> {
     let root = ronlite::parse(text)?;
@@ -633,6 +736,7 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
                 }
             }
             "leds" => cfg.leds = Some(parse_leds(v)?),
+            "knobs" => cfg.knobs = parse_knobs(v)?,
             "calibration" => {
                 cfg.calibration = pos_map(v, "calibration", |x| Ok(x.clone()))?;
             }
@@ -1159,6 +1263,7 @@ pub fn dump<L: ConfigLink>(link: &L) -> Result<String, String> {
             s.push('\n');
         }
     }
+    dump_knobs(link, &mut s);
     c(
         &mut s,
         4,
@@ -1189,6 +1294,37 @@ pub fn dump<L: ConfigLink>(link: &L) -> Result<String, String> {
     Ok(s)
 }
 
+fn dump_knobs<L: ConfigLink>(link: &L, s: &mut String) {
+    let tunes: Result<Vec<Tune>, String> =
+        (0..NUM_TUNES as u8).map(|i| knobs::get(link, i)).collect();
+    let tunes = match tunes {
+        Ok(t) => t,
+        Err(e) => {
+            c(s, 4, &format!("knobs: not available ({e})"));
+            s.push('\n');
+            return;
+        }
+    };
+    c(
+        s,
+        4,
+        "=== ANALOG KNOBS (keyboard only) ===\nsocd: the two keys of a pair held together: Off, Depth (up's rate minus down's) or DepthVelocity (and a key going down\nfast counts velocity_gain percent more, fading over velocity_decay_ms). The rest is `lykboard-calib knob set`'s; shape in halves.",
+    );
+    s.push_str("    knobs: {\n");
+    for (name, t) in TUNE_NAMES.iter().zip(tunes) {
+        let socd = KNOB_SOCDS
+            .iter()
+            .find(|(_, x)| *x == t.socd)
+            .map_or("DepthVelocity", |(n, _)| n);
+        let _ = write!(s, "        \"{name}\": (socd: {socd}, ");
+        for (i, field) in KNOB_NUMBERS.iter().enumerate() {
+            let _ = write!(s, "{field}: {}, ", knob_number(&t, i));
+        }
+        let _ = writeln!(s, "stab: {}),", t.stab);
+    }
+    s.push_str("    },\n\n");
+}
+
 // ---- applying
 
 enum Op {
@@ -1196,6 +1332,7 @@ enum Op {
     Key(pk::Request),
     Reach(u8, [u8; NUM_KEYS]),
     Led(pl::Request),
+    Knob(u8, Tune),
 }
 
 #[derive(Default)]
@@ -1204,6 +1341,7 @@ struct Plan {
     ops: Vec<Op>,
     slots: Vec<u8>,
     leds: bool,
+    knobs: bool,
 }
 
 fn changes(k: &KeyParams, n: &KeyParams) -> String {
@@ -1559,6 +1697,41 @@ fn plan_leds<L: ConfigLink>(link: &L, lc: &LedCfg, p: &mut Plan) -> Result<(), S
     Ok(())
 }
 
+fn plan_knobs<L: ConfigLink>(link: &L, cfg: &[KnobCfg], p: &mut Plan) -> Result<(), String> {
+    for kc in cfg {
+        let name = TUNE_NAMES[kc.index];
+        let index = kc.index as u8;
+        let have = knobs::get(link, index)?;
+        let mut want = have;
+        for &(i, v) in &kc.numbers {
+            set_knob_number(&mut want, i, v);
+            if knob_number(&want, i) != knob_number(&have, i) {
+                p.lines.push(format!(
+                    "knobs {name} {}: {} -> {v}",
+                    KNOB_NUMBERS[i],
+                    knob_number(&have, i)
+                ));
+            }
+        }
+        if let Some(v) = kc.stab.filter(|v| *v != have.stab) {
+            want.stab = v;
+            p.lines
+                .push(format!("knobs {name} stab: {} -> {v}", have.stab));
+        }
+        if let Some(v) = kc.socd.filter(|v| *v != have.socd) {
+            want.socd = v;
+            p.lines
+                .push(format!("knobs {name} socd: {:?} -> {v:?}", have.socd));
+        }
+        want.validate().map_err(|e| format!("knobs {name}: {e}"))?;
+        if want != have {
+            p.ops.push(Op::Knob(index, want));
+            p.knobs = true;
+        }
+    }
+    Ok(())
+}
+
 /// Checks `text`, reads what the board has, prints the differences, and (unless `dry_run`) writes them.
 pub fn apply<L: ConfigLink>(
     link: &L,
@@ -1574,6 +1747,7 @@ pub fn apply<L: ConfigLink>(
     if let Some(lc) = &cfg.leds {
         plan_leds(link, lc, &mut p)?;
     }
+    plan_knobs(link, &cfg.knobs, &mut p)?;
     let mut out = String::new();
     for n in &cfg.notes {
         let _ = writeln!(out, "note: {n}");
@@ -1645,6 +1819,7 @@ pub fn apply<L: ConfigLink>(
             Op::Led(r) => {
                 leds::call(link, *r)?;
             }
+            Op::Knob(index, t) => knobs::set(link, *index, *t)?,
         }
     }
     let _ = writeln!(
@@ -1669,6 +1844,10 @@ pub fn apply<L: ConfigLink>(
         if p.leds {
             leds::call(link, pl::Request::Save)?;
             out.push_str("leds saved to flash\n");
+        }
+        if p.knobs {
+            knobs::expect_ok(link.knob(steno_common::protocol_knob::Request::Save)?)?;
+            out.push_str("knobs saved to flash\n");
         }
     }
     Ok(out)
@@ -1810,9 +1989,11 @@ mod tests {
     use std::time::Duration;
 
     use steno_common::keymap::Keyboard;
+    use steno_common::knob::{KnobSettings, tune};
     use steno_common::ledsvc::{LedService, Reply};
     use steno_common::profile::ProfileSet;
     use steno_common::protocol::{REPORT_LEN, Status};
+    use steno_common::protocol_knob as knobp;
     use steno_common::service::{Handled, ProfileService};
 
     use super::*;
@@ -1822,6 +2003,15 @@ mod tests {
         svc: RefCell<ProfileService>,
         kb: Keyboard,
         led: RefCell<LedService>,
+        knobs: RefCell<KnobSettings>,
+    }
+
+    impl KnobLink for Fake {
+        fn knob(&self, req: knobp::Request) -> Result<knobp::Response, String> {
+            let got = knobp::Request::decode(&req.encode()).map_err(|e| format!("{e:?}"))?;
+            let (answer, _) = knobp::handle(got, &mut self.knobs.borrow_mut(), |_| 0);
+            knobp::Response::decode(&req, &answer.encode()).ok_or_else(|| "bad answer".into())
+        }
     }
 
     impl Fake {
@@ -1830,6 +2020,7 @@ mod tests {
                 svc: RefCell::new(ProfileService::from_set(ProfileSet::defaults(), 2)),
                 kb: Keyboard::new(),
                 led: RefCell::new(LedService::new(LedConfig::DEFAULT)),
+                knobs: RefCell::new(KnobSettings::DEFAULT),
             }
         }
     }
@@ -1942,6 +2133,45 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn knob_settings_round_trip_and_old_files_leave_them() {
+        let f = Fake::new();
+        let text = dump(&f).unwrap();
+        assert!(
+            text.contains(
+                "\"volume\": (socd: DepthVelocity, velocity_gain: 100, velocity_decay_ms: 150,"
+            ),
+            "{text}"
+        );
+        let edited = text.replacen(
+            "\"volume\": (socd: DepthVelocity, velocity_gain: 100,",
+            "\"volume\": (socd: Depth, velocity_gain: 40,",
+            1,
+        );
+        let out = apply(&f, &edited, false, true).unwrap();
+        assert!(
+            out.contains("knobs volume socd: DepthVelocity -> Depth"),
+            "{out}"
+        );
+        assert!(out.contains("knobs saved to flash"), "{out}");
+        let t = f.knobs.borrow().tunes[tune::VOLUME];
+        assert_eq!((t.socd, t.velocity_gain), (Socd::Depth, 40));
+        assert_eq!(dump(&f).unwrap(), edited);
+        // a file from before the section, or naming only a field, keeps the rest
+        let old = "(format_version: 1)";
+        assert!(
+            apply(&f, old, false, false)
+                .unwrap()
+                .contains("nothing to change")
+        );
+        let one = "(format_version: 1, knobs: { \"arrows\": (socd: Off) })";
+        apply(&f, one, false, false).unwrap();
+        let t = f.knobs.borrow().tunes[tune::ARROWS];
+        assert_eq!((t.socd, t.rate), (Socd::Off, 120));
+        let bad = "(format_version: 1, knobs: { \"arrows\": (rate: 300) })";
+        assert!(apply(&f, bad, false, false).is_err());
     }
 
     #[test]

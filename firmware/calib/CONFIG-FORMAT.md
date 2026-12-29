@@ -20,8 +20,8 @@ lykboard-calib config apply FILE [--dry-run] [--save]
 ```
 
 - Everything is checked before anything is written; a mistake names its line.
-- Writes go to RAM; `--save` also saves each changed slot (and the LEDs) to flash, which makes the active slot the
-  boot slot.
+- Writes go to RAM; `--save` also saves each changed slot (and the LEDs and knobs) to flash, which makes the active
+  slot the boot slot.
 - `edit` keeps its temp file in `$XDG_RUNTIME_DIR` (else `$XDG_CACHE_HOME`, else `~/.cache`), mode 0600, and deletes
   it. If your edit does not check out, the file is kept and the message gives its path so you can fix it and use
   `config apply`.
@@ -59,6 +59,10 @@ is a keymux field, below).
     },
     leds: ( enabled: true, brightness: 160, mode: Reactive, idle_minutes: 10, sync: Gapped, cap_ma: 120,
             colors: { "gaming": "ff1800", ... } ),
+    knobs: {                   // the analog knobs' tunings: volume, mic, brightness, scroll, hscroll, arrows, led
+        "volume": (socd: DepthVelocity, velocity_gain: 100, velocity_decay_ms: 150, zero: 500, full: 900, rate: 15,
+                   power: 2, knee: 70, onset_ms: 400, shape_halves: 2, hold_ms: 3, stab: true), ...
+    },
     calibration: { R1C1: (rest: 1990, bottom: 3100, noise: 4, noise_bottom: 12), R1C2: Disabled,
                    R1C13: NoSwitch(rest: 1888, bottom: 503), ... },  // read only
 )
@@ -73,6 +77,9 @@ is a keymux field, below).
   `Transparent` or `Normal`; deleting its line changes nothing.
 - **Layers** are the board's six: `base` (the `remaps` field), `fn`, `mouse`, `nav`, `nohrm`, `cmd`. Names cannot be
   added; `priority` is a number (higher sits above, base is 0).
+- **Knobs** (`docs/USAGE.md` "Analog knobs"): a tuning or field left out keeps the board's value, so files written
+  before the section still apply. `socd`: `Off`, `Depth`, `DepthVelocity`; the rest are `knob set`'s numbers
+  (`shape_halves`: the spin-up exponent times 2). The measured spring speeds are not settings and are not in the file.
 - **Calibration is read only.** `apply` and `edit` never change it; if the file's numbers differ from the board's
   they say "calibration: N keys differ; not applied". The board writes it itself as keys lock in
   (`docs/USAGE.md` "Calibration"); `lykboard-calib wipe`, `calibrate` and `calibrate noswitch` change it on purpose.

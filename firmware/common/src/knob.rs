@@ -31,11 +31,21 @@
 //!   step is dropped with the sum. No step goes out in the first `hold` ms after a key
 //!   of the pair starts rising (more than `KNOB_HOLD_FALL` in `KNOB_SPEED_MS`): a spring has cancelled it by then, a
 //!   finger easing off has not. So a release is silent unless it begins in the last millisecond before a step.
-//! - **Both keys.** One rocker: the net rate is `curve(up) - curve(down)` (the deepest key of each), its sign the
-//!   direction. Equal depths, or both shallow, are zero.
-//! - **The sum is forgotten** when the net rate is zero, changes sign, or a key is let go.
+//! - **Both keys** (`Tune::socd`; the default is `Socd::DepthVelocity`). One rocker: the net drive is the signed
+//!   `rate(up) - rate(down)` (the deepest key of each, through the same curve), its sign the direction. Equal depths,
+//!   or both shallow, are zero; a light press of the opposite key (inside the repeat zone) trims the speed. The key
+//!   that joins second shares the first one's spin-up, so it trims at once. Its press is still its own step, one the
+//!   other way. `Socd::Off`: no netting, each end repeats on its own.
+//! - **Velocity** (`Socd::DepthVelocity`, only while both keys are in the repeat zone). A key's rate is weighted by
+//!   `1 + boost`. `boost` is `velocity_gain` percent times its downward speed as a share of its spring speed (at most
+//!   1; read over `KNOB_SPEED_MS`, less `KNOB_HOLD_FALL` for noise), and fades linearly to nothing over
+//!   `velocity_decay` ms. Only a bigger value replaces it. A rising key has none, at once. So a quick stab of
+//!   the opposite key nudges the other way, and equal depths cancel once both boosts have faded.
+//! - **The sum is forgotten** when an end's rate after all this is zero, or a key is let go.
 //! - **Stab** (`Tune::stab`; `KNOB_STAB_RISE` = 0 turns it off everywhere). A very hard stroke adds one step to its
 //!   press (part of the press: it goes out even if the key is already on its way up).
+
+use core::cmp::Ordering;
 
 use crate::engine::Engine;
 use crate::hid::{consumer, key};
@@ -43,8 +53,8 @@ use crate::keymap::Keyboard;
 use crate::keytable::NUM_KEYS;
 use crate::settings::{
     KNOB_FULL_DEPTH, KNOB_HOLD_FALL, KNOB_HOLD_MS, KNOB_KNEE_PERCENT, KNOB_MAX_RATE, KNOB_ONSET_MS,
-    KNOB_PULSE_MS, KNOB_SPEED_MS, KNOB_STAB_BASE_MS, KNOB_STAB_MS, KNOB_STAB_RISE, KNOB_ZERO_DEPTH,
-    TRAVEL_FULL,
+    KNOB_PULSE_MS, KNOB_SOCD_DECAY_MS, KNOB_SOCD_GAIN, KNOB_SPEED_MS, KNOB_STAB_BASE_MS,
+    KNOB_STAB_MS, KNOB_STAB_RISE, KNOB_ZERO_DEPTH, TRAVEL_FULL,
 };
 
 /// Press and stab steps of one end that may wait for their turn.
@@ -57,6 +67,21 @@ const MAX_DT_MS: u32 = 10;
 /// The two ends of a pair.
 pub const UP: usize = 0;
 pub const DOWN: usize = 1;
+
+/// How the two keys of a pair work together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Socd {
+    /// Each end repeats on its own.
+    Off,
+    /// One signed rate: up's curve minus down's.
+    Depth,
+    /// The same, each key weighted up for a moment by how fast it goes down.
+    DepthVelocity,
+}
+
+/// The longest `Tune::velocity_decay` and the highest `Tune::velocity_gain`.
+pub const MAX_DECAY_MS: u16 = 1000;
+pub const MAX_GAIN: u16 = 400;
 
 /// How a pair behaves: how a key's depth becomes a repeat rate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +106,12 @@ pub struct Tune {
     pub hold: u8,
     /// A very hard stroke adds a step.
     pub stab: bool,
+    /// What the two keys held together do.
+    pub socd: Socd,
+    /// The extra weight of a key going down at its spring speed, in percent (0 to `MAX_GAIN`).
+    pub velocity_gain: u16,
+    /// That weight fades out over this many ms (10 to `MAX_DECAY_MS`).
+    pub velocity_decay: u16,
 }
 
 /// The longest `Tune::onset`.
@@ -101,7 +132,24 @@ impl Tune {
         shape_halves: 2,
         hold: KNOB_HOLD_MS,
         stab: true,
+        socd: Socd::DepthVelocity,
+        velocity_gain: KNOB_SOCD_GAIN,
+        velocity_decay: KNOB_SOCD_DECAY_MS,
     };
+
+    /// The lowest depth up to `full` whose rate is at least `rate` (`full` if none is).
+    const fn depth_for(self, rate: u32) -> u16 {
+        let (mut lo, mut hi) = (self.zero + 1, self.full);
+        while lo < hi {
+            let mid = u16::midpoint(lo, hi);
+            if self.curve(mid) >= rate {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        lo
+    }
 
     /// Repeat rate of a key resting at scaled depth `depth`, in thousandths of a step per second.
     pub const fn curve(self, depth: u16) -> u32 {
@@ -162,6 +210,12 @@ impl Tune {
         }
         if self.hold > MAX_HOLD_MS {
             return Err("hold must be 0..=10 ms");
+        }
+        if self.velocity_gain > MAX_GAIN
+            || self.velocity_decay < 10
+            || self.velocity_decay > MAX_DECAY_MS
+        {
+            return Err("velocity gain must be 0..=400 percent, decay 10..=1000 ms");
         }
         Ok(())
     }
@@ -468,6 +522,16 @@ impl History {
             .saturating_sub(depth)
     }
 
+    /// How far `key` is below the shallowest it was in the last `KNOB_SPEED_MS`.
+    fn rise(&self, key: usize, depth: u16) -> u16 {
+        depth.saturating_sub(
+            (1..=KNOB_SPEED_MS + 1)
+                .map(|k| self.depths[(self.next + KNOB_STAB_BASE_MS - k) % KNOB_STAB_BASE_MS][key])
+                .min()
+                .unwrap_or(depth),
+        )
+    }
+
     /// The shallowest `key` was.
     fn low(&self, key: usize) -> u16 {
         self.depths.iter().fold(u16::MAX, |lo, d| lo.min(d[key]))
@@ -521,8 +585,8 @@ pub struct KnobOut {
     pub wheel: i8,
     pub pan: i8,
     pub led: i8,
-    /// The deepest held key of each end of the LED brightness pair (`UP`, `DOWN`; scaled depth, 0: none), for the
-    /// board's end-of-range blink.
+    /// The held keys of the LED brightness pair (`UP`, `DOWN`; scaled depth, 0: none), for the board's meter and
+    /// end-of-range blink. With both held and netted it is the net drive: see `Pair::net_held`.
     pub led_held: [u16; 2],
     /// The PC's knobs with a key held, as bits of `steno_leds::knob_ui::MeterKnob::host_index`: the volume pair (the
     /// microphone with Shift held, as its tuning) and the display brightness pair, for the board's meter of their
@@ -540,14 +604,61 @@ struct Stab {
     at: u32,
 }
 
+/// The extra weight of a key from its last fast downstroke, in 1/1024.
+#[derive(Clone, Copy, Debug)]
+struct Boost {
+    peak: u32,
+    at: u32,
+}
+
+impl Boost {
+    const NONE: Self = Self { peak: 0, at: 0 };
+
+    const fn value(self, decay: u16, now: u32) -> u32 {
+        let age = now.wrapping_sub(self.at);
+        if age >= decay as u32 {
+            0
+        } else {
+            self.peak * (decay as u32 - age) / decay as u32
+        }
+    }
+
+    /// Takes in this scan's speed of `key`.
+    fn read(
+        &mut self,
+        tune: Tune,
+        history: &History,
+        key: usize,
+        depth: u16,
+        spring: u8,
+        now: u32,
+    ) {
+        if history.fall(key, depth) > KNOB_HOLD_FALL {
+            *self = Self::NONE;
+            return;
+        }
+        // units in `KNOB_SPEED_MS` at the spring speed
+        let full = u32::from(crate::refs::spring_or_default(spring)) * KNOB_SPEED_MS as u32;
+        let rise = u32::from(history.rise(key, depth).saturating_sub(KNOB_HOLD_FALL)).min(full);
+        let seen = rise * u32::from(tune.velocity_gain) * 1024 / 100 / full;
+        if seen > self.value(tune.velocity_decay, now) {
+            *self = Self {
+                peak: seen,
+                at: now,
+            };
+        }
+    }
+}
+
 /// The running state of one pair.
 #[derive(Clone, Copy, Debug)]
 struct Pair {
-    /// The sum towards the next repeat step, and its direction (`UP`, `DOWN`).
-    sum: u32,
-    dir: usize,
-    /// A repeat step that is due and not sent yet: since when.
-    due: Option<u32>,
+    /// The sum towards the next repeat step of each end. With the ends netted only one of them runs.
+    sum: [u32; 2],
+    /// A repeat step of each end that is due and not sent yet: since when.
+    due: [Option<u32>; 2],
+    /// The extra weight of the key at each end.
+    boost: [Boost; 2],
     /// Since when a held key of the pair has been on its way up.
     lifting: Option<u32>,
     /// Whether a key was held at each end.
@@ -561,9 +672,9 @@ struct Pair {
 
 impl Pair {
     const IDLE: Self = Self {
-        sum: 0,
-        dir: UP,
-        due: None,
+        sum: [0; 2],
+        due: [None; 2],
+        boost: [Boost::NONE; 2],
         lifting: None,
         held: [false; 2],
         entered: [None; 2],
@@ -618,6 +729,30 @@ impl Pair {
         }
     }
 
+    /// What the board's end-of-range blink sees of this pair: the deepest key of each end (0: none, at least 1
+    /// if held); with both held and netted, only the winning end, at the depth whose rate is the net one.
+    fn net_held(&self, input: &PairInput, tune: Tune, now: u32) -> [u16; 2] {
+        let raw = input.held.map(|h| h.map_or(0, |(_, d)| d.max(1)));
+        if tune.socd == Socd::Off || raw.contains(&0) {
+            return raw;
+        }
+        let both = raw.iter().all(|&d| d > tune.zero);
+        let [up, down] = [0, 1].map(|e| {
+            let boost = if both && tune.socd == Socd::DepthVelocity {
+                self.boost[e].value(tune.velocity_decay, now)
+            } else {
+                0
+            };
+            tune.curve(raw[e]) * (1024 + boost) / 1024
+        });
+        match up.cmp(&down) {
+            _ if up == 0 && down == 0 => raw,
+            Ordering::Greater => [tune.depth_for(up - down), 0],
+            Ordering::Less => [0, tune.depth_for(down - up)],
+            Ordering::Equal => [1, 1],
+        }
+    }
+
     /// Adds `dt` milliseconds of the net rate.
     fn sum_up(
         &mut self,
@@ -631,38 +766,56 @@ impl Pair {
         let held = input.held.map(|h| h.is_some());
         let let_go = (0..2).any(|e| self.held[e] && !held[e]);
         self.held = held;
+        let before = self.entered;
         let mut rates = [0; 2];
-        for ((rate, entered), held) in rates.iter_mut().zip(&mut self.entered).zip(input.held) {
-            let Some((key, depth)) = held.filter(|&(_, d)| d > tune.zero) else {
-                *entered = None;
+        for (e, rate) in rates.iter_mut().enumerate() {
+            let Some((key, depth)) = input.held[e] else {
+                self.entered[e] = None;
+                self.boost[e] = Boost::NONE;
                 continue;
             };
             let key = usize::from(key);
-            let since = now.wrapping_sub(*entered.get_or_insert(now));
+            // read above the zone too: the fast part of a stroke comes first
+            self.boost[e].read(tune, history, key, depth, speeds[key], now);
+            if depth <= tune.zero {
+                self.entered[e] = None;
+                continue;
+            }
+            // netted, a key that joins the other shares its spin-up
+            let joined = before[1 - e].filter(|_| tune.socd != Socd::Off);
+            let since =
+                now.wrapping_sub(*self.entered[e].get_or_insert_with(|| joined.unwrap_or(now)));
             let factor = tune.lift_factor(history.fall(key, depth), speeds[key]);
             *rate = tune.curve(depth) * tune.spin_up(since) / 1024 * factor / 1024;
         }
-        let [up, down] = rates;
-        let dir = if down > up { DOWN } else { UP };
-        let net = up.abs_diff(down);
-        if let_go || net == 0 || dir != self.dir {
-            self.sum = 0;
-            self.due = None;
+        if tune.socd == Socd::DepthVelocity && self.entered.iter().all(Option::is_some) {
+            for (rate, boost) in rates.iter_mut().zip(self.boost) {
+                *rate = *rate * (1024 + boost.value(tune.velocity_decay, now)) / 1024;
+            }
         }
-        self.dir = dir;
+        if tune.socd != Socd::Off {
+            let [up, down] = rates;
+            rates = [up.saturating_sub(down), down.saturating_sub(up)];
+        }
         let rising = input
             .held
             .iter()
             .flatten()
             .any(|&(key, depth)| history.fall(usize::from(key), depth) > KNOB_HOLD_FALL);
         self.lifting = rising.then(|| self.lifting.unwrap_or(now));
-        if !let_go {
-            // never more than one whole step in store
-            self.sum = (self.sum + net * dt).min(2 * STEP - 1);
-            if self.sum >= STEP && self.due.is_none() {
-                // the fraction stays, so the rate and the step times come out right
-                self.sum -= STEP;
-                self.due = Some(now);
+        for ((sum, due), rate) in self.sum.iter_mut().zip(&mut self.due).zip(rates) {
+            if let_go || rate == 0 {
+                *sum = 0;
+                *due = None;
+            }
+            if !let_go {
+                // never more than one whole step in store
+                *sum = (*sum + rate * dt).min(2 * STEP - 1);
+                if *sum >= STEP && due.is_none() {
+                    // the fraction stays, so the rate and the step times come out right
+                    *sum -= STEP;
+                    *due = Some(now);
+                }
             }
         }
     }
@@ -675,11 +828,16 @@ impl Pair {
         }
         let hold = u32::from(hold);
         let rising = self.lifting.is_some_and(|t| now.wrapping_sub(t) < hold);
-        if now.wrapping_sub(self.due?) < hold || rising {
+        if rising {
             return None;
         }
-        self.due = None;
-        Some(self.dir)
+        // the longest waiting of the ends that are due
+        let (end, _) = (0..2)
+            .filter_map(|e| Some((e, now.wrapping_sub(self.due[e]?))))
+            .filter(|&(_, age)| age >= hold)
+            .max_by_key(|&(_, age)| age)?;
+        self.due[end] = None;
+        Some(end)
     }
 }
 
@@ -753,7 +911,7 @@ impl Knobs {
         }
         let mut out = KnobOut::default();
         if let Some((pair, _)) = find(codes::LED_UP) {
-            out.led_held = input.0[pair].held.map(|h| h.map_or(0, |(_, d)| d.max(1)));
+            out.led_held = self.pairs[pair].net_held(&input.0[pair], tune[pair], now);
         }
         out.meter = host_meters(input, shift);
         let hold = tune.map(|t| t.hold);

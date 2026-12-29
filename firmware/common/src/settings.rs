@@ -99,6 +99,11 @@ pub const KNOB_HOLD_MS: u8 = 3;
 /// A key this far above where it was within `KNOB_SPEED_MS` when a held step would go out is looked at a little
 /// longer. Above the sensor noise.
 pub const KNOB_HOLD_FALL: u16 = 10;
+/// Opposing keys of a pair, velocity weighting (`knob`, "Velocity"): the extra weight of a key moving down at its
+/// spring speed, in percent, while the other key of the pair is in its repeat zone too.
+pub const KNOB_SOCD_GAIN: u16 = 100;
+/// ... and how long that extra weight takes to fade to nothing.
+pub const KNOB_SOCD_DECAY_MS: u16 = 150;
 /// A repeat spins up from 0 to its rate over this long after the key enters the repeat zone (linear by default): a
 /// tap is one step.
 pub const KNOB_ONSET_MS: u16 = 400;

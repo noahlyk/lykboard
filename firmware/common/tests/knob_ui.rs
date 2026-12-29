@@ -600,7 +600,8 @@ fn the_knobs_report_the_held_led_keys() {
     input.hold(codes::LED_UP, 1, 700);
     input.hold(codes::LED_DOWN, 2, 0);
     let out = knobs.step(&input, &engine, &settings, false, 10);
-    assert_eq!(out.led_held, [700, 1]);
+    // netted: the deeper end alone
+    assert_eq!(out.led_held, [700, 0]);
     let out = knobs.step(&KnobInput::IDLE, &engine, &settings, false, 11);
     assert_eq!(out.led_held, [0, 0]);
     assert_eq!(

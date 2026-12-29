@@ -1,10 +1,12 @@
 //! The knob settings (`knob::KnobSettings`): their flash page and the vendor commands 0xD0-0xDF.
 //!
 //! Page (little endian, `PAGE_LEN` bytes, a trailer of the store image like the LED page): magic `"STKN"`, version u16,
-//! tuning count u8, key count u8, every tuning (`TUNE_LEN` bytes), every key's spring-return speed (u8, units of travel
+//! tuning count u8, key count u8, every tuning (`TUNE_LEN` bytes; 13 in a version 1 page), every key's spring-return speed (u8, units of travel
 //! per ms, 0 = not measured), CRC-32 of everything before it. Anything wrong gives the defaults.
 //!
-//! A tuning: zero u16, full u16, rate u16, power u8, knee u8, onset u16, shape in halves u8, stab u8, hold ms u8.
+//! A tuning: zero u16, full u16, rate u16, power u8, knee u8, onset u16, shape in halves u8, stab u8, hold ms u8,
+//! socd u8 (0 depth+velocity, 1 depth, 2 off), velocity gain percent u16, velocity decay ms u16. The last three are
+//! the version 2 ones: missing (a version 1 page, or zero decay from an older host) means their defaults.
 //!
 //! Commands (byte 0), answered with `[command, status, ...]`:
 //!
@@ -18,7 +20,7 @@
 
 use crate::crc::Crc32;
 use crate::keytable::NUM_KEYS;
-use crate::knob::{KnobSettings, NUM_TUNES, Tune};
+use crate::knob::{KnobSettings, NUM_TUNES, Socd, Tune};
 use crate::protocol::{REPORT_LEN, Status};
 
 pub mod cmd {
@@ -31,12 +33,14 @@ pub mod cmd {
     pub const LAST: u8 = 0xDF;
 }
 
-pub const TUNE_LEN: usize = 13;
+pub const TUNE_LEN: usize = 18;
+/// A tuning of a version 1 page: without the opposing-key settings.
+pub const TUNE_LEN_V1: usize = 13;
 const MAGIC: [u8; 4] = *b"STKN";
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 const HEADER_LEN: usize = 8;
 const CRC_AT: usize = HEADER_LEN + NUM_TUNES * TUNE_LEN + NUM_KEYS;
-/// Where the measured spring speeds start in a page (`NUM_KEYS` bytes, then the CRC): what is not a setting.
+/// Where the measured spring speeds start in a page of this version.
 pub const SPEEDS_AT: usize = CRC_AT - NUM_KEYS;
 pub const PAGE_LEN: usize = CRC_AT + 4;
 /// Speeds in one answer.
@@ -52,12 +56,34 @@ fn encode_tune(t: Tune, b: &mut [u8]) {
     b[10] = t.shape_halves;
     b[11] = u8::from(t.stab);
     b[12] = t.hold;
+    b[13] = match t.socd {
+        Socd::DepthVelocity => 0,
+        Socd::Depth => 1,
+        Socd::Off => 2,
+    };
+    b[14..16].copy_from_slice(&t.velocity_gain.to_le_bytes());
+    b[16..18].copy_from_slice(&t.velocity_decay.to_le_bytes());
 }
 
 /// A tuning that passes `Tune::validate`.
 fn decode_tune(b: &[u8]) -> Option<Tune> {
     let u = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]);
+    let (socd, velocity_gain, velocity_decay) = if b.len() >= TUNE_LEN && u(16) != 0 {
+        let socd = match b[13] {
+            0 => Socd::DepthVelocity,
+            1 => Socd::Depth,
+            2 => Socd::Off,
+            _ => return None,
+        };
+        (socd, u(14), u(16))
+    } else {
+        let d = Tune::DEFAULT;
+        (d.socd, d.velocity_gain, d.velocity_decay)
+    };
     let t = Tune {
+        socd,
+        velocity_gain,
+        velocity_decay,
         zero: u(0),
         full: u(2),
         rate: u(4),
@@ -81,6 +107,23 @@ fn crc(b: &[u8]) -> u32 {
     c.finish()
 }
 
+/// The tuning length of a stored page's version.
+fn tune_len(page: &[u8]) -> Option<usize> {
+    match page.get(4..6)? {
+        [1, 0] => Some(TUNE_LEN_V1),
+        [2, 0] => Some(TUNE_LEN),
+        _ => None,
+    }
+}
+
+/// A stored page without what is not a setting: the measured speeds and the CRC. Anything else unchanged.
+pub fn settings_part(page: &[u8]) -> &[u8] {
+    tune_len(page)
+        .map(|n| HEADER_LEN + NUM_TUNES * n)
+        .filter(|&at| page.len() >= at + NUM_KEYS + 4)
+        .map_or(page, |at| &page[..at])
+}
+
 pub fn to_page(s: &KnobSettings) -> [u8; PAGE_LEN] {
     let mut b = [0u8; PAGE_LEN];
     b[0..4].copy_from_slice(&MAGIC);
@@ -99,23 +142,27 @@ pub fn to_page(s: &KnobSettings) -> [u8; PAGE_LEN] {
 /// The settings in a stored page; the defaults if there is none or it is not for this firmware.
 pub fn from_page(b: &[u8]) -> KnobSettings {
     let mut s = KnobSettings::DEFAULT;
-    let Some(b) = b.get(..PAGE_LEN) else {
+    let Some(len) = tune_len(b) else {
+        return s;
+    };
+    let speeds_at = HEADER_LEN + NUM_TUNES * len;
+    let crc_at = speeds_at + NUM_KEYS;
+    let Some(b) = b.get(..crc_at + 4) else {
         return s;
     };
     if b[0..4] != MAGIC
-        || u16::from_le_bytes([b[4], b[5]]) != VERSION
         || usize::from(b[6]) != NUM_TUNES
         || usize::from(b[7]) != NUM_KEYS
-        || b[CRC_AT..] != crc(&b[..CRC_AT]).to_le_bytes()
+        || b[crc_at..] != crc(&b[..crc_at]).to_le_bytes()
     {
         return s;
     }
-    for (t, o) in s.tunes.iter_mut().zip((HEADER_LEN..).step_by(TUNE_LEN)) {
-        if let Some(x) = decode_tune(&b[o..o + TUNE_LEN]) {
+    for (t, o) in s.tunes.iter_mut().zip((HEADER_LEN..).step_by(len)) {
+        if let Some(x) = decode_tune(&b[o..o + len]) {
             *t = x;
         }
     }
-    s.speeds.copy_from_slice(&b[CRC_AT - NUM_KEYS..CRC_AT]);
+    s.speeds.copy_from_slice(&b[speeds_at..crc_at]);
     s
 }
 

@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use steno_common::keytable::{KEY_IDS, NUM_KEYS};
-use steno_common::knob::{NUM_TUNES, TUNE_NAMES, Tune};
+use steno_common::knob::{NUM_TUNES, Socd, TUNE_NAMES, Tune};
 use steno_common::protocol::Status;
 use steno_common::protocol_knob::{Request, Response};
 
@@ -16,6 +16,7 @@ pub const USAGE: &str = "\
 knob commands (analog knobs; changes apply at once and are RAM only until `knob save`):
   knob get                                  every tuning
   knob set <name> [--zero D] [--full D] [--rate N] [--power 1-4] [--knee PCT] [--onset MS] [--shape 1-4] [--hold MS] [--stab on|off]
+                   [--socd off|depth|depth+velocity] [--velocity-gain PCT] [--velocity-decay-ms MS]
   knob save                                 write the tunings to flash
   knob reset                                default tunings (RAM); the measured speeds stay
   knob speeds                               spring-return speed of every key (calibrate to measure them)
@@ -23,7 +24,10 @@ names: volume mic brightness scroll hscroll arrows led. D is a depth 0-1000 (100
 zero: no repeat down to here; full: the top rate from here; rate: steps/s at the bottom (1-125); power: curve shape
 between zero and full; onset/shape: spin-up time and its exponent (halves, e.g. 1.5; 0 ms = off); knee: percent of the
 spring speed from which a rising key counts as let go; hold: ms (0-10) a repeat step waits so a release can cancel
-it; stab: a hard stroke adds a step.";
+it; stab: a hard stroke adds a step.
+socd: the two keys of a pair held together: off = each repeats on its own; depth = one rate, up's minus down's;
+depth+velocity (default) = the same, and for a moment a key going down fast counts for more: velocity-gain percent
+more at its spring speed (0-400), fading over velocity-decay-ms (10-1000).";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
@@ -90,6 +94,9 @@ fn apply(mut t: Tune, opts: &[(String, String)]) -> Result<Tune, String> {
                     .ok_or_else(bad)?
                     + half;
             }
+            "--socd" => t.socd = socd_of(v).ok_or_else(bad)?,
+            "--velocity-gain" => t.velocity_gain = number()?,
+            "--velocity-decay-ms" => t.velocity_decay = number()?,
             "--stab" => {
                 t.stab = match v.as_str() {
                     "on" => true,
@@ -104,9 +111,23 @@ fn apply(mut t: Tune, opts: &[(String, String)]) -> Result<Tune, String> {
     Ok(t)
 }
 
+const SOCDS: [(&str, Socd); 3] = [
+    ("off", Socd::Off),
+    ("depth", Socd::Depth),
+    ("depth+velocity", Socd::DepthVelocity),
+];
+
+fn socd_of(word: &str) -> Option<Socd> {
+    SOCDS.iter().find(|(n, _)| *n == word).map(|&(_, s)| s)
+}
+
 fn line(index: usize, t: Tune) -> String {
+    let socd = SOCDS
+        .iter()
+        .find(|(_, s)| *s == t.socd)
+        .map_or("?", |(n, _)| n);
     format!(
-        "{:<11} zero {:>4}  full {:>4}  rate {:>3}  power {}  knee {:>3}  onset {:>4}  shape {}  hold {:>2}  stab {}\n",
+        "{:<11} zero {:>4}  full {:>4}  rate {:>3}  power {}  knee {:>3}  onset {:>4}  shape {}  hold {:>2}  stab {:<3}  socd {socd} (gain {} %, decay {} ms)\n",
         TUNE_NAMES[index],
         t.zero,
         t.full,
@@ -116,11 +137,23 @@ fn line(index: usize, t: Tune) -> String {
         t.onset,
         f32::from(t.shape_halves) / 2.0,
         t.hold,
-        if t.stab { "on" } else { "off" }
+        if t.stab { "on" } else { "off" },
+        t.velocity_gain,
+        t.velocity_decay
     )
 }
 
-fn expect_ok(r: Response) -> Result<(), String> {
+/// Sets one tuning (RAM), and reads it back: firmware without the opposing-key settings would drop them silently.
+pub fn set(link: &(impl KnobLink + ?Sized), index: u8, t: Tune) -> Result<(), String> {
+    expect_ok(link.knob(Request::Set(index, t))?)?;
+    if get(link, index)? == t {
+        Ok(())
+    } else {
+        Err("the board kept something else: its firmware is older than this tool".into())
+    }
+}
+
+pub fn expect_ok(r: Response) -> Result<(), String> {
     match r {
         Response::Ack {
             status: Status::Ok, ..
@@ -129,7 +162,7 @@ fn expect_ok(r: Response) -> Result<(), String> {
     }
 }
 
-fn get(link: &impl KnobLink, index: u8) -> Result<Tune, String> {
+pub fn get(link: &(impl KnobLink + ?Sized), index: u8) -> Result<Tune, String> {
     match link.knob(Request::Get(index))? {
         Response::Tune(_, t) => Ok(t),
         other => Err(format!("unexpected answer {other:?}")),
@@ -143,7 +176,7 @@ pub fn run(link: &impl KnobLink, cmd: &Cmd) -> Result<String, String> {
             .collect(),
         Cmd::Set { index, opts } => {
             let t = apply(get(link, *index)?, opts)?;
-            expect_ok(link.knob(Request::Set(*index, t))?)?;
+            set(link, *index, t)?;
             Ok(line(usize::from(*index), t) + "RAM only: `knob save` keeps it\n")
         }
         Cmd::Save => {
@@ -238,6 +271,23 @@ mod tests {
         .unwrap();
         let t = f.0.borrow().0.tunes[tune::ARROWS];
         assert_eq!((t.rate, t.onset, t.shape_halves, t.knee), (80, 200, 3, 60));
+        let out = go(
+            &f,
+            "set scroll --socd depth --velocity-gain 250 --velocity-decay-ms 200",
+        )
+        .unwrap();
+        assert!(
+            out.contains("socd depth (gain 250 %, decay 200 ms)"),
+            "{out}"
+        );
+        let t = f.0.borrow().0.tunes[tune::SCROLL];
+        assert_eq!(
+            (t.socd, t.velocity_gain, t.velocity_decay),
+            (Socd::Depth, 250, 200)
+        );
+        assert!(go(&f, "set scroll --socd both").is_err());
+        assert!(go(&f, "set scroll --velocity-decay-ms 0").is_err());
+        assert!(go(&f, "set scroll --velocity-gain 401").is_err());
         assert!(go(&f, "set arrows --rate 200").is_err());
         assert!(go(&f, "set arrows --shape 1.2").is_err());
         assert!(go(&f, "set nothing --rate 2").is_err());
