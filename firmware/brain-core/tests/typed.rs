@@ -331,12 +331,66 @@ fn a_long_word_held_to_repeat_loses_no_character() {
     }
 }
 
+/// The cause of the owner's report: the radio task took the keyboard report from the hand-over on a cable too,
+/// whenever it ran before the USB task. With it running that way at one scan in three, every repeat is still whole.
+#[test]
+fn the_radio_task_takes_no_report_on_a_cable() {
+    const WORD: &str = "xavlegbmaofffassssitimiwoamndutroabcwapwaeiippohfffx";
+    for poll_us in [1_000, 125] {
+        let inject = Inject {
+            radio_every: 3,
+            ..Inject::default()
+        };
+        held_word_with(WORD, poll_us, inject);
+    }
+}
+
+/// The same hold with the radio task as it was: letters go missing one at a time, in the middle of a word and
+/// inside runs of one letter (a press taken: the letter is gone; a release taken: the second of two same letters is),
+/// and nothing the board counted then shows it (no report was written over). This is what the harness must catch.
+#[test]
+fn a_report_taken_by_the_radio_task_is_a_letter_missing_on_screen() {
+    const WORD: &str = "xavlegbmaofffassssitimiwoamndutroabcwapwaeiippohfffx";
+    let inject = Inject {
+        radio_every: 40,
+        radio_unguarded: true,
+        ..Inject::default()
+    };
+    let mut sim = Sim::new(brain(), ID, Timing::default(), inject);
+    sim.hold(strokes("TKPWHR")[0], 5_000_000);
+    assert!(sim.settle(60_000_000));
+    let faults = sim.check();
+    let got = sim.host.text();
+    let words: Vec<&str> = got.split_whitespace().collect();
+    let short: Vec<usize> = words
+        .iter()
+        .filter(|w| **w != WORD)
+        .map(|w| WORD.len().saturating_sub(w.len()))
+        .collect();
+    eprintln!(
+        "unguarded: words {}, short {}, taken {}, overwritten {}",
+        words.len(),
+        short.len(),
+        faults.taken_by_radio,
+        faults.overwritten
+    );
+    assert!(faults.taken_by_radio > 0, "{faults:?}");
+    assert_eq!(faults.overwritten, 0, "the old counter saw nothing");
+    assert!(!short.is_empty(), "letters are missing");
+    // A letter or two at a time, never a cut word
+    assert!(short.iter().all(|&n| n <= 6), "{short:?}");
+}
+
 fn held_word(word: &str, poll_us: u64) {
+    held_word_with(word, poll_us, Inject::default());
+}
+
+fn held_word_with(word: &str, poll_us: u64, inject: Inject) {
     let timing = Timing {
         poll_us,
         ..Timing::default()
     };
-    let mut sim = Sim::new(brain(), ID, timing, Inject::default());
+    let mut sim = Sim::new(brain(), ID, timing, inject);
     sim.hold(strokes("TKPWHR")[0], 5_000_000);
     let settled = sim.settle(60_000_000);
     let faults = sim.check();

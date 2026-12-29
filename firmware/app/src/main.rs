@@ -877,11 +877,17 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
             Timer::after_millis(if leds::lit() { 45 } else { 5 }).await;
             reboot_into_bootloader(steno_common::diag::StopReason::BOOT_KEY);
         }
-        let _ = if BOOT_PROTOCOL.load(Ordering::Relaxed) {
+        let wrote = if BOOT_PROTOCOL.load(Ordering::Relaxed) {
             kb.write(&r.keyboard.to_boot().0).await
         } else {
             kb.write(&r.keyboard.0).await
         };
+        // Every report taken is counted on its way out: one that is in no counter never left the board
+        if wrote.is_ok() {
+            diag::REPORTS_SENT.fetch_add(1, Ordering::Relaxed);
+        } else {
+            diag::REPORT_WRITE_ERRORS.fetch_add(1, Ordering::Relaxed);
+        }
         if DEBUG_ON.load(Ordering::Relaxed) {
             let sent = cortex_m::peripheral::DWT::cycle_count();
             let (seq, end) = (
@@ -1475,6 +1481,7 @@ async fn scan_task(
             }
             #[cfg(feature = "sof_lock")]
             sof.work(cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0));
+            diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
             REPORTS.signal(r);
         }
         if (wake || r != last)
@@ -1511,6 +1518,10 @@ fn release_all() {
             ConsumerReport::default(),
         ));
     }
+    if REPORTS.signaled() {
+        diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
+    }
+    diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
     REPORTS.signal(Reports::default());
     CONSUMER.signal(ConsumerReport::default());
     GAMEPAD.signal(GamepadReport::ZERO);

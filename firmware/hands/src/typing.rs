@@ -110,6 +110,19 @@ pub const STALL_SCANS: u16 = 2000;
 /// sends is never cut.
 pub const BACKLOG: usize = QUEUE / 2;
 
+/// Whether the radio task takes the keyboard report the scan task handed over, with the radio on or not.
+///
+/// The hand-over is a latest-value slot with one taker. On a cable that is the USB task, and the typer moves on when
+/// the slot is empty ("taken": the report is on its way to the host, in order). Over the radio there is no USB task
+/// to empty it, the reports travel in the radio's own queue, and the radio task empties the slot so the typer goes
+/// on. It did so on a cable too, whenever it ran between the scan's hand-over and the USB task (both woken in one
+/// pass of the executor, the radio task first): the report was gone, the typer took it for sent, and the host never
+/// saw that press (a letter missing) or that release (the second of two same letters missing, or the last key of
+/// the text held until the host repeated it). No counter saw it: a taken slot is not a report written over.
+pub const fn radio_takes_reports(radio_on: bool) -> bool {
+    radio_on
+}
+
 /// The queue was full: the text was cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Full;

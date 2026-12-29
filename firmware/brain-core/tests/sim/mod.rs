@@ -100,6 +100,8 @@ pub struct Faults {
     pub brain_lost: usize,
     /// The typer's queue was full (text cut)
     pub typer_full: usize,
+    /// Reports the radio task took from the hand-over on a cable: the host never saw them
+    pub taken_by_radio: usize,
 }
 
 impl Faults {
@@ -110,6 +112,7 @@ impl Faults {
             && self.strokes_dropped == 0
             && self.brain_lost == 0
             && self.typer_full == 0
+            && self.taken_by_radio == 0
     }
 }
 
@@ -331,6 +334,12 @@ pub struct Inject {
     pub stall_every: u64,
     /// keymux types a character this long after the board asks (Unicode through keymux)
     pub keymux_us: u64,
+    /// The radio task runs between the scan's hand-over and the USB task about once in this many scans (0: never):
+    /// both were woken in one pass of the executor, the radio task first. The board is on a cable, so it takes the
+    /// report only if `typing::radio_takes_reports` lets it
+    pub radio_every: u64,
+    /// The radio task as it was before 2026-12-29: it takes the report on a cable too
+    pub radio_unguarded: bool,
 }
 
 /// The board, the link, the brain and the host.
@@ -600,6 +609,14 @@ impl<'a> Sim<'a> {
             }
             self.signal = Some(report);
             self.last_report = report;
+        }
+        // The radio task, run before the USB task: the board is on a cable (radio off)
+        if self.inject.radio_every > 0
+            && self.coin(self.inject.radio_every)
+            && (self.inject.radio_unguarded || steno_hands::typing::radio_takes_reports(false))
+            && self.signal.take().is_some()
+        {
+            self.faults.taken_by_radio += 1;
         }
         // The HID task takes the signal as soon as the endpoint is free
         if self.endpoint.is_none() {

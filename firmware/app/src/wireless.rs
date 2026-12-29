@@ -1099,11 +1099,12 @@ pub async fn radio_task(uart: BufferedUart<'static>) -> ! {
             // the answer says what changed
             status_at = now.wrapping_sub(STATUS_EVERY_MS - 2);
         }
-        // the scan's pacing (`paced`) waits for this to be taken. Only without USB: with the USB tasks running, the
-        // keyboard task takes every report, and one taken here (the radio task is woken on every scan) while it was
-        // still sending the one before would never reach the host (`REPORTS` holds only the newest state)
-        if !super::USB_TASKS.load(Ordering::Relaxed) {
-            let _ = super::REPORTS.try_take();
+        // Over the radio the scan's typer waits for this to be taken (`paced`): nothing else empties the hand-over
+        // then, with a charger on the cable too (the USB tasks run, no host takes). On a cable to a host the report
+        // is the USB task's alone: taken here (while that task was still sending the one before, or when this task
+        // was polled first) it never reached the host (`typing::radio_takes_reports`)
+        if steno_hands::typing::radio_takes_reports(on) && super::REPORTS.try_take().is_some() {
+            crate::diag::REPORTS_RADIO.fetch_add(1, Ordering::Relaxed);
         }
         if on {
             if !was_on && newest != NkroReport::default() && KEYS.is_empty() {

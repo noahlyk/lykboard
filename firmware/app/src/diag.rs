@@ -30,6 +30,13 @@ static PHASE_MAX: [AtomicU32; scan_phase::COUNT] = [const { AtomicU32::new(0) };
 static PHASE_AVG: [AtomicU32; scan_phase::COUNT] = [const { AtomicU32::new(0) }; scan_phase::COUNT];
 pub static MAX_SCAN_CYCLES: AtomicU32 = AtomicU32::new(0);
 pub static REPORT_DROPS: AtomicU32 = AtomicU32::new(0);
+/// The keyboard report's way out, for `lykboard-calib typetest` (`steno_protocol::tagteam::TypeTest`): reports the
+/// scan task handed over, reports the USB task wrote to the endpoint, writes that failed, reports the radio task
+/// took. With `REPORT_DROPS` they add up at rest; a report in none of them was lost on the board.
+pub static REPORTS_GIVEN: AtomicU32 = AtomicU32::new(0);
+pub static REPORTS_SENT: AtomicU32 = AtomicU32::new(0);
+pub static REPORT_WRITE_ERRORS: AtomicU32 = AtomicU32::new(0);
+pub static REPORTS_RADIO: AtomicU32 = AtomicU32::new(0);
 pub static BUS_RESETS: AtomicU16 = AtomicU16::new(0);
 pub static REMOTE_WAKEUPS: AtomicU16 = AtomicU16::new(0);
 pub static SUSPENDS: AtomicU16 = AtomicU16::new(0);
