@@ -10,6 +10,7 @@
 #![allow(clippy::format_push_string)]
 
 use crate::profiles::{Link, ack, json_str, parse_bool, parse_key, parse_slot, slot_name};
+use steno_common::crack::{self, KEYS, MAX_PERCENT, MIN_PERCENT, NAMES, PAIRS};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS};
 use steno_common::plover::Mode as PloverMode;
 use steno_common::protocol::{KEYS_PER_STATUS, REACH_CHUNK, Request, Response};
@@ -27,6 +28,16 @@ pub enum StrokeCmd {
     Set {
         slot: u8,
         edit: Box<Edit>,
+    },
+    /// Crack assist levels of a slot.
+    Crack {
+        slot: u8,
+    },
+    /// Set the level of these pairs (percent of the actuation, 0 off).
+    CrackSet {
+        slot: u8,
+        pairs: Vec<usize>,
+        percent: u8,
     },
     /// Plover HID mode of the steno slot.
     PloverGet,
@@ -93,7 +104,10 @@ stroke commands (depth-aware steno strokes, off by default; RAM only until `prof
   stroke reach-from FILE [--apply <slot>]  OPTIONAL: refine the reach from a capture of normal strokes (`calib stream --csv > FILE`)
   stroke replay FILE [--from <slot>]       run a capture through the engine, per stroke which keys were in and why
   stroke score FILE TARGETS [--from <slot>]   OPTIONAL: compare the strokes with the ones you meant (TARGETS: one stroke a line, key ids), for the engine and the plain all-keys-up rule
-  stroke practice [--rounds N] [--dict DIR]   the tuning session: your own outlines of common words, each six times, then
+  stroke crack [get [<slot>]]              crack assist per pair of one finger's keys (TK PW HR FR PB LG TS DZ AO EU num)
+  stroke crack set all|PAIR[,PAIR] PERCENT|off   in the steno slot (RAM): a short key counts past PERCENT of its actuation
+                                           while its partner is pressed; 30..=90; not used with depth strokes
+  stroke practice [--crack] [--rounds N] [--dict DIR]   the tuning session (--crack: only the rounds of one finger on two keys): your own outlines of common words, each six times, then
                                            in turn and in runs; the board is dry meanwhile; every key's thresholds are fitted
                                            to how it moved and applied in RAM between rounds; saving asks first. Recording in
                                            ~/.cache/lykboard/practice (owner only, no text)
@@ -121,6 +135,46 @@ pub fn parse(words: &[&str], flags: &[(&str, &str)]) -> Result<StrokeCmd, String
             slot: parse_slot(s)?,
             edit: Box::new(parse_edit(flags)?),
         }),
+        ["crack"] | ["crack", "get"] if flags.is_empty() => {
+            Ok(StrokeCmd::Crack { slot: STENO_SLOT })
+        }
+        ["crack", "get", s] if flags.is_empty() => Ok(StrokeCmd::Crack {
+            slot: parse_slot(s)?,
+        }),
+        ["crack", "set", names, percent] if flags.is_empty() => {
+            let pairs = if *names == "all" {
+                (0..PAIRS).collect()
+            } else {
+                names
+                    .split(',')
+                    .map(|n| {
+                        NAMES
+                            .iter()
+                            .position(|x| x.eq_ignore_ascii_case(n))
+                            .ok_or_else(|| {
+                                format!("crack: {n:?} is not all or one of {}", NAMES.join(", "))
+                            })
+                    })
+                    .collect::<Result<_, _>>()?
+            };
+            let percent = if *percent == "off" {
+                0
+            } else {
+                percent
+                    .parse()
+                    .ok()
+                    .filter(|&p| crack::valid(p))
+                    .ok_or_else(|| {
+                        format!("crack: off, or {MIN_PERCENT}..={MAX_PERCENT} percent")
+                    })?
+            };
+            Ok(StrokeCmd::CrackSet {
+                slot: STENO_SLOT,
+                pairs,
+                percent,
+            })
+        }
+        ["crack", ..] => Err("stroke crack: get [SLOT] | set all|PAIR[,PAIR] PERCENT|off".into()),
         ["plover", "get"] if flags.is_empty() => Ok(StrokeCmd::PloverGet),
         ["plover", "set", m] if flags.is_empty() => Ok(StrokeCmd::PloverSet {
             mode: PloverMode::parse(m)
@@ -328,6 +382,48 @@ pub fn plover_text(c: &DepthStrokeCfg, json: bool) -> String {
     )
 }
 
+/// `stroke crack`: every pair of one finger's keys and its level.
+pub fn crack_cfg_text(slot: u8, c: &DepthStrokeCfg, json: bool) -> String {
+    if json {
+        let pairs: Vec<String> = NAMES
+            .iter()
+            .zip(c.crack)
+            .map(|(n, l)| format!("{}:{l}", json_str(n)))
+            .collect();
+        return format!(
+            "{{\"ok\":true,\"slot\":{slot},\"crack\":{{{}}}}}\n",
+            pairs.join(",")
+        );
+    }
+    let mut out = format!(
+        "slot {slot} ({}): crack assist (a key pressed short beside its partner counts past this share of its actuation){}\n",
+        slot_name(slot),
+        if c.enabled {
+            "; not used while depth strokes are on"
+        } else {
+            ""
+        }
+    );
+    for (i, n) in NAMES.iter().enumerate() {
+        let keys = KEYS
+            .iter()
+            .find(|k| k.0 == i)
+            .map_or_else(String::new, |k| {
+                if *n == "num" {
+                    "number bar + top row".to_owned()
+                } else {
+                    format!("{} + {}", k.1, k.2)
+                }
+            });
+        let level = match c.crack[i] {
+            0 => "off".to_owned(),
+            p => format!("{p} %"),
+        };
+        out.push_str(&format!("  {n:<4} {level:<5}  {keys}\n"));
+    }
+    out
+}
+
 fn cfg_json(slot: u8, c: &DepthStrokeCfg) -> String {
     format!(
         "{{\"ok\":true,\"slot\":{slot},\"enabled\":{},\"plover\":{},\"note\":{}}}\n",
@@ -388,6 +484,34 @@ pub fn run(link: &dyn Link, cmd: &StrokeCmd, json: bool) -> Result<String, Strin
                     slot_name(*slot)
                 )
             })
+        }
+        StrokeCmd::Crack { slot } => {
+            let c = read_cfg(link, *slot)?;
+            Ok(crack_cfg_text(*slot, &c, json))
+        }
+        StrokeCmd::CrackSet {
+            slot,
+            pairs,
+            percent,
+        } => {
+            let mut c = read_cfg(link, *slot)?;
+            for &p in pairs {
+                c.crack[p] = *percent;
+            }
+            c.validate().map_err(str::to_owned)?;
+            ack(
+                link,
+                Request::SetStroke {
+                    slot: *slot,
+                    cfg: c,
+                    reset: false,
+                },
+            )?;
+            let mut out = crack_cfg_text(*slot, &c, json);
+            if !json {
+                out.push_str("(RAM only; `profile save` keeps it)\n");
+            }
+            Ok(out)
         }
         StrokeCmd::PloverGet => {
             let c = read_cfg(link, STENO_SLOT)?;

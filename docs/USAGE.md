@@ -420,10 +420,27 @@ the recording and put back if it makes more errors; depth strokes are replayed t
 better. The changes go to the steno slot in RAM, with the reason, and the next round runs on them. At the end you get
 the accuracy of each round, how the keys moved (depths, speeds, chord spreads), a question before anything is saved to
 flash, and the lines keymux's `config.ron` needs so its settings sync keeps them (the tool never edits that file).
-`--rounds N` goes through the rounds N times.
+`--rounds N` goes through the rounds N times; `--crack` runs only the two rounds of one finger on two keys (below).
 
 The recording (depths and key states only, no text) is kept in `~/.cache/lykboard/practice/<time>/`, readable by you
 only; `lykboard-calib stroke practice-report DIR` reads one again and writes nothing to the board.
+
+### Keys pressed on the crack: crack assist
+
+One finger on two keys (`T`+`K`, `P`+`W`, `-T`+`-S`, the thumbs' `AO` and `EU`, the number bar over the top row) splits
+its force, so one of the two often stops short of its actuation. With crack assist on for a pair, a short key counts
+when its partner is pressed, it is past the pair's level (a percentage of its own actuation) and both landed within
+50 ms. Never a key of another finger; off by default. `S`, `*` and `+` need none (either key is enough).
+
+```sh
+lykboard-calib stroke practice --crack     # only the two crack rounds, fits each pair's level, asks before saving
+lykboard-calib stroke crack                # the levels (pairs TK PW HR FR PB LG TS DZ AO EU num)
+lykboard-calib stroke crack set TS 60      # or: all 60, TS,FR off (RAM; `profile save steno` keeps it)
+```
+
+The practice fit turns a pair on only when a key stopped short and the replay has fewer errors with it; a level stays
+above what comes along when the partner is pressed alone. In `config.ron`: `stroke: ( crack: ( TS: 60 ) )`. Not used
+while depth strokes are on. Needs firmware that has it; nothing here has been tried on a board yet.
 
 ### Depth strokes (optional, off)
 

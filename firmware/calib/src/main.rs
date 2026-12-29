@@ -48,6 +48,7 @@
 
 mod brain;
 mod config;
+mod crackfit;
 mod dictsync;
 mod kc;
 mod keymaps;
@@ -134,6 +135,8 @@ enum Command {
     Practice {
         dict: Option<String>,
         cycles: usize,
+        /// Only the rounds of one finger on two keys.
+        crack: bool,
     },
     /// `stroke practice-report DIR`.
     PracticeReport {
@@ -202,22 +205,27 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     if args.first().map(String::as_str) == Some("stroke") {
         match args.get(1).map(String::as_str) {
             Some("practice") => {
-                let (mut dict, mut cycles) = (None, 1usize);
+                let (mut dict, mut cycles, mut crack) = (None, 1usize, false);
                 let mut it = args[2..].iter();
                 while let Some(a) = it.next() {
                     match a.as_str() {
+                        "--crack" => crack = true,
                         "--dict" => dict = Some(it.next().ok_or("--dict needs a folder")?.clone()),
                         "--rounds" => {
                             cycles = it
                                 .next()
                                 .and_then(|v| v.parse().ok())
                                 .filter(|&v| (1..=10).contains(&v))
-                                .ok_or("--rounds needs 1 to 10 (times through the five rounds)")?;
+                                .ok_or("--rounds needs 1 to 10 (times through the rounds)")?;
                         }
                         other => return Err(format!("stroke practice: unknown option {other}")),
                     }
                 }
-                return Ok(Command::Practice { dict, cycles });
+                return Ok(Command::Practice {
+                    dict,
+                    cycles,
+                    crack,
+                });
             }
             Some("practice-report") => {
                 return match &args[2..] {
@@ -1730,7 +1738,11 @@ fn run(cmd_: Command) -> Result<(), String> {
     }
     let b = Board::open()?;
     match cmd_ {
-        Command::Practice { dict, cycles } => practice_session(&b, dict, cycles)?,
+        Command::Practice {
+            dict,
+            cycles,
+            crack,
+        } => practice_session(&b, dict, cycles, crack)?,
         Command::PracticeReport { .. } => unreachable!(),
         Command::Info => print!("{}", format_info(&b.info()?)),
         Command::Learn => print!("{}", format_learn(&b.learn()?)),
@@ -2133,8 +2145,18 @@ fn stream(b: &Board, every: u16, seconds: f32, csv: bool) -> Result<(), String> 
 /// `stroke practice`: the tuning session (`practice`). The board is dry while it runs; settings change in RAM between
 /// rounds; saving asks first.
 #[allow(clippy::too_many_lines)]
-fn practice_session(b: &Board, dict: Option<String>, cycles: usize) -> Result<(), String> {
+fn practice_session(
+    b: &Board,
+    dict: Option<String>,
+    cycles: usize,
+    crack_only: bool,
+) -> Result<(), String> {
     use practice as pr;
+    let order: &[pr::Round] = if crack_only {
+        &pr::CRACK_ROUNDS
+    } else {
+        &pr::ROUNDS
+    };
     use std::sync::mpsc;
     use steno_common::stream::{Frame as StreamFrame, STREAM_REPORT_LEN};
     let home = std::env::var_os("HOME")
@@ -2208,13 +2230,17 @@ fn practice_session(b: &Board, dict: Option<String>, cycles: usize) -> Result<()
          Enter alone skips a prompt, q then Enter ends the session. Esc x5 on the board also ends dry.\n\
          Settings change on the board in RAM between rounds; nothing is saved unless you say so at the end.\n\
          Recording (depths and key states only, owner-only): {}",
-        pr::ROUNDS.len() * cycles,
+        order.len() * cycles,
         if words.is_empty() {
             " (no dictionaries found)"
         } else {
             " of your own outlines"
         },
-        2 * cycles + 2,
+        if crack_only {
+            2 * cycles
+        } else {
+            3 * cycles + 2
+        },
         session.display()
     );
     let mut frames: Vec<pr::Frame> = Vec::new();
@@ -2231,7 +2257,7 @@ fn practice_session(b: &Board, dict: Option<String>, cycles: usize) -> Result<()
     let result = (|| -> Result<(), String> {
         let mut n = 0;
         for _ in 0..cycles {
-            for round in pr::ROUNDS {
+            for &round in order {
                 n += 1;
                 let prompts = pr::round_prompts(round, &words, &mut rng);
                 if prompts.is_empty() {
@@ -2243,6 +2269,7 @@ fn practice_session(b: &Board, dict: Option<String>, cycles: usize) -> Result<()
                     print!("  {:>2}/{}  {}   ", i + 1, prompts.len(), p.shown);
                     let _ = std::io::stdout().flush();
                     live.next();
+                    live.set_assist(&params, &cfg.crack);
                     let (shown, mut hinted) = (Instant::now(), false);
                     loop {
                         if !hinted && !live.armed() && shown.elapsed() >= Duration::from_secs(1) {
@@ -2337,8 +2364,10 @@ fn practice_session(b: &Board, dict: Option<String>, cycles: usize) -> Result<()
                 }
                 let rule = if cfg.enabled {
                     pr::Rule::Depth(&cfg, &refs)
-                } else {
+                } else if steno_common::crack::is_off(&cfg.crack) {
                     pr::Rule::Board
+                } else {
+                    pr::Rule::Assist(&params, &cfg.crack)
                 };
                 let t = pr::score(rule, &frames, &attempts[first..]);
                 println!("round {n} on the board's settings as they were:");
@@ -2349,7 +2378,7 @@ fn practice_session(b: &Board, dict: Option<String>, cycles: usize) -> Result<()
                 println!("fitting on everything so far...");
                 let f = pr::fit(&frames, &attempts, &params, &cfg, &refs);
                 print!("{}", pr::fit_text(&f));
-                if !f.changed.is_empty() || f.depth != cfg.enabled {
+                if !f.changed.is_empty() || f.depth != cfg.enabled || f.crack != cfg.crack {
                     cfg = pr::apply(b, &f, &cfg)?;
                     params.clone_from(&f.params);
                     println!("applied to the board's steno slot (RAM only)");
@@ -2379,19 +2408,28 @@ fn practice_session(b: &Board, dict: Option<String>, cycles: usize) -> Result<()
         let now_rule = if cfg.enabled {
             practice::Rule::Depth(&cfg, &refs)
         } else {
-            practice::Rule::Fixed(&params)
+            practice::fixed(&params, &cfg.crack)
         };
         println!("The whole recording replayed:");
         print!(
             "{}",
             pr::tally_text(
                 "settings at the start",
-                &pr::score(pr::Rule::Fixed(&start_params), &frames, &attempts)
+                &pr::score(
+                    pr::fixed(&start_params, &start_cfg.crack),
+                    &frames,
+                    &attempts
+                )
             )
         );
         print!(
             "{}",
             pr::tally_text("settings now", &pr::score(now_rule, &frames, &attempts))
+        );
+        println!("The keys of one finger:");
+        print!(
+            "{}",
+            crackfit::crack_text(&crackfit::pair_motion(&frames, &attempts, &params))
         );
         println!("How the keys moved:");
         print!(
@@ -2402,7 +2440,7 @@ fn practice_session(b: &Board, dict: Option<String>, cycles: usize) -> Result<()
     let changed: Vec<usize> = (0..NUM_KEYS)
         .filter(|&k| params[k] != start_params[k])
         .collect();
-    if changed.is_empty() && cfg.enabled == start_cfg.enabled {
+    if changed.is_empty() && cfg.enabled == start_cfg.enabled && cfg.crack == start_cfg.crack {
         println!("Nothing changed on the board.");
         return Ok(());
     }

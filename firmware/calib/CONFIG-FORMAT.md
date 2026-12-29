@@ -54,7 +54,7 @@ is a keymux field, below).
             socd: [ (a: R3C2, b: R3C4, mode: Neutral, hysteresis: 0), ... ],   // 8 pairs, in order
             wasd: (mode: Digital, w: R3C3, a: R4C2, s: R4C3, d: R4C4, tap_scans: 64),
             binds: [ Some((key: R3C3, depth: 500, usage: KC_A, mute: false, when: Down)), None, ... ],  // 12
-            stroke: ( enabled: false, plover: Off, reach: { R4C2: 80, ... } ),
+            stroke: ( enabled: false, plover: Off, reach: { R4C2: 80, ... } ),  // crack: ( TS: 60 ) when crack assist is on
         ),
     },
     leds: ( enabled: true, brightness: 160, mode: Reactive, idle_minutes: 10, sync: Gapped, cap_ma: 120, base_curve: "50:40", effect_curve: "50:100",

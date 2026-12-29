@@ -26,6 +26,9 @@
 //! does not put the old values back (it never edits that file). The engine's two universal constants
 //! (`depthstroke::Tuning`) are fixed in the firmware: the measured chord spreads are shown, not applied.
 //!
+//! Keys one finger presses on the crack (`crackfit`): two rounds of them (words that have such a pair, then the pairs
+//! themselves), which `--crack` runs alone, and the fit of each pair's crack assist level.
+//!
 //! Privacy: the prompts are dictionary outlines; the recording (depths, key states, the prompts' strokes as key bits,
 //! no words) stays in `~/.cache/lykboard/practice/`, readable by the owner only, and every report is counts and depths.
 //! `stroke practice-report DIR` reads a recording again (nothing is written to the board).
@@ -37,12 +40,14 @@
     clippy::format_push_string
 )]
 
+use crate::crackfit::{self, crack_text, fit_crack, levels_list, pair_motion};
 use crate::profiles::{Link, ack, read_keys};
 use crate::stroke::{Counts, align, read_cfg, read_refs, write_reach};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use steno_common::keytable::{KEY_IDS, NUM_KEYS};
+use steno_common::crack::{self, KEYS as CRACK_KEYS, Levels, NAMES, PAIRS};
+use steno_common::keytable::{KEY_IDS, NUM_KEYS, key_index};
 use steno_common::profile::{KeyParams, field};
 use steno_common::protocol::{Request, Target};
 use steno_common::refs::Refs;
@@ -50,6 +55,7 @@ use steno_common::rt::Scaler;
 use steno_common::strokecfg::{DepthStrokeCfg, MAX_REACH, MIN_REACH};
 use steno_engine::layout::Layout;
 use steno_hands::capture::{Capture, StenoMap};
+use steno_hands::crack::Crack;
 use steno_hands::depthstroke::DepthStroke;
 
 /// The steno slot.
@@ -262,6 +268,10 @@ pub enum Round {
     Words,
     /// More words, each six times: together the two rounds have every key.
     MoreWords,
+    /// Words with two keys of one finger, each six times.
+    CrackWords,
+    /// Just the two keys of one finger, each pair six times.
+    CrackChords,
     /// Two words in turn, three times.
     Pairs,
     /// Four words one after the other.
@@ -271,19 +281,26 @@ pub enum Round {
 }
 
 /// The rounds of one session, in order.
-pub const ROUNDS: [Round; 5] = [
+pub const ROUNDS: [Round; 7] = [
     Round::Words,
     Round::MoreWords,
+    Round::CrackWords,
+    Round::CrackChords,
     Round::Pairs,
     Round::Phrases,
     Round::Sentence,
 ];
+
+/// The rounds of `--crack`.
+pub const CRACK_ROUNDS: [Round; 2] = [Round::CrackWords, Round::CrackChords];
 
 impl Round {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Words => "words, each six times in a row",
             Self::MoreWords => "more words, each six times in a row",
+            Self::CrackWords => "words on the crack (one finger for two keys), each six times",
+            Self::CrackChords => "one finger on two keys, each pair six times",
             Self::Pairs => "two words in turn",
             Self::Phrases => "four words in a row",
             Self::Sentence => "eight words in a row (the check)",
@@ -346,6 +363,30 @@ pub fn coverage_text(words: &[(String, u32)]) -> String {
     )
 }
 
+/// The stroke bits of a pair's two keys (the number bar: over `T`).
+fn pair_bits(pair: usize) -> [u32; 2] {
+    let map = StenoMap::LYK;
+    let of = |id: &str| key_index(id).map_or(0, |k| map.bits(k));
+    let mut keys = CRACK_KEYS.iter().filter(|k| k.0 == pair);
+    let (first, second) = (keys.next(), keys.next());
+    second.or(first).map_or([0; 2], |&(_, a, b)| [of(a), of(b)])
+}
+
+/// For every pair of one finger's keys the most common word whose outline has both, each word once.
+pub fn crack_words(words: &[(String, u32)]) -> Vec<(String, u32)> {
+    let mut out: Vec<(String, u32)> = Vec::new();
+    for pair in 0..PAIRS {
+        let [a, b] = pair_bits(pair);
+        if let Some(w) = words
+            .iter()
+            .find(|w| w.1 & a != 0 && w.1 & b != 0 && !out.contains(w))
+        {
+            out.push(w.clone());
+        }
+    }
+    out
+}
+
 fn word_shown(w: &str, b: u32) -> String {
     format!("{w} {}", notation(b))
 }
@@ -371,6 +412,29 @@ pub fn round_prompts(round: Round, words: &[(String, u32)], rng: &mut Rng) -> Ve
     };
     let mut out = Vec::new();
     match round {
+        Round::CrackWords => {
+            let mut picks = crack_words(words);
+            rng.shuffle(&mut picks);
+            for (w, b) in picks {
+                out.push(Prompt {
+                    kind: Kind::Repeat,
+                    shown: format!("{}   x{REPS}", word_shown(&w, b)),
+                    strokes: vec![b; REPS],
+                });
+            }
+        }
+        Round::CrackChords => {
+            let mut picks: Vec<usize> = (0..PAIRS).collect();
+            rng.shuffle(&mut picks);
+            for pair in picks {
+                let [a, b] = pair_bits(pair);
+                out.push(Prompt {
+                    kind: Kind::Repeat,
+                    shown: format!("{}   x{REPS}", notation(a | b)),
+                    strokes: vec![a | b; REPS],
+                });
+            }
+        }
         Round::Words | Round::MoreWords => {
             let half = if round == Round::Words {
                 &drill[..drill.len().min(DRILL_WORDS)]
@@ -426,6 +490,8 @@ pub enum Rule<'a> {
     Board,
     /// Fixed actuation / release per key, "all keys up" ends a stroke (the steno slot without depth strokes).
     Fixed(&'a [KeyParams]),
+    /// [`Self::Fixed`] with crack assist at these levels.
+    Assist(&'a [KeyParams], &'a Levels),
     /// The depth-stroke engine.
     Depth(&'a DepthStrokeCfg, &'a Refs),
 }
@@ -444,6 +510,78 @@ fn steno_keys() -> Vec<usize> {
 
 fn scalers(params: &[KeyParams]) -> Vec<Scaler> {
     params.iter().map(|p| Scaler::new(&p.to_rt())).collect()
+}
+
+/// Fixed thresholds (and crack assist) on the recorded depths: every key edge, in order.
+struct Fingers {
+    cfg: Vec<steno_common::rt::RtConfig>,
+    sc: Vec<Scaler>,
+    levels: Levels,
+    crack: Crack,
+    real: [bool; NUM_KEYS],
+    actuation: [u16; NUM_KEYS],
+}
+
+impl Fingers {
+    fn new(params: &[KeyParams], levels: &Levels) -> Self {
+        Self {
+            cfg: params.iter().map(KeyParams::to_rt).collect(),
+            sc: scalers(params),
+            levels: *levels,
+            crack: Crack::new(),
+            real: [false; NUM_KEYS],
+            actuation: core::array::from_fn(|k| params[k].actuation),
+        }
+    }
+
+    /// The keys down after this frame.
+    fn step(&mut self, f: &Frame, keys: &[usize]) -> [bool; NUM_KEYS] {
+        let mut depth = [0u16; NUM_KEYS];
+        for &k in keys {
+            depth[k] = self.sc[k].apply(f.depth[k]);
+            self.real[k] = if self.real[k] {
+                depth[k] > self.cfg[k].reset_point()
+            } else {
+                depth[k] >= self.cfg[k].actuation
+            };
+        }
+        self.crack.step(
+            &self.levels,
+            &self.real,
+            &depth,
+            &self.actuation,
+            (f.t / 1000) as u32,
+        )
+    }
+}
+
+fn make_fixed(
+    params: &[KeyParams],
+    levels: &Levels,
+    frames: &[Frame],
+    keys: &[usize],
+    edge: &mut dyn FnMut(u64, usize, bool),
+) {
+    let mut fingers = Fingers::new(params, levels);
+    let mut was = [false; NUM_KEYS];
+    for f in frames {
+        let now = fingers.step(f, keys);
+        for &k in keys {
+            if now[k] != was[k] {
+                was[k] = now[k];
+                edge(f.t, k, now[k]);
+            }
+        }
+    }
+}
+
+/// The rule of the fixed thresholds: with crack assist when any pair has it.
+pub const fn fixed<'a>(params: &'a [KeyParams], levels: &'a Levels) -> Rule<'a> {
+    if crack::is_off(levels) {
+        Rule::Fixed(params)
+    } else {
+        Rule::Assist(params, levels)
+    }
 }
 
 /// The strokes `rule` makes from `frames` (one window: the capture starts with every key up).
@@ -475,22 +613,14 @@ pub fn make(rule: Rule<'_>, frames: &[Frame]) -> Made {
             }
         }
         Rule::Fixed(params) => {
-            let cfg: Vec<_> = params.iter().map(KeyParams::to_rt).collect();
-            let sc = scalers(params);
-            for f in frames {
-                for &k in &keys {
-                    let d = sc[k].apply(f.depth[k]);
-                    let now = if was[k] {
-                        d > cfg[k].reset_point()
-                    } else {
-                        d >= cfg[k].actuation
-                    };
-                    if now != was[k] {
-                        was[k] = now;
-                        apply(&mut out, &mut cap, f.t, k, now);
-                    }
-                }
-            }
+            make_fixed(params, &crack::OFF, frames, &keys, &mut |t, k, d| {
+                apply(&mut out, &mut cap, t, k, d);
+            });
+        }
+        Rule::Assist(params, levels) => {
+            make_fixed(params, levels, frames, &keys, &mut |t, k, d| {
+                apply(&mut out, &mut cap, t, k, d);
+            });
         }
         Rule::Depth(cfg, refs) => {
             let mut cfg = *cfg;
@@ -558,7 +688,7 @@ impl Tally {
 }
 
 /// The frames of an attempt's window.
-fn window<'f>(frames: &'f [Frame], a: &Attempt) -> &'f [Frame] {
+pub fn window<'f>(frames: &'f [Frame], a: &Attempt) -> &'f [Frame] {
     let lo = frames.partition_point(|f| f.t < a.t0);
     let hi = frames.partition_point(|f| f.t <= a.t1);
     &frames[lo..hi.max(lo)]
@@ -693,7 +823,7 @@ pub struct Motion {
 }
 
 /// A press starts past this (thousandths of travel, before the dead zones) and ends below half of it.
-const SEG: u16 = 150;
+pub const SEG: u16 = 150;
 
 /// The presses of one key in `w`: (first, last) frame index of each. A press ends when the key comes back below
 /// `SEG / 2` or below 40 % of its deepest point (let go and pressed again without coming all the way up is two).
@@ -926,13 +1056,16 @@ pub struct Fit {
     pub fixed_after: usize,
     pub depth_errors: usize,
     pub meant: usize,
+    /// Crack assist: the levels to run (`fixed_after` is with them) and why, per pair.
+    pub crack: Levels,
+    pub crack_verdicts: Vec<(usize, Verdict)>,
 }
 
 const fn round10(v: u16) -> u16 {
     v / 10 * 10
 }
 
-fn errors_on(rule: Rule<'_>, frames: &[Frame], attempts: &[Attempt]) -> usize {
+pub fn errors_on(rule: Rule<'_>, frames: &[Frame], attempts: &[Attempt]) -> usize {
     score(rule, frames, attempts).errors()
 }
 
@@ -1019,7 +1152,7 @@ pub fn fit(
     refs: &Refs,
 ) -> Fit {
     let keys = steno_keys();
-    let before = errors_on(Rule::Fixed(params), frames, attempts);
+    let before = errors_on(fixed(params, &cfg.crack), frames, attempts);
     let meant = attempts.iter().map(|a| a.meant.len()).sum();
     let m = motion(frames, attempts, params);
     let mut new = params.to_vec();
@@ -1066,8 +1199,8 @@ pub fn fit(
         let mut old = new.clone();
         old[k] = params[k];
         let (e_new, e_old) = (
-            errors_on(Rule::Fixed(&new), frames, &involved),
-            errors_on(Rule::Fixed(&old), frames, &involved),
+            errors_on(fixed(&new, &cfg.crack), frames, &involved),
+            errors_on(fixed(&old, &cfg.crack), frames, &involved),
         );
         let text = format!(
             "{} -> {} / {} -> {}: {w}; errors where it took part {e_old} -> {e_new}",
@@ -1080,8 +1213,7 @@ pub fn fit(
             verdicts.push((k, Verdict::Changed(text)));
         }
     }
-    let mut fixed_after = errors_on(Rule::Fixed(&new), frames, attempts);
-    if fixed_after > before {
+    if errors_on(fixed(&new, &cfg.crack), frames, attempts) > before {
         // together they do worse: nothing changes
         for v in &mut verdicts {
             if let (_, Verdict::Changed(t)) = v {
@@ -1089,7 +1221,6 @@ pub fn fit(
             }
         }
         new = params.to_vec();
-        fixed_after = before;
     }
     verdicts.sort_by_key(|v| v.0);
     let changed: Vec<usize> = keys
@@ -1097,6 +1228,15 @@ pub fn fit(
         .copied()
         .filter(|&k| new[k] != params[k])
         .collect();
+    // Then the pairs of one finger, on the thresholds as they are now
+    let cf = fit_crack(
+        frames,
+        attempts,
+        &new,
+        &cfg.crack,
+        &motion(frames, attempts, &new),
+    );
+    let fixed_after = errors_on(fixed(&new, &cf.levels), frames, attempts);
     // The depth-stroke engine, with the reach of these presses where there are enough of them
     let cap: Vec<crate::stroke::CapFrame> = frames
         .iter()
@@ -1140,6 +1280,8 @@ pub fn fit(
         fixed_after,
         depth_errors,
         meant,
+        crack: cf.levels,
+        crack_verdicts: cf.verdicts,
     }
 }
 
@@ -1287,6 +1429,15 @@ pub fn fit_text(f: &Fit) -> String {
         }
         s.push_str(&format!("  {:<6} {tag} {text}\n", KEY_IDS[*k]));
     }
+    for (pair, v) in &f.crack_verdicts {
+        let (tag, text) = match v {
+            Verdict::Changed(t) => ("changed ", t),
+            Verdict::Reverted(t) => ("off     ", t),
+            Verdict::Unsafe(t) => ("UNSAFE  ", t),
+            Verdict::Kept(t) => ("kept    ", t),
+        };
+        s.push_str(&format!("  crack {:<4} {tag} {text}\n", NAMES[*pair]));
+    }
     s
 }
 
@@ -1320,6 +1471,12 @@ pub fn config_ron_text(params: &[KeyParams], changed: &[usize], cfg: &DepthStrok
         "  in stroke: ( ... ): enabled: {},\n",
         cfg.enabled
     ));
+    if !crack::is_off(&cfg.crack) {
+        s.push_str(&format!(
+            "  and in stroke: ( ... ): crack: ( {} ),\n",
+            levels_list(&cfg.crack)
+        ));
+    }
     if cfg.enabled {
         s.push_str("  and its reach: {\n");
         for k in steno_keys() {
@@ -1393,7 +1550,11 @@ pub fn save(
             m.join(",")
         );
     }
-    let mut par = format!("depth\t{}\n", u8::from(cfg.enabled));
+    let mut par = format!("depth\t{}\ncrack", u8::from(cfg.enabled));
+    for l in cfg.crack {
+        let _ = write!(par, "\t{l}");
+    }
+    par.push('\n');
     for (k, p) in params.iter().enumerate() {
         let _ = writeln!(
             par,
@@ -1485,12 +1646,25 @@ pub fn load(dir: &Path) -> Result<Recording, String> {
     Ok((frames, attempts, params, depth))
 }
 
+/// The crack assist levels the recording was made with (all off for one from before them).
+pub fn load_crack(dir: &Path) -> Levels {
+    let mut levels = crack::OFF;
+    let text = std::fs::read_to_string(dir.join("params.tsv")).unwrap_or_default();
+    if let Some(line) = text.lines().find(|l| l.starts_with("crack\t")) {
+        for (l, v) in levels.iter_mut().zip(line.split('\t').skip(1)) {
+            *l = v.parse().ok().filter(|&v| crack::valid(v)).unwrap_or(0);
+        }
+    }
+    levels
+}
+
 /// `stroke practice-report DIR`: the recording on the settings it was made with, per key, the kinematics and what a
 /// fit would change. Nothing is written to the board.
 pub fn report(dir: &Path, cfg: &DepthStrokeCfg, refs: &Refs) -> Result<String, String> {
     let (frames, attempts, params, depth_on) = load(dir)?;
     let mut cfg = *cfg;
     cfg.enabled = depth_on;
+    cfg.crack = load_crack(dir);
     let mut s = format!(
         "recording {}: {} prompts, {} strokes meant, {:.0} s\n",
         dir.display(),
@@ -1504,7 +1678,15 @@ pub fn report(dir: &Path, cfg: &DepthStrokeCfg, refs: &Refs) -> Result<String, S
     ));
     s.push_str(&tally_text(
         "its thresholds (replayed)",
-        &score(Rule::Fixed(&params), &frames, &attempts),
+        &score(fixed(&params, &cfg.crack), &frames, &attempts),
+    ));
+    s.push_str(&tally_text(
+        "with crack assist, all pairs",
+        &score(
+            Rule::Assist(&params, &[crackfit::DEFAULT_PERCENT; PAIRS]),
+            &frames,
+            &attempts,
+        ),
     ));
     s.push_str(&tally_text(
         "depth strokes (replayed)",
@@ -1517,6 +1699,8 @@ pub fn report(dir: &Path, cfg: &DepthStrokeCfg, refs: &Refs) -> Result<String, S
     ));
     s.push_str("how the keys moved:\n");
     s.push_str(&motion_text(&motion(&frames, &attempts, &params)));
+    s.push_str("the keys of one finger:\n");
+    s.push_str(&crack_text(&pair_motion(&frames, &attempts, &params)));
     s.push_str(&fit_text(&fit(&frames, &attempts, &params, &cfg, refs)));
     Ok(s)
 }
@@ -1569,6 +1753,22 @@ pub fn apply(link: &dyn Link, f: &Fit, cfg: &DepthStrokeCfg) -> Result<DepthStro
             },
         )?;
     }
+    if c.crack != f.crack {
+        let mut with = c;
+        with.crack = f.crack;
+        with.validate().map_err(str::to_owned)?;
+        match ack(
+            link,
+            Request::SetStroke {
+                slot: SLOT,
+                cfg: with,
+                reset: false,
+            },
+        ) {
+            Ok(_) => c = with,
+            Err(e) => println!("crack assist not set (the board's firmware has none yet?): {e}"),
+        }
+    }
     Ok(c)
 }
 
@@ -1600,6 +1800,8 @@ pub struct Live {
     keys: Vec<usize>,
     cap: Capture,
     ds: DepthStroke,
+    /// Crack assist as the board runs it (the board's key engine does not show it)
+    fingers: Option<Fingers>,
     was: [bool; NUM_KEYS],
     pub strokes: Vec<u32>,
     pub started: Option<u64>,
@@ -1631,6 +1833,7 @@ impl Live {
             keys: steno_keys(),
             cap: Capture::new(StenoMap::LYK),
             ds: DepthStroke::new(),
+            fingers: None,
             was: [false; NUM_KEYS],
             strokes: Vec::new(),
             started: None,
@@ -1648,6 +1851,11 @@ impl Live {
         self.shown_at = None;
     }
 
+    /// The board's thresholds and crack assist levels from now on (nothing changes with every level off).
+    pub fn set_assist(&mut self, params: &[KeyParams], levels: &Levels) {
+        self.fingers = (!crack::is_off(levels)).then(|| Fingers::new(params, levels));
+    }
+
     /// Whether the prompt counts yet (every key was up long enough).
     pub const fn armed(&self) -> bool {
         self.armed
@@ -1663,7 +1871,10 @@ impl Live {
         let shown = *self.shown_at.get_or_insert(f.t);
         let virt: [bool; NUM_KEYS] = match depth {
             Some((cfg, refs)) => *self.ds.step(cfg, refs, &self.map, &f.depth, f.t as u32),
-            None => core::array::from_fn(|k| f.is_down(k)),
+            None => match &mut self.fingers {
+                Some(fingers) => fingers.step(f, &self.keys),
+                None => core::array::from_fn(|k| f.is_down(k)),
+            },
         };
         let any_down = self.keys.iter().any(|&k| virt[k]);
         let touched = any_down || self.keys.iter().any(|&k| f.depth[k] >= SEG);
@@ -1718,6 +1929,7 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crackfit::{crack_text, fit_crack, pair_motion};
     use steno_common::keytable::key_index;
     use steno_common::refs::DEFAULT_REFS;
 
@@ -2139,6 +2351,103 @@ mod tests {
         let text = report(&dir, &DepthStrokeCfg::OFF, &DEFAULT_REFS).unwrap();
         assert!(text.contains("1 of 1 strokes exact"), "{text}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `n` crack presses of P (R3C4, to 950) with W (R4C4, to `weak`), then `n` of each alone.
+    fn crack_drill(n: u64, weak: u16) -> (Vec<Press>, Vec<Attempt>) {
+        let (mut presses, mut att) = (Vec::new(), Vec::new());
+        let mut at = |i: u64, keys: Vec<(&'static [&'static str], u64, u16)>, meant: &str| {
+            let t = 100 + i * 300;
+            for (k, lag, peak) in keys {
+                presses.push((k, t + lag, 60, peak));
+            }
+            att.push(attempt(Kind::Repeat, t - 50, t + 250, &[meant]));
+        };
+        for i in 0..n {
+            at(i, vec![(&["R3C4"], 0, 950), (&["R4C4"], 12, weak)], "PW");
+            at(n + i, vec![(&["R3C4"], 0, 950)], "P");
+            at(2 * n + i, vec![(&["R4C4"], 0, 950)], "W");
+        }
+        (presses, att)
+    }
+
+    #[test]
+    fn a_short_key_on_the_crack_turns_that_pairs_assist_on() {
+        let p = steno(600, 400);
+        // W goes to 45 % on the crack; its thresholds are left alone (it is pressed 8 times in 16 as deep as that)
+        let (presses, att) = crack_drill(8, 450);
+        let frames = synth(&presses, 100 + 24 * 300 + 300, &p);
+        let pairs = pair_motion(&frames, &att, &p);
+        assert_eq!((pairs[1].crack.len(), pairs[1].short.len()), (8, 8));
+        assert_eq!((pairs[1].alone[0].len(), pairs[1].alone[1].len()), (8, 8));
+        assert!(pairs[1].partner.iter().all(|&d| d == 0));
+        assert!(crack_text(&pairs).contains("PW"));
+        assert_eq!(score(Rule::Fixed(&p), &frames, &att).all.dropped_keys, 8);
+        let motion = motion(&frames, &att, &p);
+        let cf = fit_crack(&frames, &att, &p, &crack::OFF, &motion);
+        assert!(cf.levels[1] >= 40 && cf.levels[1] <= 60, "{cf:?}");
+        assert!(cf.levels.iter().enumerate().all(|(i, &l)| i == 1 || l == 0));
+        let t = score(Rule::Assist(&p, &cf.levels), &frames, &att);
+        assert_eq!((t.all.exact, t.errors()), (24, 0), "{t:?}");
+        // the live follower sees what the board would make with it
+        let mut live = Live::new();
+        live.set_assist(&p, &cf.levels);
+        let one = synth(&presses[..2], 600, &p);
+        for f in &one {
+            if let Step::Done(..) = live.step(f, 1, None) {
+                break;
+            }
+        }
+        assert_eq!(live.strokes, vec![bits("PW")]);
+    }
+
+    #[test]
+    fn a_pair_never_short_or_one_that_comes_along_stays_off() {
+        let p = steno(600, 400);
+        let (presses, att) = crack_drill(8, 950);
+        let frames = synth(&presses, 100 + 24 * 300 + 300, &p);
+        let m = motion(&frames, &att, &p);
+        let cf = fit_crack(&frames, &att, &p, &crack::OFF, &m);
+        assert!(crack::is_off(&cf.levels), "{cf:?}");
+        // W is short on the crack, but also comes to 55 % when only P is meant: no level tells them apart
+        let (mut presses, mut att) = crack_drill(8, 450);
+        for i in 24..32 {
+            let t = 100 + i * 300;
+            presses.push((&["R3C4"], t, 60, 950));
+            presses.push((&["R4C4"], t, 60, 560));
+            att.push(attempt(Kind::Repeat, t - 50, t + 250, &["P"]));
+        }
+        let frames = synth(&presses, 100 + 32 * 300 + 300, &p);
+        let m = motion(&frames, &att, &p);
+        let cf = fit_crack(&frames, &att, &p, &crack::OFF, &m);
+        assert_eq!(cf.levels[1], 0, "{cf:?}");
+    }
+
+    #[test]
+    fn the_crack_rounds_have_every_pair_and_the_recording_keeps_the_levels() {
+        let words: Vec<(String, u32)> = [("good", "TKPWAOD"), ("the", "-T"), ("work", "WORBG")]
+            .iter()
+            .map(|(w, o)| ((*w).to_owned(), bits(o)))
+            .collect();
+        assert!(crack_words(&words).iter().any(|w| w.0 == "good"));
+        let mut rng = Rng::new(3);
+        let chords = round_prompts(Round::CrackChords, &words, &mut rng);
+        assert_eq!(chords.len(), crack::PAIRS);
+        assert!(chords.iter().any(|c| c.strokes[0] == bits("PW")));
+        assert!(chords.iter().all(|c| c.strokes[0].count_ones() == 2));
+        let p = steno(600, 400);
+        let presses: Vec<Press> = vec![(&["R4C2", "R3C3"][..], 100, 60, 950)];
+        let frames = synth(&presses, 400, &p);
+        let att = vec![attempt(Kind::Repeat, 50, 350, &["ST"])];
+        let dir = std::env::temp_dir().join(format!("practice-crack-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = DepthStrokeCfg::OFF;
+        cfg.crack[1] = 55;
+        save(&dir, &frames, &att, &p, &cfg).unwrap();
+        assert_eq!(load_crack(&dir), cfg.crack);
+        assert!(load(&dir).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(config_ron_text(&p, &[], &cfg).contains("PW: 55"));
     }
 
     #[test]

@@ -130,6 +130,8 @@ pub struct SlotCfg {
     /// Plover HID mode (only the steno slot's counts).
     pub plover: Option<PloverMode>,
     pub reach: Vec<(usize, u8)>,
+    /// Crack assist levels by pair.
+    pub crack: Vec<(usize, u8)>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -618,6 +620,27 @@ fn parse_slot(name: &str, n: &Node, notes: &mut Vec<String>) -> Result<SlotCfg, 
                             sc.reach = pos_map(sv, "reach", |x| {
                                 Ok(x.as_int("a reach", i64::from(MIN_REACH), i64::from(MAX_REACH))? as u8)
                             })?;
+                        }
+                        "crack" => {
+                            for (pn, pv, pl) in sv.as_struct("crack")? {
+                                let i = steno_common::crack::NAMES
+                                    .iter()
+                                    .position(|n| n == pn)
+                                    .ok_or_else(|| {
+                                        err(
+                                            *pl,
+                                            format!(
+                                                "crack: {pn:?} is not one of {}",
+                                                steno_common::crack::NAMES.join(", ")
+                                            ),
+                                        )
+                                    })?;
+                                let p = pv.as_int("a crack level", 0, 90)? as u8;
+                                if !steno_common::crack::valid(p) {
+                                    return Err(err(*pl, "crack: 0 (off) or 30 to 90 percent"));
+                                }
+                                sc.crack.push((i, p));
+                            }
                         }
                         _ => return Err(err(*sl, format!("stroke: unknown field {sf:?}"))),
                     }
@@ -1198,7 +1221,7 @@ fn dump_slot<L: ConfigLink>(link: &L, slot: u8, s: &mut String) -> Result<(), St
     c(
         s,
         i,
-        "enabled: judge the steno keys by their arrivals and departures instead of fixed depths and \"all keys up\".\nplover: Plover HID on USB interface 7 (only the steno slot looks at it). Off: nothing is reported. Mirror: the steno keys\nare reported and the board still types steno through the brain (Plover on the PC set to this machine would type it twice).\nMachine: reported, and the board types nothing from the steno keys (the brain is bypassed): Plover does the steno.\nreach: per steno key, the depth (percent of travel, 30-100) of its shallowest deliberate press.",
+        "enabled: judge the steno keys by their arrivals and departures instead of fixed depths and \"all keys up\".\nplover: Plover HID on USB interface 7 (only the steno slot looks at it). Off: nothing is reported. Mirror: the steno keys\nare reported and the board still types steno through the brain (Plover on the PC set to this machine would type it twice).\nMachine: reported, and the board types nothing from the steno keys (the brain is bypassed): Plover does the steno.\nreach: per steno key, the depth (percent of travel, 30-100) of its shallowest deliberate press.\ncrack (when set): per pair of one finger's keys, a short key counts past this percent of its actuation while its partner is\npressed (30-90, 0 off; not used with depth strokes).",
     );
     let _ = writeln!(s, "{:i$}stroke: (", "");
     let _ = writeln!(s, "{:w$}enabled: {},", "", cfg.enabled, w = i + 4);
@@ -1207,6 +1230,16 @@ fn dump_slot<L: ConfigLink>(link: &L, slot: u8, s: &mut String) -> Result<(), St
         .find(|(_, m)| *m == cfg.plover)
         .map_or("Off", |(n, _)| *n);
     let _ = writeln!(s, "{:w$}plover: {plover},", "", w = i + 4);
+    // only when some pair has it: a file without it leaves the board's levels alone
+    if !steno_common::crack::is_off(&cfg.crack) {
+        let _ = writeln!(
+            s,
+            "{:w$}crack: ( {} ),",
+            "",
+            crate::crackfit::levels_list(&cfg.crack),
+            w = i + 4
+        );
+    }
     let _ = writeln!(s, "{:w$}reach: {{", "", w = i + 4);
     let map = StenoMap::LYK;
     for k in (0..NUM_KEYS).filter(|&k| map.is_steno(k)) {
@@ -1594,7 +1627,8 @@ fn plan_slot<L: ConfigLink>(
             }));
         }
     }
-    if sc.stroke_on.is_some() || sc.plover.is_some() || !sc.reach.is_empty() {
+    if sc.stroke_on.is_some() || sc.plover.is_some() || !sc.reach.is_empty() || !sc.crack.is_empty()
+    {
         let have = stroke::read_cfg(link, s)?;
         let mut want = have;
         if let Some(on) = sc.stroke_on {
@@ -1605,6 +1639,16 @@ fn plan_slot<L: ConfigLink>(
         }
         for (k, r) in &sc.reach {
             want.reach[*k] = *r;
+        }
+        for (i, l) in &sc.crack {
+            want.crack[*i] = *l;
+            if have.crack[*i] != *l {
+                p.lines.push(format!(
+                    "stroke {name} crack {}: {} -> {l}",
+                    steno_common::crack::NAMES[*i],
+                    have.crack[*i]
+                ));
+            }
         }
         if want.plover != have.plover {
             p.lines.push(format!(
@@ -1619,7 +1663,7 @@ fn plan_slot<L: ConfigLink>(
                 have.enabled, want.enabled
             ));
         }
-        if want.enabled != have.enabled || want.plover != have.plover {
+        if want.enabled != have.enabled || want.plover != have.plover || want.crack != have.crack {
             p.ops.push(Op::Prof(Request::SetStroke {
                 slot: s,
                 cfg: want,
