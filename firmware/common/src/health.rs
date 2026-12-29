@@ -51,11 +51,31 @@ impl ScanHealth {
 
     /// When to start the next scan, given the last deadline and the time now (any unit; the retry pause is in
     /// microseconds).
+    ///
+    /// Behind schedule (the last scan's work, or another task, ran past the next slot) the next scan takes the first
+    /// slot of the `period` grid still ahead: never a time that has passed (the scan task yields every time), and
+    /// never a whole period of waiting on top of the overrun (it used to wait `now + period`, which added up to one
+    /// period to every scan of a loop that runs longer than a period). [`Self::missed_slots`] counts what was skipped.
     pub const fn next_deadline(&self, prev: u64, now: u64, period: u64) -> u64 {
         if self.faulty() {
             return now + FAULT_RETRY_US;
         }
         let next = prev + period;
-        if next > now { next } else { now + period }
+        if next > now || period == 0 {
+            next
+        } else {
+            // the first slot after `now` on the grid of `prev`
+            prev + ((now - prev) / period + 1) * period
+        }
+    }
+
+    /// The slots of the `period` grid between two deadlines that had no scan (0 when the scans ran on time). After a
+    /// fault pause the grid starts over, so it is not counted.
+    pub const fn missed_slots(&self, prev: u64, next: u64, period: u64) -> u64 {
+        if self.faulty() || period == 0 || next <= prev + period {
+            0
+        } else {
+            (next - prev) / period - 1
+        }
     }
 }
