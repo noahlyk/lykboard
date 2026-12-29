@@ -37,7 +37,10 @@
 //!   and its screen are held to what keymux's translator asked for; a key held long enough to repeat, a report
 //!   written over, a dropped stroke and a lost brain count too. `EVERY_MS` (default 180) is the time from one
 //!   stroke to the next, `HOLD_MS` (50) how long its keys are held. Prints the stroke-to-typed latency (last key up
-//!   to the last report of its typing taken by the host) at p50 / p90 / p95 / p99 / max.
+//!   to the last report of its typing taken by the host) at p50 / p90 / p95 / p99 / max. The brain is kept from one
+//!   sequence to the next (restarted in between), so its solver remembers runs as the board's does while it runs
+//!   (`MEMO_RUNS`); `NO_MEMO=1` turns that off, `WARM1=1` asks every stroke of a sequence alone first (what a host-made
+//!   table of single-stroke runs would be worth), and `PASSES=N` (`solver` mode) goes through the runs N times.
 //!
 //! A sequence stops at its first difference (printed with its strokes, up to 60), so the counts are sequences that
 //! differ. Prints aggregates, outlines and the two outputs of a difference; nothing is written anywhere.

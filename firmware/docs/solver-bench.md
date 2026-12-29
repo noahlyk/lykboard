@@ -48,6 +48,18 @@ pass 80 ms. A narrower beam is no way out for parity: at beam 32 only 58 % of th
 types. So the brain gives a stroke keymux's 30 ms first and, when that runs out, takes it back and reads it again
 with up to 1.5 s once its ack is out, the F723 waiting patiently (`brain/README.md`, "Slow solver strokes").
 
+**Remembered readings (2026-12-28):** a run's readings (the beam search, the solver's whole cost) do not depend on the
+text before it, only their ranking does, by at most `CONTEXT_CAP` points either way. The brain's working memory keeps,
+for the last 8192 runs read in full (`MEMO_RUNS`), the readings any word before could put first, and answers a run asked
+again from them: the same answer (`tests/equivalence.rs`, `steno-diff TYPED=1`: 0 of 3,354 sequences differ from
+keymux), in microseconds. Through the whole keyboard with time (`steno-diff TYPED=1`, lyk's backups every 3000th, each
+run twice, a deadline check costing 2.1 ms of the brain's clock), stroke to typed p50 / p90 / p95 / p99 went from
+28 / 312 / 459 / 743 ms to 17 / 144 / 281 / 591 ms; 64 % of the solver's questions were answered from memory. A run
+struck for the first time costs what it did: a host-made table of single-stroke runs would be worth nothing measurable
+(`WARM1=1`: the cost is in the joined runs), and the beam must stay at 512 for parity. What is left for a word struck the
+first time is the solver's own speed on the chip, which only a measurement on the brain settles (its status detail
+reports the longest hold-up of its loop, firmware 38dcf27 on).
+
 ## Flash and address space
 
 | Image | Size |
