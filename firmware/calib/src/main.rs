@@ -950,6 +950,21 @@ fn format_diag_leds(l: &steno_common::diag::DiagLeds) -> String {
         steno_common::diag::SLOW_SEND_US,
         l.max_send_us
     );
+    // firmware before the DMA stamp sends 0 here, and its slow sends include the task's wake-up
+    if l.frames > 0 && l.max_wake_us == 0 {
+        let _ = writeln!(
+            s,
+            "              task wake-up after the DMA not measured by this firmware (its slow sends include it)"
+        );
+    } else {
+        let _ = writeln!(
+            s,
+            "              task wake-up after the DMA: late {} (over {} us)  longest {} us  (line low then: harmless)",
+            l.slow_wakes,
+            steno_common::diag::SLOW_SEND_US,
+            l.max_wake_us
+        );
+    }
     let _ = writeln!(
         s,
         "              supply on {}x  worst frame {} mA est.  worst burst {:.1} uC (limit {:.1})  capped {} (by the burst {})",
@@ -2297,6 +2312,17 @@ mod tests {
         assert!(
             l.contains("frames 9000  send errors 0  slow sends 2"),
             "{l}"
+        );
+        assert!(l.contains("not measured by this firmware"), "{l}");
+        let w = format_diag_leds(&steno_common::diag::DiagLeds {
+            frames: 9000,
+            slow_wakes: 1700,
+            max_wake_us: 938,
+            ..Default::default()
+        });
+        assert!(
+            w.contains("task wake-up after the DMA: late 1700 (over 50 us)  longest 938 us"),
+            "{w}"
         );
         assert!(l.contains("worst frame 118 mA est.  worst burst 20.6 uC (limit 28.0)  capped 300 (by the burst 4)"), "{l}");
         // a plain plug-in on the F723 sets the brown-out flag too: not flagged

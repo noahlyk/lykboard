@@ -13,10 +13,17 @@
 //! | `LED_EN` | PB8 (GPIO out, push-pull, pin 95) | high = the load switch passes VBUS to the LEDs; the switch's pull-down keeps them off at reset and in USB suspend |
 //! | DMA | DMA2 stream 5, request channel 3 (SPI1_TX) | the ADCs use DMA2 streams 0 / 2 / 4 and are not touched |
 //!
+//! The DMA runs the whole frame without the CPU: no task, interrupt or flash stall can put a gap inside it (the SPI
+//! only pauses if the DMA does not feed it; four bytes of FIFO are 9.5 us of slack against DMA2's arbitration with the
+//! ADC streams, a few bus cycles a request). [`DmaDone`] stamps the end of each transfer in the interrupt so the time
+//! on the wire is measured apart from the LED task's wake-up after it.
+//!
 //! PB8 was the old LED gate pin of the sensor-only board (`pcb/HISTORY.md`: "PB8 free"). SPI1 is on APB2 (108 MHz).
 //! No SCK pin is used. The bit clock is chosen by `steno_leds::encode::pick_divisor` from the APB2 clock in
 //! `steno_common::clocks`, never typed in by hand; the asserts below make the build fail if the SPI driver would pick
 //! another divisor.
+
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_stm32::gpio::{Level, Output, Speed};
 use embassy_stm32::mode::Async;
@@ -153,6 +160,72 @@ impl<'d> Leds<'d> {
     #[allow(clippy::future_not_send)]
     pub async fn send(&mut self, bytes: &[u8]) -> Result<(), spi::Error> {
         self.spi.write(bytes).await
+    }
+}
+
+/// The DMA stream of the LED transfer (see [`led_pins!`]).
+#[cfg(not(feature = "led-pe6"))]
+const DMA_STREAM: usize = 5;
+#[cfg(feature = "led-pe6")]
+const DMA_STREAM: usize = 1;
+
+/// Cycle counter (DWT, `SYSCLK`) when the DMA moved the last byte of a transfer to the SPI, and whether that happened
+/// since [`dma_done_clear`]: set by [`DmaDone`].
+static DMA_DONE_AT: AtomicU32 = AtomicU32::new(0);
+static DMA_DONE: AtomicBool = AtomicBool::new(false);
+
+/// Forget the last transfer's end; call right before a transfer starts.
+pub fn dma_done_clear() {
+    DMA_DONE.store(false, Ordering::Release);
+}
+
+/// The cycle count at the end of the transfer since [`dma_done_clear`], if [`DmaDone`] saw it (an image that does not
+/// bind it gets `None`).
+pub fn dma_done_at() -> Option<u32> {
+    DMA_DONE
+        .load(Ordering::Acquire)
+        .then(|| DMA_DONE_AT.load(Ordering::Relaxed))
+}
+
+/// Stamps the end of an LED transfer (the cycle counter, at the DMA's transfer-complete interrupt).
+///
+/// Bind it before embassy's DMA handler on the same interrupt, which clears the flag:
+/// `DMA2_STREAM5 => lykboard_board::leds::DmaDone, embassy_stm32::dma::InterruptHandler<DMA2_CH5>`.
+///
+/// The last byte is then in the SPI's FIFO: about five bytes (12 us, the latch's zeros) are still to go out, and the
+/// interrupt may wait for another one of the same priority (a few us). Both are small against the 50 us that counts
+/// a transfer as slow.
+pub struct DmaDone;
+
+impl DmaDone {
+    fn stamp() {
+        let at = cortex_m::peripheral::DWT::cycle_count();
+        if embassy_stm32::pac::DMA2
+            .isr(DMA_STREAM / 4)
+            .read()
+            .tcif(DMA_STREAM % 4)
+        {
+            DMA_DONE_AT.store(at, Ordering::Relaxed);
+            DMA_DONE.store(true, Ordering::Release);
+        }
+    }
+}
+
+#[cfg(not(feature = "led-pe6"))]
+impl embassy_stm32::interrupt::typelevel::Handler<embassy_stm32::interrupt::typelevel::DMA2_STREAM5>
+    for DmaDone
+{
+    unsafe fn on_interrupt() {
+        Self::stamp();
+    }
+}
+
+#[cfg(feature = "led-pe6")]
+impl embassy_stm32::interrupt::typelevel::Handler<embassy_stm32::interrupt::typelevel::DMA2_STREAM1>
+    for DmaDone
+{
+    unsafe fn on_interrupt() {
+        Self::stamp();
     }
 }
 

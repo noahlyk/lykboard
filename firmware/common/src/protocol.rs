@@ -1354,6 +1354,8 @@ impl Response {
                 put32(&mut b, 24, d.max_burst_nc);
                 put32(&mut b, 28, d.capped);
                 put32(&mut b, 32, d.burst_capped);
+                put32(&mut b, 36, d.slow_wakes);
+                put32(&mut b, 40, d.max_wake_us);
             }
             Self::DiagBus(d) => {
                 b[0] = cmd::DIAG;
@@ -1625,6 +1627,8 @@ impl Response {
                         max_burst_nc: get32(b, 24),
                         capped: get32(b, 28),
                         burst_capped: get32(b, 32),
+                        slow_wakes: get32(b, 36),
+                        max_wake_us: get32(b, 40),
                     }),
                     _ => return None,
                 }

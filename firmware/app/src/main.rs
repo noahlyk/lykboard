@@ -146,14 +146,15 @@ bind_interrupts!(struct RadioIrqs {
     UART8 => embassy_stm32::usart::BufferedInterruptHandler<embassy_stm32::peripherals::UART8>;
 });
 
-// The LED chain's SPI1 TX DMA (DMA2 stream 5); the scan's ADC streams 0 / 2 / 4 are polled and untouched.
+// The LED chain's SPI1 TX DMA (DMA2 stream 5); the scan's ADC streams 0 / 2 / 4 are polled and untouched. `DmaDone`
+// first: it stamps the end of the transfer before embassy's handler clears the flag.
 #[cfg(not(feature = "led-pe6"))]
 bind_interrupts!(struct LedIrqs {
-    DMA2_STREAM5 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA2_CH5>;
+    DMA2_STREAM5 => lykboard_board::leds::DmaDone, embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA2_CH5>;
 });
 #[cfg(feature = "led-pe6")]
 bind_interrupts!(struct LedIrqs {
-    DMA2_STREAM1 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA2_CH1>;
+    DMA2_STREAM1 => lykboard_board::leds::DmaDone, embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA2_CH1>;
 });
 
 const VERSION: &str = env!("STENO_FW_VERSION");

@@ -172,8 +172,9 @@ The brown-out guard (`lykboard_board::pvd`, VDD under 2.85-2.99 V) records its t
 supply off"). Before 2026-12-28 it reset without a record: `lykboard-calib diag` read "reset pin, software" and
 "last stop none recorded", which on this firmware means exactly that guard. `lykboard-calib diag` also prints the LED
 page (`Request::Diag` page 2, `steno_common::diag::DiagLeds`, since boot): frames sent, SPI errors, slow transfers
-(over the wire time + 50 us: the only place a stall inside a frame could hide; the time includes the task's own
-wake-up, so an upper bound) and the longest, LED_EN rises, the worst frame estimate (mA), the worst burst (uC, against
+(over the wire time + 50 us: the only place a stall inside a frame could hide; timed to the DMA's transfer-complete
+interrupt, `board::leds::DmaDone`) and the longest, the LED task's wake-ups after the DMA (late over 50 us, and the
+longest: the time another task held the executor, with the line low, harmless), LED_EN rises, the worst frame estimate (mA), the worst burst (uC, against
 the 28 uC limit), and how many content frames the cap and the burst limit scaled.
 
 **What firmware cannot do:** a chip that loses its supply or ground for a moment (a cracked joint flexed by a key

@@ -407,11 +407,18 @@ pub struct DiagLeds {
     /// Transfers the SPI driver ended with an error (that frame may not have gone out whole).
     pub send_errors: u32,
     /// Transfers that took more than the frame's time on the wire plus [`SLOW_SEND_US`]. A stall inside a frame (a low
-    /// longer than the chips' 20 us breaks it) can only hide in these; the time includes the LED task's own wake-up
-    /// after the DMA, so it is an upper bound.
+    /// longer than the chips' 80 us reset breaks it) can only hide in these. Timed from the start to the DMA's
+    /// transfer-complete interrupt (`lykboard_board::leds::DmaDone`), so the LED task's wake-up is not in it; firmware
+    /// before that counted the wake-up too (an upper bound, about a fifth of the frames over).
     pub slow_sends: u32,
-    /// The longest transfer, microseconds (a 76-LED frame is about 2590 on the wire).
+    /// The longest transfer, microseconds (a 76-LED frame is about 2590 on the wire; the DMA ends about 12 us before
+    /// the last bit, which is in the latch).
     pub max_send_us: u32,
+    /// Transfers after which the LED task ran more than [`SLOW_SEND_US`] after the DMA's end: another task held the
+    /// executor. Harmless to the frame (the line is low then, the latch only gets longer). 0 from firmware before it.
+    pub slow_wakes: u32,
+    /// The longest of those waits, microseconds.
+    pub max_wake_us: u32,
     /// LED_EN rises since boot (each one charges the LED supply's capacitors through the load switch).
     pub power_ons: u16,
     /// The worst estimate since boot of the brightest dithered frame sent, mA (`steno_leds::power`).
@@ -424,7 +431,8 @@ pub struct DiagLeds {
     pub burst_capped: u32,
 }
 
-/// Margin over the wire time before a transfer counts as slow ([`DiagLeds::slow_sends`]), microseconds.
+/// Margin over the wire time before a transfer counts as slow ([`DiagLeds::slow_sends`]), and the wait after it before
+/// a wake-up does ([`DiagLeds::slow_wakes`]), microseconds.
 pub const SLOW_SEND_US: u32 = 50;
 
 /// PHY flag bits of [`DiagBus::phy`].

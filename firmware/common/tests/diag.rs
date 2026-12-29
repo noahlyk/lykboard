@@ -82,6 +82,8 @@ const fn leds() -> DiagLeds {
         max_burst_nc: 27_500,
         capped: 70_000,
         burst_capped: 1_234,
+        slow_wakes: 5_678,
+        max_wake_us: 940,
     }
 }
 
@@ -190,14 +192,15 @@ fn a_page_with_another_layout_version_is_not_misread() {
 #[test]
 fn pages_fit_in_the_report_with_room_to_grow() {
     // the last byte used: page 0 ends at 49 (the stop reason, byte 47, and its detail, byte 48, came after the first
-    // layout: firmware without them sends 0 there, "none recorded"), page 1 at 45, page 2 at 36 of 64
+    // layout: firmware without them sends 0 there, "none recorded"), page 1 at 45, page 2 at 44 of 64 (the wake-ups,
+    // bytes 36-43, came after the first layout: firmware without them sends 0 there)
     let b = Response::DiagFaults(faults()).encode();
     assert_eq!(b[47], StopReason::BOOT_KEY);
     assert!(b[49..].iter().all(|&x| x == 0));
     let b = Response::DiagBus(bus()).encode();
     assert!(b[45..].iter().all(|&x| x == 0));
     let b = Response::DiagLeds(leds()).encode();
-    assert!(b[36..].iter().all(|&x| x == 0));
+    assert!(b[44..].iter().all(|&x| x == 0));
 }
 
 #[test]

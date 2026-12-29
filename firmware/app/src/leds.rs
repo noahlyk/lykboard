@@ -83,11 +83,15 @@ static FRAMES: AtomicU32 = AtomicU32::new(0);
 static SEND_ERRORS: AtomicU32 = AtomicU32::new(0);
 static SLOW_SENDS: AtomicU32 = AtomicU32::new(0);
 static MAX_SEND_US: AtomicU32 = AtomicU32::new(0);
+static SLOW_WAKES: AtomicU32 = AtomicU32::new(0);
+static MAX_WAKE_US: AtomicU32 = AtomicU32::new(0);
 static POWER_ONS: AtomicU32 = AtomicU32::new(0);
 static MAX_MA: AtomicU32 = AtomicU32::new(0);
 static MAX_BURST_NC: AtomicU32 = AtomicU32::new(0);
 static CAPPED: AtomicU32 = AtomicU32::new(0);
 static BURST_CAPPED: AtomicU32 = AtomicU32::new(0);
+/// The cycle counter's rate (`SYSCLK`), per microsecond.
+const CYCLES_PER_US: u32 = steno_common::clocks::SYSCLK_HZ / 1_000_000;
 /// The frame on the wire, microseconds (lead, LEDs, latch).
 const WIRE_US: u32 = match steno_leds::encode::spi_hz(steno_common::clocks::PCLK2_HZ) {
     Some(hz) => steno_leds::encode::wire_us(FRAME_LEN, hz),
@@ -102,6 +106,8 @@ pub fn diag() -> DiagLeds {
         send_errors: l(&SEND_ERRORS),
         slow_sends: l(&SLOW_SENDS),
         max_send_us: l(&MAX_SEND_US),
+        slow_wakes: l(&SLOW_WAKES),
+        max_wake_us: l(&MAX_WAKE_US),
         power_ons: sat16(l(&POWER_ONS)),
         max_ma: sat16(l(&MAX_MA)),
         max_burst_nc: l(&MAX_BURST_NC),
@@ -490,13 +496,25 @@ async fn send(
         let _ = with_timeout(Duration::from_millis(5), SCAN_DONE.wait()).await;
         SCAN_WAIT.store(false, Ordering::Relaxed);
     }
-    let start = Instant::now();
+    // The transfer's time is from here to the DMA's end, stamped in its interrupt (`DmaDone`): the wire. The time
+    // from that end to this task running again is the executor's (another task's slice), with the line low.
+    lykboard_board::leds::dma_done_clear();
+    let start = cortex_m::peripheral::DWT::cycle_count();
     let r = hw.send(&buf[..FRAME_LEN]).await;
-    let us = start.elapsed().as_micros() as u32;
+    let end = cortex_m::peripheral::DWT::cycle_count();
+    let us = |cycles: u32| cycles / CYCLES_PER_US;
+    let (wire, wake) = lykboard_board::leds::dma_done_at().map_or_else(
+        || (us(end.wrapping_sub(start)), 0),
+        |done| (us(done.wrapping_sub(start)), us(end.wrapping_sub(done))),
+    );
     FRAMES.fetch_add(1, Ordering::Relaxed);
-    MAX_SEND_US.fetch_max(us, Ordering::Relaxed);
-    if us > WIRE_US + SLOW_SEND_US {
+    MAX_SEND_US.fetch_max(wire, Ordering::Relaxed);
+    if wire > WIRE_US + SLOW_SEND_US {
         SLOW_SENDS.fetch_add(1, Ordering::Relaxed);
+    }
+    MAX_WAKE_US.fetch_max(wake, Ordering::Relaxed);
+    if wake > SLOW_SEND_US {
+        SLOW_WAKES.fetch_add(1, Ordering::Relaxed);
     }
     if r.is_err() {
         SEND_ERRORS.fetch_add(1, Ordering::Relaxed);
