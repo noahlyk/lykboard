@@ -576,3 +576,48 @@ fn requests_write_in_pieces_get_list_and_clear() {
     .unwrap();
     assert_eq!(ov.entry(&s("KAT")).unwrap().time, 1_700_000_060);
 }
+
+#[test]
+fn a_status_answer_carries_the_solvers_timing() {
+    use steno_brain_core::steno::{Brain, Solver};
+    use steno_protocol::dict::{SolverStats, solver_flags};
+    let mut f = Nor::new();
+    let overlay = Overlay::open(&mut f);
+    let mut brain = Brain::with_overlay(main_dict(), overlay, Solver::new(None));
+    let request = Request::Status { id: 9, time: 0 }.encode().unwrap();
+    // Nothing timed yet: the layout byte is there, the numbers 0
+    let answer = brain.dict_request(&mut f, &request, 5);
+    assert_eq!(SolverStats::read(&answer), Some(SolverStats::default()));
+    brain.probe = (195, 75, solver_flags::TRIE_IN_RAM | solver_flags::LEXICON);
+    for us in [4_000, 3_500, 4_000, 38_000, 900_000] {
+        brain.timing.record(us);
+    }
+    let answer = brain.dict_request(&mut f, &request, 6);
+    assert_eq!(
+        SolverStats::read(&answer),
+        Some(SolverStats {
+            strokes: 5,
+            p50_ms: 4,
+            p95_ms: 900,
+            p99_ms: 900,
+            max_ms: 900,
+            sliced: 0,
+            flash_fetch: 195,
+            trie_fetch: 75,
+            flags: solver_flags::TRIE_IN_RAM | solver_flags::LEXICON,
+        })
+    );
+    // The overlay's own answer is whole, and other answers are left alone
+    assert_eq!(Status::decode(&answer).unwrap().format, wire::FORMAT);
+    let list = Request::List {
+        id: 1,
+        after: 0,
+        filter: filter::ALL,
+    }
+    .encode()
+    .unwrap();
+    assert_eq!(
+        SolverStats::read(&brain.dict_request(&mut f, &list, 7)),
+        None
+    );
+}
