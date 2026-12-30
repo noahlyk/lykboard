@@ -28,7 +28,7 @@ use steno_common::keytable::NUM_KEYS;
 use steno_common::protocol::{Response, Status, Target, cmd};
 use steno_common::protocol_knob as knobp;
 
-use crate::{Shared, ack, now_ms, refresh_refs, save_pages, store, with_shared};
+use crate::{Shared, ack, now_ms, peek_shared, refresh_refs, save_pages, store, with_shared};
 
 /// A store change waits this long for the keys that lock in with it (ms).
 pub const BATCH_MS: u32 = 60_000;
@@ -109,7 +109,8 @@ fn take_events(s: &mut Shared, now: u32) {
 /// Writes the store if it is behind and a save is due (see the module comment). Called by the vendor task.
 pub fn maybe_store(st: &mut store::Store) {
     let now = now_ms();
-    let snapshot = with_shared(|s| {
+    // read only (asked after every request and on the vendor task's beat): the scan's passes rest through it
+    let snapshot = peek_shared(|s| {
         let a = &s.autocal;
         let due = a
             .dirty_since

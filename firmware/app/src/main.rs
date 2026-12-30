@@ -357,12 +357,18 @@ fn loop_scan() -> bool {
 
 /// The shared state, for every task but the scan: whatever `f` does, the scan's next pass runs in full.
 fn with_shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
+    shared_touched();
+    scan_shared(f)
+}
+
+/// Another task changed the shared state (or may have): the scan's next pass runs in full. `with_shared` says so by
+/// itself; a request that turned out to change something says so after the fact (`handle`).
+fn shared_touched() {
     // thread mode only, like the mutex: no other writer between the load and the store
     SHARED_EPOCH.store(
         SHARED_EPOCH.load(Ordering::Relaxed).wrapping_add(1),
         Ordering::Relaxed,
     );
-    scan_shared(f)
 }
 
 /// The shared state, for the scan task itself, and for the measurement mode's bookkeeping (`Shared::debug`, which
@@ -2354,7 +2360,11 @@ async fn vendor_task(
             Err(Status::UnknownCommand) => match pk::Request::decode_checked(&buf) {
                 Ok(req) => {
                     let now = now_ms();
-                    with_shared(|s| s.profiles.handle_keymap(&req, &s.kb, now)).encode()
+                    // a request that only reads leaves the passes resting (`reads_only`)
+                    if !req.reads_only() {
+                        shared_touched();
+                    }
+                    scan_shared(|s| s.profiles.handle_keymap(&req, &s.kb, now)).encode()
                 }
                 Err((status, detail)) => pk::Response::Ack {
                     cmd: buf[0],
@@ -2472,14 +2482,22 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
         }
         _ => {}
     }
-    if let Some(r) = with_shared(|s| {
+    // A request that is not the measurement mode's or the profiles' goes through both untouched, and one that only
+    // reads changes nothing (`Request::reads_only`): the scan's passes rest on. Anything else makes the next one
+    // run in full, as every `with_shared` does.
+    if let Some(r) = scan_shared(|s| {
         let r = s.debug.handle(&req);
         DEBUG_ON.store(s.debug.enabled(), Ordering::Relaxed);
         r
     }) {
+        shared_touched();
         return r;
     }
-    match with_shared(|s| s.profiles.handle(&req)) {
+    let handled = scan_shared(|s| s.profiles.handle(&req));
+    if !matches!(handled, Handled::NotProfile) && !req.reads_only() {
+        shared_touched();
+    }
+    match handled {
         Handled::Reply(r) => return r,
         Handled::Save { slot } => return save_profile(slot, store),
         Handled::NotProfile => {}
@@ -2492,7 +2510,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             version[..n].copy_from_slice(&v[..n]);
             // The per-key settings are in the profile; show key 0 of the active slot (all keys are equal unless
             // edited, and `lykboard-calib profile get` shows every key).
-            let (page_error, k0) = with_shared(|s| {
+            let (page_error, k0) = peek_shared(|s| {
                 (
                     protocol::page_error_code(s.cal.page_error),
                     s.profiles
@@ -2530,7 +2548,8 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             }
             let count = (NUM_KEYS - first).min(KEYS_PER_STATUS);
             let mut keys = [KeyStatus::default(); KEYS_PER_STATUS];
-            with_shared(|s| {
+            // read only: keymux asks a thousand times a second, and the passes rest through it
+            peek_shared(|s| {
                 for (n, k) in keys.iter_mut().take(count).enumerate() {
                     let i = first + n;
                     let mut flags = if s.pressed[i] { flag::PRESSED } else { 0 };
@@ -2566,14 +2585,15 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                             let (n, nb) = s.front.learn_info(i).map_or((0, 0), |l| {
                                 (l.measured.rest_noise, l.measured.bottom_noise)
                             });
-                            match s.front.learned(i) {
-                                Some(c) => {
-                                    flags |= flag::LEARNED;
-                                    (c.rest, c.bottom, n, nb)
-                                }
-                                // no press learned yet: the rest level in use
-                                None => (s.front.rest(i), 0, n, nb),
+                            let learned = s.front.learned(i);
+                            if learned.is_some() {
+                                flags |= flag::LEARNED;
                             }
+                            // no press learned yet: the rest level in use
+                            learned.map_or_else(
+                                || (s.front.rest(i), 0, n, nb),
+                                |c| (c.rest, c.bottom, n, nb),
+                            )
                         }
                     };
                     *k = KeyStatus {
@@ -2699,7 +2719,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             let first = first as usize;
             let count = (NUM_KEYS - first).min(KEYS_PER_LEARN);
             let mut keys = [LearnEntry::default(); KEYS_PER_LEARN];
-            let median = with_shared(|s| {
+            let median = peek_shared(|s| {
                 for (n, k) in keys.iter_mut().take(count).enumerate() {
                     let i = first + n;
                     if let KeyCalibration::NoSwitch(c) = s.cal.keys[i] {

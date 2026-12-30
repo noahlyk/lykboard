@@ -237,6 +237,18 @@ const fn key_range(first: u8, count: usize) -> Result<(), Status> {
 }
 
 impl Request {
+    /// The request only reads (`protocol::Request::reads_only`): the scan's passes rest through it.
+    pub const fn reads_only(&self) -> bool {
+        matches!(
+            self,
+            Self::GetKeymap { .. }
+                | Self::GetLayers { .. }
+                | Self::GetModTap { .. }
+                | Self::GetKeyModes { .. }
+                | Self::GetTapStats { .. }
+        )
+    }
+
     pub fn encode(&self) -> [u8; REPORT_LEN] {
         let mut b = [0u8; REPORT_LEN];
         b[0] = match *self {

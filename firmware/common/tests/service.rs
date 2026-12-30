@@ -428,6 +428,64 @@ fn get_profile_pages_cover_every_key() {
 
 /// Whatever 64 bytes the host sends, through decode, the device side, and a scan with hostile depths: no panic,
 /// and no active SOCD pair ever outputs both keys.
+/// A request that says it only reads (`Request::reads_only`, the keymap protocol's too) leaves the service exactly
+/// as it was, whatever its arguments: the scan's passes rest through it (`app/src/main.rs` `handle`). Random
+/// requests with every command byte, on a service that other random requests keep changing.
+#[test]
+fn a_request_that_only_reads_changes_nothing() {
+    use steno_common::keymap::Keyboard;
+    use steno_common::protocol_keymap as pk;
+    let mut x: u64 = 0x0DDB_A11C_0FFE_E123;
+    let mut next = move || {
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    };
+    let mut svc = ProfileService::from_page(&[0xFF; PAGE_BYTES]);
+    let kb = Keyboard::new();
+    let (mut reads, mut keymap_reads, mut writes) = (0, 0, 0);
+    for i in 0..400_000u32 {
+        let mut b = [0u8; 64];
+        for v in &mut b {
+            *v = next() as u8;
+            if next() % 3 != 0 {
+                *v %= 8;
+            }
+        }
+        b[0] = next() as u8;
+        if let Ok(req) = Request::decode_checked(&b) {
+            if req.reads_only() {
+                let before = format!("{svc:?}");
+                let _ = svc.handle(&req);
+                assert_eq!(before, format!("{svc:?}"), "{req:?} changed the service");
+                reads += 1;
+            } else if !matches!(svc.handle(&req), Handled::NotProfile) {
+                writes += 1;
+            }
+        } else if let Ok(req) = pk::Request::decode_checked(&b) {
+            if req.reads_only() {
+                let before = format!("{svc:?}");
+                let _ = svc.handle_keymap(&req, &kb, i);
+                assert_eq!(before, format!("{svc:?}"), "{req:?} changed the service");
+                keymap_reads += 1;
+            } else {
+                let _ = svc.handle_keymap(&req, &kb, i);
+                writes += 1;
+            }
+        }
+    }
+    assert!(
+        reads > 1000 && keymap_reads > 1000 && writes > 1000,
+        "{reads} {keymap_reads} {writes}"
+    );
+    // the requests keymux polls with are among them
+    assert!(Request::KeyStatus { first: 0 }.reads_only());
+    assert!(Request::ProfileInfo.reads_only());
+    assert!(pk::Request::GetLayers { slot: 1 }.reads_only());
+    assert!(!pk::Request::HostHeartbeat.reads_only());
+}
+
 #[test]
 fn hostile_host_traffic_never_panics_the_service_or_the_engine() {
     let mut x: u64 = 0x1234_5678_9ABC_DEF1;
