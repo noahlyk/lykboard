@@ -6,7 +6,9 @@
 
 use std::fmt::Write as _;
 
-use steno_common::extras::{DepthBind, MAX_BINDS, WASD_LETTERS, WasdMap, WasdMode, bind_flag};
+use steno_common::extras::{
+    DepthBind, MAX_BINDS, WASD_LETTERS, WasdMap, WasdMode, bind_flag, show_name,
+};
 use steno_common::hid::key as hk;
 use steno_common::keymap::Action;
 use steno_common::keymap::BASE;
@@ -226,12 +228,15 @@ profile / socd commands (travel values are thousandths of the calibrated travel,
   profile defaults <slot>           reset a slot to its named default (RAM only)
   socd get <slot>                   the SOCD pairs of a slot
   socd set <slot> <pair> <keyA> <keyB> <off|neutral|last|first|depth> [--hysteresis N]
-  wasd get <slot>                   analog WASD mode, the four keys, where they go (map) and the tap length of a slot
-  wasd set <slot> <digital|analog> [--keys W,A,S,D as four key ids] [--map M] [--tap-scans N]
+  wasd get <slot>                   analog WASD mode (digital, analog or rocket), the four keys, where they go (map)
+                                    and the tap length of a slot
+  wasd set <slot> <digital|analog|rocket> [--keys W,A,S,D as four key ids] [--map M] [--tap-scans N]
                                     M: stick (W A S D on the left stick), racing (W right trigger, S left trigger,
-                                    A D the stick's X: driving games, Rocket League) or a list W=RT,S=LT,A=LX-,D=LX+
-                                    (each key: its own stick direction, RT, LT or none; unlisted keys: stick)
-  wasd toggle                       flip the mode of the active slot (what Fn+G does)
+                                    A D the stick's X: driving games), rocket (A D the stick's X, W S type: Rocket
+                                    League mode, what `rocket` sets and Fn + ROBGT turns on) or a list
+                                    W=RT,S=LT,A=LX-,D=LX+ (each key: its own stick direction, RT, LT or none = not on
+                                    the pad, it types; unlisted keys: stick)
+  wasd toggle                       flip the mode of the active slot (what Fn+G does; from rocket: digital)
   bind list <slot>                  the depth binds of a slot
   bind set <slot> <0-11> <key> <depth 1-1000> <usage> [--mute on|off] [--when down|up|held]
                                     when <key> goes past <depth>, tap <usage> (a-z, 0-9, space, enter, esc, tab,
@@ -465,10 +470,20 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
                     _ => return Err(format!("wasd set: unknown option {f}")),
                 }
             }
+            // `rocket` is analog with the rocket map (Rocket League mode)
+            let mode = if *mode == "rocket" {
+                if map.is_some_and(|m| m != WasdMap::ROCKET) {
+                    return Err("wasd set rocket: rocket is its own map (no --map)".into());
+                }
+                map = Some(WasdMap::ROCKET);
+                WasdMode::Analog
+            } else {
+                WasdMode::from_name(mode)
+                    .ok_or_else(|| format!("bad mode {mode:?} (digital, analog or rocket)"))?
+            };
             Ok(Cmd::Wasd(WasdCmd::Set {
                 slot: parse_slot(s)?,
-                mode: WasdMode::from_name(mode)
-                    .ok_or_else(|| format!("bad mode {mode:?} (digital or analog)"))?,
+                mode,
                 keys,
                 map,
                 tap_scans,
@@ -1025,7 +1040,7 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
                     .collect();
                 format!(
                     "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\",\"keys\":[{}],\"tap_scans\":{tap},\"map\":{},\"targets\":{{{}}}}}\n",
-                    mode.name(),
+                    show_name(mode, map),
                     names
                         .iter()
                         .map(|n| json_str(n))
@@ -1036,9 +1051,14 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
                 )
             } else {
                 format!(
-                    "slot {slot} ({}): WASD {} on {}, map {}, taps last {tap} scans\n",
+                    "slot {slot} ({}): WASD {}{} on {}, map {}, taps last {tap} scans\n",
                     slot_name(*slot),
-                    mode.name(),
+                    show_name(mode, map),
+                    if show_name(mode, map) == "rocket" {
+                        " (Rocket League: A D steer on the stick, W S type)"
+                    } else {
+                        ""
+                    },
                     names.join(" "),
                     map_text(map)
                 )
@@ -1066,13 +1086,13 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
             Ok(if json {
                 format!(
                     "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\",\"map\":{}}}\n",
-                    mode.name(),
+                    show_name(*mode, map),
                     json_str(&map_list(map))
                 )
             } else {
                 format!(
                     "slot {slot} WASD {}, map {} (RAM only; `profile save` keeps it)\n",
-                    mode.name(),
+                    show_name(*mode, map),
                     map_text(map)
                 )
             })
@@ -1462,6 +1482,24 @@ mod tests {
                 .unwrap()
                 .contains("map custom (W=LT A=none S=RT D=LX+)")
         );
+        // Rocket League mode: `rocket` is analog with the rocket map; get and set name it
+        let out = go(&f, "wasd", "set gaming rocket", false).unwrap();
+        assert!(
+            out.contains("WASD rocket, map rocket (W=none A=LX- S=none D=LX+)"),
+            "{out}"
+        );
+        assert_eq!(f.engine_slot_map(0), WasdMap::ROCKET);
+        let g = go(&f, "wasd", "get gaming", false).unwrap();
+        assert!(
+            g.contains("WASD rocket (Rocket League: A D steer on the stick, W S type) on R3C3"),
+            "{g}"
+        );
+        let j = go(&f, "wasd", "get gaming", true).unwrap();
+        assert!(
+            j.contains("\"mode\":\"rocket\"") && j.contains("\"map\":\"rocket\""),
+            "{j}"
+        );
+        assert!(go(&f, "wasd", "set gaming rocket --map stick", false).is_err());
         go(&f, "wasd", "set gaming analog --map stick", false).unwrap();
         assert_eq!(f.engine_slot_map(0), WasdMap::STICK);
         // the active slot is typing (digital): toggle flips it

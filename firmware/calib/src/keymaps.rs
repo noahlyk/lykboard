@@ -23,7 +23,7 @@
 
 use std::fmt::Write as _;
 
-use steno_common::extras::WasdMode;
+use steno_common::extras::{WasdMap, WasdMode, show_name};
 use steno_common::hid::key as hk;
 use steno_common::keymap::{Action, Sub, legend};
 use steno_common::keymaps::{
@@ -40,8 +40,9 @@ use steno_common::protocol_keymap::{
 pub trait KeyLink {
     fn call5(&self, req: Request) -> Result<Response, String>;
 
-    /// Analog WASD in `slot` (protocol 4 `GetExtras`), when this link can read it: `heartbeat` shows it.
-    fn wasd_mode(&self, _slot: u8) -> Option<WasdMode> {
+    /// Analog WASD in `slot` (protocol 4 `GetExtras`: mode and map), when this link can read it: `heartbeat` shows
+    /// it.
+    fn wasd(&self, _slot: u8) -> Option<(WasdMode, WasdMap)> {
         None
     }
 }
@@ -872,16 +873,23 @@ pub fn run(link: &dyn KeyLink, cmd: &Cmd, json: bool) -> Result<String, String> 
         Cmd::Heartbeat => {
             let s = switch_state(link)?;
             // analog WASD is per slot: the active one's (Fn+G flips it, `profile save` keeps it)
-            let wasd = link.wasd_mode(s.active);
+            let wasd = link.wasd(s.active);
             o = if json {
                 format!(
-                    "{{\"ok\":true,\"active\":{},\"override\":{},\"raw_on\":{},\"pending\":{},\"keymap_page\":{},\"analog_wasd\":{}}}",
+                    "{{\"ok\":true,\"active\":{},\"override\":{},\"raw_on\":{},\"pending\":{},\"keymap_page\":{},\"analog_wasd\":{},\"wasd_mode\":{}}}",
                     s.active,
                     s.override_on,
                     s.raw_on,
                     s.pending.map_or_else(|| "null".into(), |p| p.to_string()),
                     s.keymap_page,
-                    wasd.map_or_else(|| "null".into(), |m| (m == WasdMode::Analog).to_string())
+                    wasd.map_or_else(
+                        || "null".into(),
+                        |(m, _)| (m == WasdMode::Analog).to_string()
+                    ),
+                    wasd.map_or_else(
+                        || "null".into(),
+                        |(m, map)| format!("\"{}\"", show_name(m, map))
+                    )
                 )
             } else {
                 format!(
@@ -889,8 +897,13 @@ pub fn run(link: &dyn KeyLink, cmd: &Cmd, json: bool) -> Result<String, String> 
                     s.active,
                     SLOT_NAMES.get(s.active as usize).unwrap_or(&"?"),
                     match wasd {
-                        Some(WasdMode::Analog) => ", analog WASD on (W A S D are a gamepad stick)",
-                        Some(WasdMode::Digital) => ", analog WASD off",
+                        Some((WasdMode::Analog, WasdMap::ROCKET)) => {
+                            ", analog WASD rocket (Rocket League: A D steer on the stick, W S type)"
+                        }
+                        Some((WasdMode::Analog, _)) => {
+                            ", analog WASD on (W A S D are a gamepad stick)"
+                        }
+                        Some((WasdMode::Digital, _)) => ", analog WASD off",
                         None => "",
                     },
                     if s.override_on {
@@ -957,7 +970,7 @@ mod tests {
             Response::decode(raw[0], &r.encode()).ok_or_else(|| "bad response".into())
         }
 
-        fn wasd_mode(&self, slot: u8) -> Option<WasdMode> {
+        fn wasd(&self, slot: u8) -> Option<(WasdMode, WasdMap)> {
             use steno_common::protocol as p4;
             use steno_common::service::Handled;
             match self
@@ -965,7 +978,7 @@ mod tests {
                 .borrow_mut()
                 .handle(&p4::Request::GetExtras { slot })
             {
-                Handled::Reply(p4::Response::Extras { mode, .. }) => Some(mode),
+                Handled::Reply(p4::Response::Extras { mode, map, .. }) => Some((mode, map)),
                 _ => None,
             }
         }
@@ -1098,9 +1111,21 @@ mod tests {
         assert!(
             go(&f, "heartbeat", "", true)
                 .unwrap()
-                .contains("\"analog_wasd\":true")
+                .contains("\"analog_wasd\":true,\"wasd_mode\":\"analog\"")
         );
         f.svc.borrow_mut().engine.toggle_wasd();
+        // Rocket League mode (Fn + ROBGT): its own word; Fn+G leaves it
+        assert!(f.svc.borrow_mut().engine.enter_rocket());
+        let hb = go(&f, "heartbeat", "", false).unwrap();
+        assert!(hb.contains(", analog WASD rocket (Rocket League"), "{hb}");
+        assert!(
+            go(&f, "heartbeat", "", true)
+                .unwrap()
+                .contains("\"analog_wasd\":true,\"wasd_mode\":\"rocket\"")
+        );
+        f.svc.borrow_mut().engine.toggle_wasd();
+        let hb = go(&f, "heartbeat", "", false).unwrap();
+        assert!(hb.contains(", analog WASD off"), "{hb}");
         let t = go(&f, "taps", "", true).unwrap();
         assert!(t.contains("\"key\":\"R1C1\""), "{t}");
         go(&f, "keymap", "reset 1", false).unwrap();
