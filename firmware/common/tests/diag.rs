@@ -126,6 +126,34 @@ const fn pass() -> DiagPass {
     }
 }
 
+/// Page 7: a rest pass part by part, the ITCM, the scans filtered in steps.
+#[test]
+fn the_rest_page_round_trips_and_fits() {
+    use steno_common::diag::{DiagRest, rest_part};
+    let mut d = DiagRest {
+        itcm_bytes: 4316,
+        stepped: 0x0102_0304,
+        ..DiagRest::default()
+    };
+    for n in 0..rest_part::COUNT {
+        d.max_us[n] = 100 + n as u16;
+        d.mean_q4[n] = 1000 + 7 * n as u16;
+    }
+    let p = Response::DiagRest(d);
+    let b = p.encode();
+    assert_eq!(b[3], 7);
+    assert_eq!(Response::decode(cmd::DIAG, &b), Some(p));
+    // 4 bytes of header, 4 a part, then the ITCM's bytes and the stepped scans: inside the report
+    let at = 4 + 4 * rest_part::COUNT;
+    assert!(at + 6 <= b.len());
+    assert_eq!(&b[at..at + 6], [0xDC, 0x10, 4, 3, 2, 1]);
+    assert_eq!(rest_part::NAMES.len(), rest_part::COUNT);
+    assert_eq!(
+        Request::decode(&Request::Diag { page: 7 }.encode()),
+        Some(Request::Diag { page: 7 })
+    );
+}
+
 #[test]
 fn the_pass_page_round_trips_and_fits() {
     let p = Response::DiagPass(pass());
@@ -140,7 +168,7 @@ fn the_pass_page_round_trips_and_fits() {
         Some(Request::Diag { page: 6 })
     );
     let mut b = Request::Diag { page: 6 }.encode();
-    b[1] = 7;
+    b[1] = 8;
     assert_eq!(Request::decode(&b), None);
 }
 
@@ -210,6 +238,7 @@ fn diag_requests_round_trip() {
         Request::Diag { page: 4 },
         Request::Diag { page: 5 },
         Request::Diag { page: 6 },
+        Request::Diag { page: 7 },
         Request::SuspendPolicy { policy: None },
         Request::SuspendPolicy {
             policy: Some(Policy::KeepSensors),
@@ -222,7 +251,7 @@ fn diag_requests_round_trip() {
     }
     assert_eq!(Request::Diag { page: 0 }.encode()[0], cmd::DIAG);
     let mut b = Request::Diag { page: 0 }.encode();
-    b[1] = 7;
+    b[1] = 8;
     assert_eq!(Request::decode_checked(&b), Err(Status::BadArgument));
     let mut b = Request::SuspendPolicy { policy: None }.encode();
     b[1] = 7;

@@ -8,8 +8,8 @@
 use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
 use embassy_stm32::pac;
 use steno_common::diag::{
-    self, DiagBus, DiagFaults, DiagPass, DiagScan, ResetCause, STACK_PAINT, SelfTest,
-    SelfTestInput, StopReason, cpu_flags, pass_phase, sat16, scan_phase,
+    self, DiagBus, DiagFaults, DiagPass, DiagRest, DiagScan, ResetCause, STACK_PAINT, SelfTest,
+    SelfTestInput, StopReason, cpu_flags, pass_phase, rest_part, sat16, scan_phase,
 };
 use steno_common::flash_layout::RESET_CAUSE_ADDR;
 
@@ -349,6 +349,37 @@ fn average(avg: &AtomicU32, cycles: u32) {
         },
         Relaxed,
     );
+}
+
+/// Per `rest_part`, over the passes that rested (as `PHASE_MAX` and `PHASE_AVG`), and the scans filtered in steps.
+static REST_MAX: [AtomicU32; rest_part::COUNT] = [const { AtomicU32::new(0) }; rest_part::COUNT];
+static REST_AVG: [AtomicU32; rest_part::COUNT] = [const { AtomicU32::new(0) }; rest_part::COUNT];
+pub static STEPPED: AtomicU32 = AtomicU32::new(0);
+
+/// A pass that rested: the cycle counter at each of its marks, `rest_part::COUNT + 1` of them (a part is the
+/// stretch between two; the ADC scan lies between the first part's end and the second's start, so that one takes
+/// its own pair). A few adds and shifts, as [`record_phases`].
+#[inline]
+pub fn record_rest(top: u32, marks: &[u32; rest_part::COUNT]) {
+    REST_MAX[0].fetch_max(top, Relaxed);
+    average(&REST_AVG[0], top);
+    for n in 1..rest_part::COUNT {
+        let c = marks[n].wrapping_sub(marks[n - 1]);
+        REST_MAX[n].fetch_max(c, Relaxed);
+        average(&REST_AVG[n], c);
+    }
+}
+
+/// The rest page: a rest pass part by part, the ITCM, the scans filtered in steps.
+pub fn rest() -> DiagRest {
+    let per_us = (lykboard_board::leds::hclk_hz() / 1_000_000).max(1);
+    let sat = |v: u32| v.min(u32::from(u16::MAX)) as u16;
+    DiagRest {
+        max_us: core::array::from_fn(|n| sat(REST_MAX[n].load(Relaxed) / per_us)),
+        mean_q4: core::array::from_fn(|n| sat(REST_AVG[n].load(Relaxed) / per_us)),
+        itcm_bytes: sat(crate::itcm::used()),
+        stepped: STEPPED.load(Relaxed),
+    }
 }
 
 /// One part of a pass's engine phase (`pass_phase`), cycles.

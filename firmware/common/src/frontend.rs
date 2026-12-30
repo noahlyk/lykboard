@@ -337,6 +337,17 @@ impl KeyFront {
         }
     }
 
+    /// One reading through the filter: the accumulator, the extremes since the last visit, and the travel.
+    #[allow(clippy::inline_always)] // one body in the whole scan's loop and in the stepped scan's (the ITCM)
+    #[inline(always)]
+    fn sample(&mut self, r: u16, shift: u8) -> u16 {
+        self.acc += (((r as i32) << FRAC) - self.acc) >> shift;
+        let f = self.filtered();
+        self.lo = self.lo.min(f);
+        self.hi = self.hi.max(f);
+        self.depth(f)
+    }
+
     /// One rest-tracking step from the current filtered reading (none for a key without a switch).
     fn track(&mut self, slow: u8, fast: u8) {
         if self.fixed {
@@ -411,6 +422,63 @@ impl KeyFront {
             self.offset = off << OFF_FRAC;
             self.rest = boot_rest;
         }
+    }
+}
+
+/// One key as [`Frontend::step`] found it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Saved {
+    key: u8,
+    acc: i32,
+    lo: u16,
+    hi: u16,
+    depth: u16,
+}
+
+/// The keys [`Frontend::step`] has been through in the scan under way, as they were before it, and the deepest of
+/// them now.
+#[derive(Clone, Debug)]
+pub struct Stepped {
+    saved: [Saved; NUM_KEYS],
+    n: u8,
+    deepest: u16,
+}
+
+impl Default for Stepped {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Stepped {
+    pub const fn new() -> Self {
+        Self {
+            saved: [Saved {
+                key: 0,
+                acc: 0,
+                lo: 0,
+                hi: 0,
+                depth: 0,
+            }; NUM_KEYS],
+            n: 0,
+            deepest: 0,
+        }
+    }
+
+    /// A scan starts: nothing stepped yet.
+    pub const fn begin(&mut self) {
+        self.n = 0;
+        self.deepest = 0;
+    }
+
+    /// The largest depth [`Frontend::step`] gave since [`Self::begin`] (for [`Frontend::finish`]).
+    pub const fn deepest(&self) -> u16 {
+        self.deepest
+    }
+
+    /// Keys stepped since [`Self::begin`].
+    pub const fn count(&self) -> usize {
+        self.n as usize
     }
 }
 
@@ -647,15 +715,82 @@ impl Frontend {
         let shift = self.filter_shift;
         let mut deepest = 0;
         for ((k, &r), d) in self.keys.iter_mut().zip(raw).zip(depths.iter_mut()) {
-            k.acc += (((r as i32) << FRAC) - k.acc) >> shift;
-            let f = k.filtered();
-            k.lo = k.lo.min(f);
-            k.hi = k.hi.max(f);
-            *d = k.depth(f);
+            *d = k.sample(r, shift);
             if *d > deepest {
                 deepest = *d;
             }
         }
+        self.finish(deepest);
+    }
+
+    /// The first scan has been taken (its readings prime the filter): [`Self::step`] may be used from now on.
+    pub const fn primed(&self) -> bool {
+        self.primed
+    }
+
+    /// [`Self::process`] in pieces: the filter and depth of the keys in `keys`, whose readings `raw(i)` gives.
+    ///
+    /// For a scan whose readings arrive a group of keys at a time (one mux state after the other,
+    /// `app/src/scan.rs`). `readings[i]` gets the reading and `depths[i]` the travel. Every key once, in any order, then
+    /// [`Self::finish`] with `done.deepest()`: together they are exactly one `process` on the same readings
+    /// (`common/tests/frontend_step.rs`). Only once [`Self::primed`]. What it overwrites is kept in `done`
+    /// ([`Stepped::begin`] first), so that a scan that fails half way can be taken back ([`Self::undo`]).
+    #[allow(clippy::inline_always)] // compiled into the scanner's loop, which is linked into the ITCM
+    #[inline(always)]
+    pub fn step(
+        &mut self,
+        keys: &[u8],
+        raw: impl Fn(usize) -> u16,
+        readings: &mut [u16; NUM_KEYS],
+        depths: &mut [u16; NUM_KEYS],
+        done: &mut Stepped,
+    ) {
+        let shift = self.filter_shift;
+        for &i in keys {
+            let i = i as usize;
+            let n = done.n as usize;
+            let (Some(k), Some(d), Some(out), Some(save)) = (
+                self.keys.get_mut(i),
+                depths.get_mut(i),
+                readings.get_mut(i),
+                done.saved.get_mut(n),
+            ) else {
+                continue;
+            };
+            *save = Saved {
+                key: i as u8,
+                acc: k.acc,
+                lo: k.lo,
+                hi: k.hi,
+                depth: *d,
+            };
+            done.n += 1;
+            let r = raw(i);
+            *out = r;
+            *d = k.sample(r, shift);
+            if *d > done.deepest {
+                done.deepest = *d;
+            }
+        }
+    }
+
+    /// Takes back every [`Self::step`] since `done.begin()`: the scan they belonged to failed, and a failed scan
+    /// leaves the filter and the depths as they were.
+    pub fn undo(&mut self, done: &mut Stepped, depths: &mut [u16; NUM_KEYS]) {
+        for s in &done.saved[..done.n as usize] {
+            let k = &mut self.keys[s.key as usize];
+            k.acc = s.acc;
+            k.lo = s.lo;
+            k.hi = s.hi;
+            depths[s.key as usize] = s.depth;
+        }
+        done.begin();
+    }
+
+    /// The rest of a scan once every key has had its reading (by [`Self::process`], or by [`Self::step`]):
+    /// `deepest` is the largest depth of this scan. The spring returns being timed, then the one key visited.
+    pub fn finish(&mut self, deepest: u16) {
+        let shift = self.filter_shift;
         self.deepest = deepest;
         // Spring returns of the keys in a press, timed scan by scan (at full rate only)
         if shift == FILTER_SHIFT {

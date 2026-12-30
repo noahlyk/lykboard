@@ -519,6 +519,12 @@ impl Rig {
         self.plan.period_us as u64
     }
 
+    /// The sensors are switched off between scans (the cell's slower tiers): `after_scan` corrects such a scan's
+    /// readings before the filter sees them.
+    pub const fn gated(&self) -> bool {
+        self.plan.gate_sensors
+    }
+
     /// How many full-rate scans one scan now stands for.
     pub const fn scan_div(&self) -> u8 {
         let d = self.plan.period_us / FULL_PERIOD_US;

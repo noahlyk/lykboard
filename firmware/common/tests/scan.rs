@@ -145,3 +145,23 @@ fn direct_lookup_equals_the_grid_path() {
     let mut seen = std::collections::HashSet::new();
     assert!(KEY_SRC.iter().all(|s| seen.insert(*s)));
 }
+
+/// `STEP_KEYS`: every key in exactly one select step, the step its reading is converted in (its place in the DMA
+/// buffers lies in that step's block), so a step's keys can be read as soon as the step is done.
+#[test]
+fn every_key_belongs_to_the_step_that_converts_it() {
+    let mut seen = [false; NUM_KEYS];
+    for step in 0..SCAN_STEPS {
+        let keys = step_keys_of(step);
+        assert!(keys.len() <= NUM_MUX);
+        for &k in keys {
+            let k = k as usize;
+            assert!(!seen[k], "key {k} twice");
+            seen[k] = true;
+            let (adc, idx) = KEY_SRC[k];
+            let len = ADC_SEQ_LEN[adc as usize];
+            assert_eq!(idx as usize / len, step, "key {k}");
+        }
+    }
+    assert!(seen.iter().all(|&s| s));
+}

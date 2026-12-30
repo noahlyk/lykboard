@@ -24,7 +24,7 @@ use pac::dma::vals::{Dir, Pl, Size};
 use pac::gpio::vals::{Moder, Ospeedr, Ot};
 use steno_common::clocks::{ADC_DIV, SYSCLK_HZ};
 use steno_common::keytable::{ADC_SEQ, ADC_SEQ_LEN, MUX_INPUTS, NUM_KEYS, SCAN_STEPS, SELECT_PINS};
-use steno_common::scan::{DMA_LEN, DmaBuffers, Grid, grid_from_dma, keys_from_dma};
+use steno_common::scan::{DMA_LEN, DmaBuffers, Grid, KEY_SRC, grid_from_dma, keys_from_dma};
 use steno_common::timing::{SAMPLE_CYCLES, settle_cycles};
 
 /// (DMA2 stream, request channel) for ADC1, ADC2, ADC3.
@@ -57,6 +57,28 @@ const _: () = {
 /// otherwise put statics. Not initialised by the loader: `Scanner::new` zeroes it before the DMA starts.
 #[unsafe(link_section = ".dma")]
 static mut DMA_BUF: MaybeUninit<DmaBuffers> = MaybeUninit::uninit();
+
+/// The readings of the select step being handed over by `Scanner::scan_stepped`.
+pub struct Readings(());
+
+impl Readings {
+    /// The reading of `key`, a key of the step being handed over (or of a step before it).
+    #[allow(clippy::inline_always)] // compiled into `scan_stepped`, which is linked into the ITCM
+    #[inline(always)]
+    pub fn key(&self, key: usize) -> u16 {
+        let (adc, idx) = KEY_SRC[key % NUM_KEYS];
+        // SAFETY: inside the buffers (`KEY_SRC` is checked against `DMA_LEN` at build time). The entry is read only
+        // after the DMA transfer that wrote it was seen done (NDTR or the transfer-complete flag, `wait_step`), and
+        // nothing writes it again before the next scan's SWSTART; volatile, through the raw pointer, because the DMA
+        // writes other entries of the buffers meanwhile.
+        unsafe {
+            addr_of!(DMA_BUF)
+                .cast::<u16>()
+                .add(adc as usize * DMA_LEN + idx as usize)
+                .read_volatile()
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct ScanTimeout {
@@ -279,6 +301,71 @@ impl Scanner {
         Ok(())
     }
 
+    /// One full scan with the readings handed over a mux state at a time: `step(s, read)` is called once for each
+    /// select step `s`, as soon as that step's conversions are in the buffers, with `read(key)` the reading of a key
+    /// of that step (`steno_common::scan::step_keys_of(s)`; no other key's). The steps before the last are handed
+    /// over while the next one converts: the ADCs and their DMA streams run by themselves for about 4 us from
+    /// SWSTART, which the plain scan spends polling for the end, so what `step` does in that time (the filter and
+    /// depth of the step's keys, `Frontend::step`) is free. The settle time and the conversions are timed as in
+    /// [`Self::scan_keys`]: nothing is done between the select write and SWSTART but the wait.
+    ///
+    /// `Err`: a step timed out; steps already handed over were good readings of a scan that is to be thrown away
+    /// (the caller takes them back, `Frontend::undo`).
+    ///
+    /// In the ITCM with its callback (`memory.x`, `itcm.rs`): the scan's busiest loop does not go through the
+    /// instruction cache. UNVERIFIED on hardware.
+    #[cfg_attr(not(feature = "poc"), unsafe(link_section = ".itcm.scan"))]
+    #[inline(never)]
+    #[allow(clippy::needless_pass_by_ref_mut)] // &mut: exclusive use of the ADCs and DMA streams
+    pub fn scan_stepped(
+        &mut self,
+        mut step: impl FnMut(usize, &Readings),
+    ) -> Result<(), ScanTimeout> {
+        let read = Readings(());
+        let sel = gpio(SELECT_PINS[0].port);
+        let strobe = gpio(STROBE_PORT);
+        if STROBE {
+            strobe.bsrr().write(|w| w.set_bs(STROBE_PIN as usize, true));
+        }
+        let mut result = Ok(());
+        // One turn more than there are steps: the last one only hands over the last step. The callback has this one
+        // call site, so it is compiled into this function (and with it into the ITCM).
+        for s in 0..=SCAN_STEPS {
+            if let Some(&select) = self.select_set.get(s) {
+                sel.bsrr().write_value(pac::gpio::regs::Bsrr(select));
+                cortex_m::asm::delay(SETTLE_CYCLES);
+                for (n, &len) in ADC_SEQ_LEN.iter().enumerate() {
+                    if len != 0 {
+                        adc(n).cr2().modify(|w| w.set_swstart(true));
+                    }
+                }
+            } else {
+                // The buffer was written by DMA, which the compiler cannot see: order the reads after the register
+                // polls.
+                core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+            }
+            // the step before this one, while this one converts
+            if s != 0 {
+                step(s - 1, &read);
+            }
+            if s < SCAN_STEPS {
+                result = wait_step(s);
+                if result.is_err() {
+                    break;
+                }
+            }
+        }
+        for (n, &len) in ADC_SEQ_LEN.iter().enumerate() {
+            if len != 0 {
+                clear_flags(DMA_MAP[n].0);
+            }
+        }
+        if STROBE {
+            strobe.bsrr().write(|w| w.set_br(STROBE_PIN as usize, true));
+        }
+        result
+    }
+
     /// Steps the mux through its 8 states and converts; returns the filled DMA buffers.
     #[allow(clippy::needless_pass_by_ref_mut)] // &mut: exclusive use of the ADCs and DMA streams
     fn convert(&mut self) -> Result<&DmaBuffers, ScanTimeout> {
@@ -319,6 +406,7 @@ impl Scanner {
 }
 
 /// Waits until every ADC's DMA stream has moved this step's conversions.
+#[cfg_attr(not(feature = "poc"), unsafe(link_section = ".itcm.scan"))]
 fn wait_step(step: usize) -> Result<(), ScanTimeout> {
     let dma = pac::DMA2;
     for (n, &len) in ADC_SEQ_LEN.iter().enumerate() {
@@ -347,6 +435,7 @@ fn wait_step(step: usize) -> Result<(), ScanTimeout> {
     Ok(())
 }
 
+#[cfg_attr(not(feature = "poc"), unsafe(link_section = ".itcm.scan"))]
 fn clear_flags(stream: usize) {
     pac::DMA2.ifcr(stream / 4).write(|w| {
         let i = stream % 4;

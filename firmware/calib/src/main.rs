@@ -861,6 +861,14 @@ impl Board {
         }
     }
 
+    /// A rest pass part by part; `None` from a firmware without the page.
+    fn diag_rest(&self) -> Option<steno_common::diag::DiagRest> {
+        match self.call(Request::Diag { page: 7 }) {
+            Ok(Response::DiagRest(p)) => Some(p),
+            _ => None,
+        }
+    }
+
     fn diag_tasks(&self) -> Option<steno_common::diag::DiagTasks> {
         match self.call(Request::Diag { page: 5 }) {
             Ok(Response::DiagTasks(t)) => Some(t),
@@ -1104,6 +1112,43 @@ fn format_diag_scan(d: &steno_common::diag::DiagScan) -> String {
         s,
         "              per pass, longest / mean us: {}",
         phases.join("  ")
+    );
+    s
+}
+
+/// The rest page as text: a pass that rested, part by part (everything but the ADC scan), and the ITCM.
+fn format_diag_rest(d: &steno_common::diag::DiagRest) -> String {
+    use steno_common::diag::rest_part;
+    let mut s = String::new();
+    let part = |n: usize| {
+        format!(
+            "{} {} / {:.1}",
+            rest_part::NAMES[n],
+            d.max_us[n],
+            f64::from(d.mean_q4[n]) / 16.0
+        )
+    };
+    let sum: f64 = d.mean_q4.iter().map(|&m| f64::from(m) / 16.0).sum();
+    let _ = writeln!(
+        s,
+        "rest pass     {sum:.1} us without the ADC scan; its parts in order, longest / mean us:"
+    );
+    for row in (0..rest_part::COUNT).collect::<Vec<_>>().chunks(6) {
+        let _ = writeln!(
+            s,
+            "              {}",
+            row.iter().map(|&n| part(n)).collect::<Vec<_>>().join("  ")
+        );
+    }
+    let _ = writeln!(
+        s,
+        "              {} scans filtered while the ADCs converted   ITCM {}",
+        d.stepped,
+        if d.itcm_bytes == 0 {
+            "not used".to_string()
+        } else {
+            format!("{} of 16384 bytes", d.itcm_bytes)
+        }
     );
     s
 }
@@ -2007,6 +2052,9 @@ fn run(cmd_: Command) -> Result<(), String> {
                 }
                 if let Some(p) = b.diag_pass() {
                     print!("{}", format_diag_pass(&p));
+                }
+                if let Some(r) = b.diag_rest() {
+                    print!("{}", format_diag_rest(&r));
                 }
                 if let Some(t) = b.diag_tasks() {
                     print!("{}", format_diag_tasks(&t));
@@ -3046,6 +3094,37 @@ mod tests {
         assert!(
             ps.contains("216 MHz by the PLL, 216010 cycles/ms counted  flash 7 wait states  icache on (8 KB)  dcache OFF (8 KB)"),
             "{ps}"
+        );
+        let mut rest = steno_common::diag::DiagRest {
+            itcm_bytes: 4316,
+            stepped: 123_456,
+            ..Default::default()
+        };
+        for n in 0..steno_common::diag::rest_part::COUNT {
+            rest.max_us[n] = 10 + n as u16;
+            rest.mean_q4[n] = 16 * (n as u16 + 1) + 8;
+        }
+        let rs = format_diag_rest(&rest);
+        assert!(
+            rs.contains("rest pass     84.0 us without the ADC scan"),
+            "{rs}"
+        );
+        assert!(
+            rs.contains("top 10 / 1.5  after 11 / 2.5  front 12 / 3.5  rapid trigger 13 / 4.5  prelude 14 / 5.5  gate 15 / 6.5\n"),
+            "{rs}"
+        );
+        assert!(
+            rs.contains("notes 16 / 7.5  stream 17 / 8.5  power 18 / 9.5  dry 19 / 10.5  typer 20 / 11.5  reports 21 / 12.5\n"),
+            "{rs}"
+        );
+        assert!(
+            rs.contains(
+                "123456 scans filtered while the ADCs converted   ITCM 4316 of 16384 bytes"
+            ),
+            "{rs}"
+        );
+        assert!(
+            format_diag_rest(&steno_common::diag::DiagRest::default()).contains("ITCM not used")
         );
         let off = format_diag_pass(&steno_common::diag::DiagPass {
             hclk_mhz: 216,

@@ -60,6 +60,32 @@ pub const KEY_SRC: [(u8, u16); NUM_KEYS] = {
     t
 };
 
+/// The keys each select step reads: `STEP_KEYS[step][..STEP_LEN[step]]`, ascending.
+///
+/// A key's reading is in the buffers once its step's conversions are. Every key is in exactly one step
+/// (`common/tests/scan.rs`).
+pub const STEP_KEYS: [[u8; NUM_MUX]; SCAN_STEPS] = step_keys().0;
+pub const STEP_LEN: [u8; SCAN_STEPS] = step_keys().1;
+
+const fn step_keys() -> ([[u8; NUM_MUX]; SCAN_STEPS], [u8; SCAN_STEPS]) {
+    let mut keys = [[0u8; NUM_MUX]; SCAN_STEPS];
+    let mut len = [0u8; SCAN_STEPS];
+    let mut i = 0;
+    while i < NUM_KEYS {
+        let step = KEY_SLOTS[i].channel as usize;
+        keys[step][len[step] as usize] = i as u8;
+        len[step] += 1;
+        i += 1;
+    }
+    (keys, len)
+}
+
+/// The keys of select step `step`.
+#[inline]
+pub fn step_keys_of(step: usize) -> &'static [u8] {
+    &STEP_KEYS[step][..STEP_LEN[step] as usize]
+}
+
 /// Readings by key index straight from the DMA buffers.
 ///
 /// One table lookup per key, no grid in between. The same

@@ -9,8 +9,8 @@ use crate::debug::{
     STAMPS_PER_DRAIN, Sample, Select, Stamp,
 };
 use crate::diag::{
-    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, DiagPass, DiagPower, DiagScan, DiagTasks,
-    ResetCause, SelfTest, StopReason, TASK_SLOTS, pass_phase,
+    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, DiagPass, DiagPower, DiagRest, DiagScan,
+    DiagTasks, ResetCause, SelfTest, StopReason, TASK_SLOTS, pass_phase, rest_part,
 };
 use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMode};
 use crate::keytable::NUM_KEYS;
@@ -827,7 +827,7 @@ impl Request {
             }
             cmd::DEBUG_STATUS => Self::DebugStatus,
             cmd::DIAG => match at(1)? {
-                page @ 0..=6 => Self::Diag { page },
+                page @ 0..=7 => Self::Diag { page },
                 _ => return Err(Status::BadArgument),
             },
             cmd::SUSPEND_POLICY => Self::SuspendPolicy {
@@ -1086,6 +1086,7 @@ pub enum Response {
     DiagScan(DiagScan),
     DiagTasks(DiagTasks),
     DiagPass(DiagPass),
+    DiagRest(DiagRest),
     DebugSamples {
         count: u8,
         items: [Sample; SAMPLES_PER_DRAIN],
@@ -1405,6 +1406,19 @@ impl Response {
                     put16(&mut b, 6 + TASK_SLOTS + 4 * n, d.long[n]);
                 }
             }
+            Self::DiagRest(d) => {
+                b[0] = cmd::DIAG;
+                b[1] = Status::Ok as u8;
+                b[2] = DIAG_VERSION;
+                b[3] = 7;
+                for (n, (m, a)) in d.max_us.iter().zip(&d.mean_q4).enumerate() {
+                    put16(&mut b, 4 + 4 * n, *m);
+                    put16(&mut b, 6 + 4 * n, *a);
+                }
+                let at = 4 + 4 * rest_part::COUNT;
+                put16(&mut b, at, d.itcm_bytes);
+                put32(&mut b, at + 2, d.stepped);
+            }
             Self::DiagPass(d) => {
                 b[0] = cmd::DIAG;
                 b[1] = Status::Ok as u8;
@@ -1723,6 +1737,15 @@ impl Response {
                         max_us: core::array::from_fn(|n| get16(b, 4 + TASK_SLOTS + 4 * n)),
                         long: core::array::from_fn(|n| get16(b, 6 + TASK_SLOTS + 4 * n)),
                     }),
+                    7 => {
+                        let at = 4 + 4 * rest_part::COUNT;
+                        Self::DiagRest(DiagRest {
+                            max_us: core::array::from_fn(|n| get16(b, 4 + 4 * n)),
+                            mean_q4: core::array::from_fn(|n| get16(b, 6 + 4 * n)),
+                            itcm_bytes: get16(b, at),
+                            stepped: get32(b, at + 2),
+                        })
+                    }
                     6 => {
                         let at = 12 + 4 * pass_phase::COUNT;
                         Self::DiagPass(DiagPass {

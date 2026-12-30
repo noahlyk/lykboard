@@ -169,6 +169,8 @@ impl KeyState {
 
     /// Like `update`, with the distance already passed through `RtConfig::scale` (the engine needs the scaled depth
     /// for SOCD too, so it scales once).
+    #[allow(clippy::inline_always)] // compiled into the engine's pass, which the app links into the ITCM
+    #[inline(always)]
     pub const fn update_scaled(&mut self, cfg: &RtConfig, d: u16) -> Option<Edge> {
         if !cfg.rapid_trigger {
             if !self.pressed && d >= cfg.actuation {

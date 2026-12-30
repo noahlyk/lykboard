@@ -651,6 +651,67 @@ pub struct DiagPass {
     pub led_max_us: [u16; led_part::COUNT],
 }
 
+/// Parts of a pass that rested, the index into [`DiagRest::max_us`] and [`DiagRest::mean_q4`].
+///
+/// One after the other they are the whole of a rest pass from the scan task's wake-up to its next wait, but for the
+/// ADC scan itself ([`scan_phase::ADC`]). Only passes that rested are counted, so the numbers are the fixed cost of
+/// every pass.
+pub mod rest_part {
+    /// The loop's top: from the wake-up to the scan's start (the deadline, the late count, the watchdog).
+    pub const TOP: usize = 0;
+    /// From the ADC's end to the shared state: the scan's health, the power rig's after-scan, the clocks, dry mode.
+    pub const AFTER: usize = 1;
+    /// The calibrator, the front end (a scan filtered in steps: only its end; else the whole filter), the learner's
+    /// events.
+    pub const FRONT: usize = 2;
+    /// The rapid-trigger engine.
+    pub const RT: usize = 3;
+    /// The steno prelude (`steno::before_scan`).
+    pub const PRELUDE: usize = 4;
+    /// The probe, the radio keys' state and the decision to rest.
+    pub const GATE: usize = 5;
+    /// What a rest pass leaves behind: the learner's note, the knobs' history.
+    pub const NOTES: usize = 6;
+    /// The measurement mode, the depth stream, the gamepad and the taps.
+    pub const STREAM: usize = 7;
+    /// The power plan (`wireless::Rig::update`).
+    pub const POWER: usize = 8;
+    /// After the shared state: the pass counters, dry mode's watch.
+    pub const DRY: usize = 9;
+    /// The typist's record and the typer.
+    pub const TYPER: usize = 10;
+    /// The reports compared and handed on, the wake-up check.
+    pub const REPORTS: usize = 11;
+    pub const COUNT: usize = 12;
+    pub const NAMES: [&str; COUNT] = [
+        "top",
+        "after",
+        "front",
+        "rapid trigger",
+        "prelude",
+        "gate",
+        "notes",
+        "stream",
+        "power",
+        "dry",
+        "typer",
+        "reports",
+    ];
+}
+
+/// Page 7: where a pass that rested goes, part by part, and what runs from the ITCM.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiagRest {
+    /// Per part ([`rest_part`]), over rest passes: the longest, microseconds, and the recent mean in 1/16
+    /// microseconds (as [`DiagScan::max_us`]).
+    pub max_us: [u16; rest_part::COUNT],
+    pub mean_q4: [u16; rest_part::COUNT],
+    /// Bytes of code in the ITCM (0: none, everything runs from flash).
+    pub itcm_bytes: u16,
+    /// Scans whose keys were filtered while the ADCs converted (`Scanner::scan_stepped`), since power-up (wrapping).
+    pub stepped: u32,
+}
+
 /// A cache's size in KB from its CCSIDR (ARMv7-M: line size, associativity and sets), rounded down; 0 for none.
 pub const fn cache_kb(ccsidr: u32) -> u8 {
     let line = 1u32 << ((ccsidr & 7) + 4);

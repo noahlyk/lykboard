@@ -4,6 +4,9 @@
  * RAM: DTCM 64 KB at 0x2000_0000 then SRAM1 + SRAM2 192 KB, contiguous; the top 16 bytes carry the boot request
  * word across a reset and are left out here.
  *
+ * ITCM: 16 KB at 0x0000_0000, CPU only, zero wait states, no cache in between: the scan's hot code (section .itcm,
+ *   loaded in flash after .data and copied there at boot by app/src/itcm.rs before anything calls it). The first
+ *   32 bytes are left out so that no code or copy ever works with address 0.
  * - RAM (the DTCM, CPU only, zero wait states): .data and .bss, the hot state. The link fails if they outgrow it.
  * - SRAM (SRAM1 + SRAM2): .dma first (what DMA1 and DMA2 move: the ADC buffer, the brain's SPI and UART buffers;
  *   DMA1 cannot reach the DTCM), then .sram (big buffers used rarely, the settings pages read at boot), then the
@@ -11,6 +14,7 @@
 MEMORY
 {
   FLASH : ORIGIN = 0x08010000, LENGTH = 458752
+  ITCM  : ORIGIN = 0x00000020, LENGTH = 16352
   RAM   : ORIGIN = 0x20000000, LENGTH = 65536
   SRAM  : ORIGIN = 0x20010000, LENGTH = 196592
 }
@@ -35,6 +39,24 @@ SECTIONS
     __esram = .;
   } > SRAM
 } INSERT AFTER .uninit;
+
+/* The scan's hot code, run from the ITCM (app/src/itcm.rs copies it from __siitcm at boot and checks the copy).
+ * Empty in the one-key image (lykboard-poc), which leaves its scan in flash and copies nothing. What is in it:
+ * arm-none-eabi-nm -n -S -C <ELF> | awk '$1 < "00004000"'; lykboard-calib diag prints its size (rest pass lines). */
+SECTIONS
+{
+  .itcm : ALIGN(4)
+  {
+    __sitcm = .;
+    *(.itcm .itcm.*);
+    . = ALIGN(4);
+    __eitcm = .;
+  } > ITCM AT>FLASH
+  __siitcm = LOADADDR(.itcm);
+} INSERT AFTER .rodata;
+/* After .rodata, not after .data: cortex-m-rt's link.x sets __edata behind whatever is inserted after .data (for
+ * more initialised RAM), which here would end .data in the ITCM and leave it uncopied at reset. */
+ASSERT(__edata >= __sdata && __edata < ORIGIN(RAM) + LENGTH(RAM), "lykboard-app: .data no longer ends in RAM (see .itcm)");
 
 /* The DMA buffers' MPU region (board/src/cache.rs): 4 KB at the start of SRAM, nothing else in it. */
 ASSERT(__sdma == ORIGIN(SRAM), "lykboard-app: .dma must start SRAM (its MPU region's base)");

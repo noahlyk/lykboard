@@ -47,6 +47,8 @@
 
 mod autocal;
 mod diag;
+mod hot;
+mod itcm;
 mod leds;
 mod scan;
 mod sof;
@@ -94,10 +96,10 @@ use steno_common::calib::{
 };
 use steno_common::crash::HEALTHY_MS;
 use steno_common::debug::DebugState;
-use steno_common::diag::{pass_phase, task};
+use steno_common::diag::{pass_phase, rest_part, task};
 use steno_common::extras::WasdMode;
 use steno_common::fnlight::{self, FnLight};
-use steno_common::frontend::Frontend;
+use steno_common::frontend::{Frontend, Stepped};
 use steno_common::gamepad::{GAMEPAD_REPORT_DESCRIPTOR, GAMEPAD_REPORT_LEN, GamepadReport};
 use steno_common::health::{ScanHealth, ScanStep};
 use steno_common::hid::{
@@ -124,7 +126,7 @@ use steno_common::protocol_knob as knobp;
 use steno_common::protocol_led as ledp;
 use steno_common::recovery::Detector;
 use steno_common::rest::{Kept, Probe, Rest};
-use steno_common::scan::{Grid, keys_from_grid};
+use steno_common::scan::{Grid, keys_from_grid, step_keys_of};
 use steno_common::service::{Handled, ProfileService};
 use steno_common::settings::{BOOT_REST_SAMPLES, CAL_REST_SAMPLES, CROSSTALK_K_Q16};
 use steno_common::stream::{self, STREAM_REPORT_DESCRIPTOR, STREAM_REPORT_LEN};
@@ -382,6 +384,8 @@ async fn main(spawner: Spawner) {
         (false, lykboard_board::clocks::config_battery())
     };
     let p = embassy_stm32::init(clocks);
+    // The scan's hot code into the ITCM, before anything can call it (`itcm.rs`)
+    itcm::load();
     steno::init();
     diag::boot();
     // From here on a hang resets the board. The scan task feeds it; so does every flash erase.
@@ -1071,6 +1075,8 @@ async fn scan_task(
     let mut health = ScanHealth::new();
     // Which passes may leave out everything after the rapid-trigger engine (`steno_common::rest`)
     let mut rest = Rest::new();
+    // The keys the front end has filtered in the scan under way (`Scanner::scan_stepped`)
+    let mut stepped = Stepped::new();
     let mut fn_light = FnLight::new();
     let mut healthy = false;
     #[cfg(feature = "sof_lock")]
@@ -1114,6 +1120,7 @@ async fn scan_task(
                 deadline = rig.wait(&mut scanner, deadline).await;
             }
         }
+        let t_wake = cortex_m::peripheral::DWT::cycle_count();
         // a scan that begins more than half a period late (a long flash erase, a stalled task)
         #[cfg(not(feature = "sof_lock"))]
         {
@@ -1141,9 +1148,42 @@ async fn scan_task(
             t0,
             Instant::now().as_micros() as u32,
         );
-        // Without crosstalk correction the readings come straight out of the DMA buffers, one lookup per key.
+        // Without crosstalk correction the readings come straight out of the DMA buffers, one lookup per key; and at
+        // the full rate with the sensors on throughout, a mux state at a time while the next one converts, each
+        // key's filter and depth done in that wait (`Scanner::scan_stepped`, `Frontend::step`: the same scan,
+        // `common/tests/frontend_step.rs`). Not the first scan (it primes the filter), and not the gated scans on
+        // the cell, whose readings `Rig::after_scan` corrects before the filter.
+        let mut in_steps = false;
         let scanned = if CROSSTALK_K_Q16 == 0 {
-            scanner.scan_keys(&mut keys)
+            #[cfg(feature = "wireless")]
+            let whole = rig.gated();
+            #[cfg(not(feature = "wireless"))]
+            let whole = false;
+            scan_shared(|s| {
+                if whole || !s.front.primed() {
+                    return scanner.scan_keys(&mut keys);
+                }
+                let Shared {
+                    front, distance, ..
+                } = s;
+                stepped.begin();
+                let r = scanner.scan_stepped(|step, read| {
+                    front.step(
+                        step_keys_of(step),
+                        |key| read.key(key),
+                        &mut keys,
+                        distance,
+                        &mut stepped,
+                    );
+                });
+                if r.is_ok() {
+                    in_steps = true;
+                } else {
+                    // a failed scan leaves the filter and the depths as they were, as the whole scan does
+                    front.undo(&mut stepped, distance);
+                }
+                r
+            })
         } else {
             scanner
                 .scan(&mut grid)
@@ -1205,6 +1245,9 @@ async fn scan_task(
             }
             s.profiles.dry.quiet(ms)
         });
+        // A rest pass part by part (`diag::record_rest`, `rest_part`): the cycle counter at the end of each
+        let mut marks = [0u32; rest_part::COUNT];
+        let mut rested = false;
         let (calibrating, reports, unsettled, gesture_keys) = scan_shared(|s| {
             let dwt = cortex_m::peripheral::DWT::cycle_count;
             let t_in = dwt();
@@ -1217,7 +1260,12 @@ async fn scan_task(
             // procedure measures the rest itself, so tracking pauses while it runs.
             s.front.set_tracking(!calibrating);
             s.front.set_learning(!calibrating);
-            s.front.process(&keys, &mut s.distance);
+            if in_steps {
+                // every key has been through the filter during the scan: the rest of the front end's pass
+                s.front.finish(stepped.deepest());
+            } else {
+                s.front.process(&keys, &mut s.distance);
+            }
             autocal::on_scan(s);
             s.raw = keys;
             let t_front = dwt();
@@ -1226,7 +1274,7 @@ async fn scan_task(
             let slot = s.profiles.target_slot();
             let boot = BOOT_PROTOCOL.load(Ordering::Relaxed);
             gaming = !boot && s.profiles.engine.active_slot() == steno::GAMING_SLOT;
-            s.profiles.engine.process(&s.distance);
+            hot::rapid_trigger(&mut s.profiles.engine, &s.distance);
             let t_rt = dwt();
             // The steno side as it is now (every pass), then: does anything after the engine have work on this pass?
             // Not when the pass before was calm, no key moved and nothing those stages read has changed
@@ -1239,6 +1287,7 @@ async fn scan_task(
                 steno_slot,
                 s.profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke),
             );
+            let t_prelude = dwt();
             let probe = Probe {
                 epoch: SHARED_EPOCH.load(Ordering::Relaxed),
                 slot: slot as u8,
@@ -1530,6 +1579,7 @@ async fn scan_task(
             }
             pad = s.profiles.engine.gamepad();
             taps = *s.profiles.engine.taps();
+            let t_stream = dwt();
             #[cfg(feature = "wireless")]
             {
                 let slot = s.profiles.engine.active_slot();
@@ -1545,6 +1595,15 @@ async fn scan_task(
             #[cfg(not(feature = "wireless"))]
             let _ = any_down;
             let t_tail = dwt();
+            rested = resting.is_some();
+            marks[rest_part::AFTER] = t_in;
+            marks[rest_part::FRONT] = t_front;
+            marks[rest_part::RT] = t_rt;
+            marks[rest_part::PRELUDE] = t_prelude;
+            marks[rest_part::GATE] = t_gate;
+            marks[rest_part::NOTES] = t_stages;
+            marks[rest_part::STREAM] = t_stream;
+            marks[rest_part::POWER] = t_tail;
             diag::record_part(pass_phase::TAIL, t_tail.wrapping_sub(t_stages));
             diag::record_part(
                 if resting.is_some() {
@@ -1581,6 +1640,7 @@ async fn scan_task(
             s.profiles.dry.watch(esc, func, &held.keyboard, ms);
             s.profiles.dry.suppress(ms, unsettled)
         });
+        marks[rest_part::DRY] = cortex_m::peripheral::DWT::cycle_count();
         let r = if calibrating || quiet {
             steno::interrupt();
             pad = GamepadReport::ZERO;
@@ -1617,6 +1677,7 @@ async fn scan_task(
             r.consumer = ConsumerReport::new(consumer);
             r
         };
+        marks[rest_part::TYPER] = cortex_m::peripheral::DWT::cycle_count();
         if !m.is_still() || m.buttons != last_buttons {
             last_buttons = m.buttons;
             queue_mouse(m);
@@ -1658,6 +1719,14 @@ async fn scan_task(
         }
         last = r;
         let t_end = cortex_m::peripheral::DWT::cycle_count();
+        if in_steps {
+            diag::STEPPED.fetch_add(1, Ordering::Relaxed);
+        }
+        if rested {
+            marks[rest_part::TOP] = t_adc;
+            marks[rest_part::REPORTS] = t_end;
+            diag::record_rest(t0.wrapping_sub(t_wake), &marks);
+        }
         diag::record_phases([
             t_adc.wrapping_sub(t0),
             t_engine.wrapping_sub(t_adc),
@@ -1917,6 +1986,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 4 => Response::DiagScan(diag::scan()),
                 #[cfg(feature = "tasktime")]
                 6 => Response::DiagPass(diag::pass()),
+                7 => Response::DiagRest(diag::rest()),
                 5 => Response::DiagTasks(lykboard_board::tasktime::snapshot(
                     lykboard_board::leds::hclk_hz(),
                 )),
