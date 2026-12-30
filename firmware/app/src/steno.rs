@@ -360,12 +360,20 @@ pub fn typing(
                 *consumer = s.typer.media();
             }
             if let Some(c) = unicode {
-                s.tagteam.unicode_char(c, ms);
-                OUT.signal(());
+                unicode_out(s, c, ms);
             }
         }
         false
     })
+}
+
+/// A character the typer could not type goes to keymux. A character in a stroke's text now and then: in flash, not in
+/// the ITCM with the pass (`typing` is compiled into `scan_pass`).
+#[cold]
+#[inline(never)]
+fn unicode_out(s: &mut Steno, c: char, ms: u32) {
+    s.tagteam.unicode_char(c, ms);
+    OUT.signal(());
 }
 
 /// The typer's self-test (`lykboard-calib typetest`, tag-team 0x93): the keyboard-report counters, and when asked

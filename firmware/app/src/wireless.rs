@@ -796,10 +796,7 @@ impl Rig {
         let wireless = plan.source != Source::Wired;
         if wireless != self.floor_on || CAL_CHANGED.swap(false, Ordering::Relaxed) {
             self.floor_on = wireless;
-            shared
-                .profiles
-                .engine
-                .set_noise_floor(Some(NoiseFloor::from_calibration(&shared.cal)));
+            recompile_floor(shared);
         }
         shared
             .profiles
@@ -864,6 +861,17 @@ impl Rig {
         }
         false
     }
+}
+
+/// The engine's thresholds from the calibration in use (`Rig::update`): when the calibration or the power source
+/// changed, so in flash and not in the ITCM with the pass that asks.
+#[cold]
+#[inline(never)]
+fn recompile_floor(shared: &mut super::Shared) {
+    shared
+        .profiles
+        .engine
+        .set_noise_floor(Some(NoiseFloor::from_calibration(&shared.cal)));
 }
 
 // ---------------------------------------------------------------------------------------------------------------

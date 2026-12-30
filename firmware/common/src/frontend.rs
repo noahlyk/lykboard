@@ -652,6 +652,12 @@ impl Frontend {
         self.learning_on = on;
     }
 
+    /// Whether [`Self::take_event`] may have a key to give: asked on every scan, where the taking itself does not belong.
+    #[inline]
+    pub const fn has_event(&self) -> bool {
+        self.locked_evt != 0 || self.unlocked_evt != 0
+    }
+
     /// The next key that locked in (its calibration entry, noise measured, and its spring speed in thousandths of
     /// travel per ms, 0 if not timed) or went back to learning, since the last call.
     pub fn take_event(&mut self) -> Option<(usize, KeyEvent)> {

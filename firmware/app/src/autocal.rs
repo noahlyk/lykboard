@@ -75,6 +75,16 @@ pub fn on_scan(s: &mut Shared, now: u32) {
     if s.front.keys_in_press() > 0 || s.any_pressed {
         s.autocal.last_active = Some(now);
     }
+    if s.front.has_event() {
+        take_events(s, now);
+    }
+}
+
+/// The keys the frontend locked in or unlocked since the last scan: a few times in a session, so in flash and not in
+/// the ITCM with the pass that asks (`scan_pass`).
+#[cold]
+#[inline(never)]
+fn take_events(s: &mut Shared, now: u32) {
     let mut changed = false;
     while let Some((k, e)) = s.front.take_event() {
         match e {
