@@ -679,11 +679,18 @@ USB pins unused, VBUS open, VDDH = VDD = +3V3.
 
 #### Bus-powered hubs
 
-A bus-powered hub gives each port 100 mA, and Linux does not set a configuration that asks for more, so the board
-offers two: 500 mA first, 100 mA second (LEDs off). Until one is set it runs at half clock with the sensors and LEDs off
-and the brain in reset, then comes up in steps (`steno_common::usbpower`; `lykboard-calib diag`, line `usb power`).
-Estimates, not measured: under 100 mA before configuration (87), about 320 mA in the 100 mA configuration, so it
-declares far less than it draws and works only while the hub's other ports leave that much.
+Until the host sets a configuration the board runs at half clock with the sensors and LEDs off and the brain in reset,
+then comes up in steps (`steno_common::usbpower`; `lykboard-calib diag`, line `usb power`). By default it has one
+configuration, 500 mA.
+
+A bus-powered hub gives each port 100 mA, and Linux does not set a configuration that asks for more. **Hub mode**
+(`lykboard-calib usb hubmode on`, a stored board flag, off by default, from the next plug-in) makes the board offer two:
+500 mA first, 100 mA second (LEDs off). **Windows does not work in hub mode**: it takes a device as composite (the
+generic parent driver, then HID per interface) only with a single configuration (Microsoft, "Enumeration of USB
+composite devices"), so with two it loads no driver, never sets a configuration, and the board stays in the waiting
+state, dark. From `5a93cce` to `6dec350` (2026-12-29) the two configurations were always on, and the board was dead on
+Windows. Estimates, not measured: under 100 mA before configuration (87), about 320 mA in the 100 mA configuration, so
+in hub mode it declares far less than it draws and works only while the hub's other ports leave that much.
 
 Firmware cannot change what the charger takes: USB500 is strapped, so with a cell that wants charge the input takes up
 to 500 mA from plug-in (the charger backs off only once its input sags to 4.5 V, VIN-DPM). Hardware change: EN1

@@ -286,6 +286,11 @@ With keymux, which turns game mode on while a game window is in front:
 - **BIOS / boot menu** (boot protocol): a plain keyboard, so F1-F12 type, the key left of Q is Tab, no home-row mods, 6 keys at once.
 - Media and volume keys are standard consumer usages (any OS); NKRO in the OS.
 - macOS: Super is Cmd, Alt is Option. A non-US host layout moves characters, and right Alt may be AltGr.
+- Windows, macOS, Linux: one USB configuration (500 mA), a plain composite device, nothing to install.
+  **Bus-powered hub** (Linux): `lykboard-calib usb hubmode on` adds a second, 100 mA configuration (LEDs off) that
+  Linux can set there. **It breaks Windows**: with two configurations Windows loads no driver and the board stays dark.
+  Stored on the board, from the next plug-in; `usb hubmode off` (the default) before using it on Windows, `usb hubmode`
+  prints it.
 - Needs a PC with keymux: command ids, window / game detection, solver offload. Steno characters US QWERTY lacks work
   without it, as far as the PC allows ([Unicode modes](#text-on-another-computer)).
 
@@ -1043,6 +1048,11 @@ brain that stops answering is reset up to three times.
 
 `cargo run -p lykboard-calib -- info` shows `scan errors` (0 is healthy). A scan that keeps failing releases every key and
 keeps USB up.
+
+**Dark and typing nothing on Windows** (works on Linux): the board offers two USB configurations, so Windows loads
+no driver and never sets one, and the board waits in its low-power state. Either hub mode is on (`calib usb hubmode`
+prints it; `usb hubmode off`, then replug) or the firmware is from 2026-12-29 before the fix (`5a93cce` to
+`6dec350`: flash the current one, from Linux).
 
 ## If letters go missing
 
