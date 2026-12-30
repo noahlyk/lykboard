@@ -72,6 +72,7 @@ pub mod rawgesture;
 pub mod recovery;
 pub mod refs;
 pub mod rest;
+pub mod rocket;
 pub mod rt;
 pub mod rtauto;
 pub mod sampler;

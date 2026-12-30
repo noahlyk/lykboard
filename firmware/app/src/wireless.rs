@@ -724,6 +724,11 @@ impl Rig {
         self.keys.filter(down, stroke, Confirm::fn_down(travel), ms);
     }
 
+    /// The Rocket League chord (`steno_common::rocket`) was struck: its Fn+Enter press selects no Bluetooth host.
+    pub const fn radio_chord_used(&mut self) {
+        self.keys.host.consume_ble();
+    }
+
     /// After the engine: the new plan, applied. `activity`: a key is down. `steno`: the steno profile is active.
     /// Returns true when the cable has been plugged or unplugged (the caller restarts the chip), after any flash work
     /// in flight (`power::Drain`, at most `power::DRAIN_MAX_MS`). Switched off, it shuts down here, after the same
