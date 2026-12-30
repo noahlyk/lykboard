@@ -977,3 +977,71 @@ fn a_lexicon_push_given_up_half_way_into_the_other_bank_leaves_the_solver_its_le
     assert!(!b.session.lexicon_rewritten());
     assert_eq!(restart(b.store).1.as_deref(), Some(&old[..]));
 }
+
+// ---- The dictionary overlay across updates ----
+
+/// 2026-12-30: after a brain flash and the lexicon's banks keymux said the brain had no overlay. The overlay lies in
+/// the gap below the app slots (`partitions::OVERLAY`): a brain image update, a dictionary push and lexicon pushes
+/// into either bank, cut off or whole, never touch a byte of it, and every restart opens the same entries.
+#[test]
+fn the_overlay_survives_image_updates_dictionary_and_lexicon_pushes_and_restarts() {
+    use steno_brain_core::overlay::{Overlay, Via};
+    use steno_protocol::dict::{Item, Outline, op, origin};
+    fn region(s: &Store<SimNor>) -> Vec<u8> {
+        s.chip.borrow().nor.bytes(OVERLAY.0, OVERLAY.1 as usize)
+    }
+    fn reopened(s: &mut Store<SimNor>) -> (usize, u32, u32) {
+        let ov = Overlay::open(&mut Via(s));
+        assert!(ov.present(), "the brain has an overlay");
+        (ov.len(), ov.seq(), ov.generation())
+    }
+    for (table, size) in [(FLASH_128MB, 128 * MB), (FLASH_64MB, 64 * MB)] {
+        let (mut s, _) = restart(store(table, size));
+        let mut ov = Overlay::open(&mut Via(&mut s));
+        assert!(ov.present());
+        for i in 1..=129u32 {
+            let text = format!("entry {i}");
+            let put = Item {
+                op: op::PUT,
+                origin: origin::HOST,
+                outline: Outline::new(&[i]).unwrap(),
+                text: text.as_bytes(),
+            };
+            ov.apply(&mut Via(&mut s), [put], 1000, 0).unwrap();
+        }
+        let want = (129, ov.seq(), ov.generation());
+        drop(ov);
+        let before = region(&s);
+        assert_eq!(reopened(&mut s), want);
+        // A brain flash into the slot not running, and the restart into it
+        s.parts.slot = 0;
+        assert_eq!(push(&mut s, Part::Image, &image(300_000, 7), 2), ack::OK);
+        s.parts.slot = 1;
+        let (mut s, _) = restart(s);
+        assert_eq!(region(&s), before, "an image update");
+        assert_eq!(reopened(&mut s), want);
+        // A dictionary push, then lexicon pushes: bank 0, one cut off into bank 1, bank 1 whole, bank 0 again
+        assert_eq!(push(&mut s, Part::Dict, &image(300_000, 8), 3), ack::OK);
+        assert_eq!(region(&s), before, "a dictionary push");
+        assert_eq!(
+            push(&mut s, Part::Lexicon, &lexicon(200_000, 1, 3), 1),
+            ack::OK
+        );
+        let (mut s, _) = restart(s);
+        cut_push(&mut s, &lexicon(200_000, 2, 3), 100_000);
+        let (mut s, _) = restart(s);
+        assert_eq!(
+            push(&mut s, Part::Lexicon, &lexicon(200_000, 2, 3), 2),
+            ack::OK
+        );
+        let (mut s, _) = restart(s);
+        assert_eq!(
+            push(&mut s, Part::Lexicon, &lexicon(200_000, 3, 3), 3),
+            ack::OK
+        );
+        let (mut s, open) = restart(s);
+        assert!(open.is_some());
+        assert_eq!(region(&s), before, "lexicon pushes");
+        assert_eq!(reopened(&mut s), want);
+    }
+}
