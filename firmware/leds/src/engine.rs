@@ -11,7 +11,8 @@
 //!    the brain is not answering), the active layer (keys that do something on it in the layer's colour, the rest dim;
 //!    the special keys of the layer, [`Hints`], each in a colour of their own)
 //! 2. Caps Lock (the Caps key, amber); game mode on (the game key, steady pink, [`GAME_ON`]; a short flash on the key
-//!    when game mode changes, [`game_flash`]); calibration needed (no valid page): one key ([`Inputs::cal_keys`], T3) gives
+//!    when game mode changes, [`game_flash`]); analog WASD on in the active slot (its four keys, steady gold,
+//!    [`WASD_ON`]; a short flash on them when it is toggled, [`wasd_flash`]); calibration needed (no valid page): one key ([`Inputs::cal_keys`], T3) gives
 //!    [`CAL_HARD_CYCLES`] rounds of the bright amber double blink once the LEDs are up (power-up, plug-in, `calib
 //!    reset`), then pulses softly to a dim amber every few seconds for as long as there is no page; the rest of the
 //!    board shows the normal mode throughout ([`cal_look`]; the bright blinks draw over 3 and 4)
@@ -121,11 +122,17 @@ pub const GAME_FLASH_OFF_MS: u32 = 240;
 /// The game key `t` ms after game mode changed to `on`: the flash's colour (black between the pulses), `None` once
 /// it is over ([`GAME_FLASH_ON_MS`], [`GAME_FLASH_OFF_MS`]).
 pub const fn game_flash(on: bool, t: u32) -> Option<Rgb> {
+    toggle_flash(on, t, HINT_GAME)
+}
+
+/// A switch's confirmation `t` ms after it went `on`: two pulses of `colour` (100 ms lit, 80 ms dark, twice), or one
+/// white flash going off; `None` once it is over ([`GAME_FLASH_ON_MS`], [`GAME_FLASH_OFF_MS`]).
+const fn toggle_flash(on: bool, t: u32, colour: Rgb) -> Option<Rgb> {
     if on {
         if t >= GAME_FLASH_ON_MS {
             None
         } else if t % 180 < 100 {
-            Some(HINT_GAME)
+            Some(colour)
         } else {
             Some(Rgb::BLACK)
         }
@@ -134,6 +141,25 @@ pub const fn game_flash(on: bool, t: u32) -> Option<Rgb> {
     } else {
         Some(Rgb::WHITE)
     }
+}
+
+/// Colour of analog WASD (W A S D as a gamepad stick): gold `ffc800`. Not a profile background (gaming red-orange,
+/// typing blue, steno green, raw white) and not the game mode pink: against the gaming red it differs by its green,
+/// against typing blue and steno green by its red, against raw white by having no blue.
+pub const HINT_WASD: Rgb = Rgb::new(255, 200, 0);
+/// The WASD toggle key (Fn+G) while Fn is held and analog WASD is off: the game key's dim white.
+pub const HINT_WASD_OFF: Rgb = HINT_GAME_OFF;
+/// The analog WASD indicator ([`Inputs::wasd_keys`] while [`Inputs::wasd_mode`]): the four keys steady gold on every
+/// layer, profile and look, at the level of the Caps Lock and game mode indicators.
+pub const WASD_ON: Rgb = HINT_WASD.scale(200);
+/// Analog WASD went on: its four keys flash [`HINT_WASD`] twice (as long as the game key's, [`GAME_FLASH_ON_MS`]) ...
+pub const WASD_FLASH_ON_MS: u32 = GAME_FLASH_ON_MS;
+/// ... went off: one white flash ([`GAME_FLASH_OFF_MS`]).
+pub const WASD_FLASH_OFF_MS: u32 = GAME_FLASH_OFF_MS;
+
+/// The WASD keys `t` ms after analog WASD was toggled to `on` (two gold pulses, or one white flash); `None` once over.
+pub const fn wasd_flash(on: bool, t: u32) -> Option<Rgb> {
+    toggle_flash(on, t, HINT_WASD)
 }
 /// Colour of the knob keys (volume, brightness, LED brightness, scroll): violet.
 pub const HINT_KNOB: Rgb = Rgb::new(200, 0, 255);
@@ -148,6 +174,8 @@ pub struct Hints {
     pub f12: Mask,
     /// The game mode key: [`HINT_GAME`] (game mode on) or [`HINT_GAME_OFF`].
     pub game: Mask,
+    /// The analog WASD toggle (Fn+G): [`HINT_WASD`] (analog WASD on in the active slot) or [`HINT_WASD_OFF`].
+    pub wasd: Mask,
     /// Analog knob keys: [`HINT_KNOB`].
     pub knob: Mask,
     /// Keys that go to profile `n` (the base profile key, the steno key, the raw gesture's Space): that profile's
@@ -164,6 +192,8 @@ impl Hints {
             Some(HINT_F12)
         } else if self.game & b != 0 {
             Some(HINT_GAME)
+        } else if self.wasd & b != 0 {
+            Some(HINT_WASD)
         } else if self.knob & b != 0 {
             Some(HINT_KNOB)
         } else {
@@ -252,6 +282,11 @@ pub struct Inputs<'a> {
     /// LEDs of the game mode indicator (the game key, R1C1; `steno_common::ledmap::GAME_KEY`): steady [`GAME_ON`]
     /// while [`Self::game_mode`], and the flash when it changes.
     pub game_keys: Mask,
+    /// Analog WASD is on in the active slot (`extras::WasdMode::Analog`: the four keys are a gamepad stick).
+    pub wasd_mode: bool,
+    /// LEDs of the four WASD keys of the active slot (`Extras::wasd`, the default W A S D): steady [`WASD_ON`] while
+    /// [`Self::wasd_mode`], and the flash when it is toggled.
+    pub wasd_keys: Mask,
     /// LEDs that show [`CalState::Needed`] (the T3 key; `steno_common::ledmap::CAL_KEY`). Read only then.
     pub cal_keys: Mask,
     pub brain: Brain,
@@ -362,6 +397,18 @@ struct Ctx {
     cal_t: Option<u32>,
     /// The game key's flash this frame ([`game_flash`]).
     game_flash: Option<Rgb>,
+    /// The WASD keys' flash this frame ([`wasd_flash`]).
+    wasd_flash: Option<Rgb>,
+}
+
+impl Ctx {
+    /// The confirmation flash LED `i` shows this frame, if any: the game key's, else the WASD keys'.
+    fn flash_on(&self, inp: &Inputs, i: usize) -> Option<Rgb> {
+        let b = bit(i);
+        self.game_flash
+            .filter(|_| inp.game_keys & b != 0)
+            .or_else(|| self.wasd_flash.filter(|_| inp.wasd_keys & b != 0))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -383,6 +430,11 @@ pub struct Engine {
     game_prev: Option<bool>,
     /// The game key's flash: to which state, since when.
     game_since: Option<(bool, u32)>,
+    /// Analog WASD as of the last frame and the slot it was in (`None` before the first): a change in the same slot
+    /// starts the WASD keys' flash (a profile switch shows the new slot's state, steady, without a flash).
+    wasd_prev: Option<(u8, bool)>,
+    /// The WASD keys' flash: to which state, since when.
+    wasd_since: Option<(bool, u32)>,
     /// Keys down in the last frame (a new one starts a ripple).
     prev_pressed: Mask,
     ripples: Ripples,
@@ -481,6 +533,8 @@ impl Engine {
             started: false,
             game_prev: None,
             game_since: None,
+            wasd_prev: None,
+            wasd_since: None,
             prev_pressed: 0,
             ripples: Ripples::new(),
             steno: StenoLook::new(),
@@ -498,6 +552,7 @@ impl Engine {
                 fx: 0,
                 cal_t: None,
                 game_flash: None,
+                wasd_flash: None,
             },
             shown: 0,
             shown_set: false,
@@ -656,6 +711,22 @@ impl Engine {
         if game_flash.is_none() {
             self.game_since = None;
         }
+        // analog WASD toggled in this slot (Fn+G, `wasd toggle` or `set`, a profile load): its keys confirm it
+        if self
+            .wasd_prev
+            .is_some_and(|(slot, on)| slot == inp.slot && on != inp.wasd_mode)
+        {
+            self.wasd_since = Some((inp.wasd_mode, now));
+        } else if self.wasd_prev.is_some_and(|(slot, _)| slot != inp.slot) {
+            self.wasd_since = None;
+        }
+        self.wasd_prev = Some((inp.slot, inp.wasd_mode));
+        let wasd_flash = self
+            .wasd_since
+            .and_then(|(on, since)| wasd_flash(on, now.wrapping_sub(since)));
+        if wasd_flash.is_none() {
+            self.wasd_since = None;
+        }
         if inp.cal != CalState::Needed || inp.usb == Usb::Unconfigured {
             self.cal_since = None;
         } else if self.level >= 1000 && up {
@@ -716,6 +787,7 @@ impl Engine {
             fx: effect,
             cal_t: self.cal_since.map(|s| now.wrapping_sub(s)),
             game_flash,
+            wasd_flash,
         };
         Plan {
             power,
@@ -776,16 +848,19 @@ impl Engine {
                 Drawn::overlay(alert_colour(a, ctx.now))
             } else if inp.depth_view && !inp.rescue && !matches!(inp.cal, CalState::Running(_)) {
                 let game = inp.game_keys & bit(i) != 0;
-                match ctx.game_flash {
-                    Some(c) if game => Drawn::overlay(c),
-                    // the game mode indicator, while its key is at rest: pressed, it shows its travel like the rest
+                let wasd = inp.wasd_keys & bit(i) != 0;
+                match ctx.flash_on(inp, i) {
+                    Some(c) => Drawn::overlay(c),
+                    // the game mode and WASD indicators, while their keys are at rest: pressed, a key shows its
+                    // travel like the rest (the WASD keys then show the stick's travel)
                     _ if game && inp.game_mode && d == 0 => Drawn::overlay(GAME_ON),
+                    _ if wasd && inp.wasd_mode && d == 0 => Drawn::overlay(WASD_ON),
                     // the travel itself (the peak since the last frame, rest noise cut), not the glow's fading tail
                     _ => Drawn::overlay(depth_colour((inp.has_depth & bit(i) != 0).then_some(d))),
                 }
             } else {
                 let s = steno.as_ref();
-                let flash = ctx.game_flash.filter(|_| inp.game_keys & bit(i) != 0);
+                let flash = ctx.flash_on(inp, i);
                 led_colour(cfg, inp, &self.ripples, s, i, g, ctx.now, ctx.cal_t, flash)
             };
             let level = if drawn.overlay {
@@ -1069,7 +1144,7 @@ fn led_colour(
     glow: u16,
     now: u32,
     cal_t: Option<u32>,
-    game_flash: Option<Rgb>,
+    flash: Option<Rgb>,
 ) -> Drawn {
     let col = cfg.colors[usize::from(inp.slot).min(SLOTS - 1)];
     let b = bit(i);
@@ -1118,6 +1193,13 @@ fn led_colour(
             } else {
                 HINT_GAME_OFF
             }
+        } else if inp.layer_keys & b != 0 && inp.hints.wasd & b != 0 {
+            // the WASD toggle says the same: bright gold while analog WASD is on, dim white while it is off
+            if inp.wasd_mode {
+                HINT_WASD
+            } else {
+                HINT_WASD_OFF
+            }
         } else if inp.layer_keys & b != 0 {
             // a special key is a little brighter than the plain layer keys
             inp.hints
@@ -1134,6 +1216,12 @@ fn led_colour(
         base = AMBER.scale(200);
         lifted = true;
     }
+    // analog WASD on: its four keys gold on every layer and look (unless one is the toggle itself, hinted above)
+    let wasd_hinted = inp.layer != Layer::Base && inp.layer_keys & inp.hints.wasd & b != 0;
+    if inp.wasd_mode && inp.wasd_keys & b != 0 && !wasd_hinted {
+        base = WASD_ON;
+        lifted = true;
+    }
     // game mode on: the game key pink on every layer and look (the Fn hint above already says so, brighter)
     let game_hinted = inp.layer != Layer::Base && inp.layer_keys & inp.hints.game & b != 0;
     if inp.game_mode && inp.game_keys & b != 0 && !game_hinted {
@@ -1141,8 +1229,8 @@ fn led_colour(
         lifted = true;
     }
     // a running calibration covers the flash like everything else
-    let game_flash = game_flash.filter(|_| !matches!(inp.cal, CalState::Running(_)));
-    lifted |= game_flash.is_some();
+    let flash = flash.filter(|_| !matches!(inp.cal, CalState::Running(_)));
+    lifted |= flash.is_some();
     let look = match cal_t {
         Some(t) if inp.cal == CalState::Needed && inp.cal_keys & b != 0 => Some(cal_look(t)),
         _ => None,
@@ -1178,8 +1266,8 @@ fn led_colour(
         c = Rgb::WHITE;
         weight = 255;
     }
-    // the game key's flash: over its glow (the key was just pressed to toggle it) and its hint
-    if let Some(f) = game_flash {
+    // the game key's or the WASD keys' flash: over the glow (a key was just pressed to toggle it) and the hint
+    if let Some(f) = flash {
         c = f;
         weight = 255;
     }

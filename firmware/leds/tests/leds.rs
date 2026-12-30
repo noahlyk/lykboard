@@ -28,6 +28,11 @@ const APB2: u32 = 108_000_000;
 
 /// The rig's game mode indicator LED (the board's is R1C1's, `ledmap::GAME_KEY`).
 const GAME_LED: usize = 2;
+/// The rig's four WASD LEDs (W over A S D, a cluster as on the board; the board's are the slot's `Extras::wasd`).
+const WASD_LEDS: [usize; 4] = [20, 32, 33, 34];
+const WASD_MASK: Mask = bit(20) | bit(32) | bit(33) | bit(34);
+/// The rig's WASD toggle (Fn+G on the board).
+const WASD_TOGGLE_LED: usize = 35;
 
 /// A stand-in board for the engine tests: 13 columns x 6 rows at the 19.29 mm pitch (the real table is generated in
 /// `steno-common`, `ledmap::LED_POS`).
@@ -531,6 +536,8 @@ struct Rig {
     caps: Mask,
     game_mode: bool,
     game_keys: Mask,
+    wasd_mode: bool,
+    wasd_keys: Mask,
     cal_keys: Mask,
     cal: CalState,
     slot: u8,
@@ -560,6 +567,8 @@ impl Rig {
             caps: 0,
             game_mode: false,
             game_keys: bit(GAME_LED),
+            wasd_mode: false,
+            wasd_keys: WASD_MASK,
             cal_keys: bit(0),
             cal: CalState::Ok,
             slot: 1,
@@ -588,6 +597,8 @@ impl Rig {
             caps: self.caps,
             game_mode: self.game_mode,
             game_keys: self.game_keys,
+            wasd_mode: self.wasd_mode,
+            wasd_keys: self.wasd_keys,
             cal_keys: self.cal_keys,
             brain: self.brain,
             cal: self.cal,
@@ -629,6 +640,8 @@ impl Rig {
             caps: self.caps,
             game_mode: self.game_mode,
             game_keys: self.game_keys,
+            wasd_mode: self.wasd_mode,
+            wasd_keys: self.wasd_keys,
             cal_keys: self.cal_keys,
             brain: self.brain,
             cal: self.cal,
@@ -828,22 +841,27 @@ fn the_special_fn_keys_each_have_a_colour_of_their_own() {
     r.cfg.brightness = 255;
     r.cfg.mode = Mode::Solid;
     r.layer = Layer::Fn;
-    // LEDs 10 to 16: a plain layer key, Caps, F12, game mode, a knob key, the steno key and the raw key
-    r.layer_keys = (10..=16).fold(0, |m, i| m | bit(i));
+    // LEDs 10 to 17: a plain layer key, Caps, F12, game mode, a knob key, the steno key, the raw key and the WASD
+    // toggle
+    r.layer_keys = (10..=17).fold(0, |m, i| m | bit(i));
     r.hints = Hints {
         caps: bit(11),
         f12: bit(12),
         game: bit(13),
+        wasd: bit(17),
         knob: bit(14),
         profile: [0, 0, bit(15), bit(16)],
     };
     // the game key at its brightest pink: game mode on (off it is a dim white, `game_mode_shows_while_fn_is_held`)
     r.game_mode = true;
+    // and the WASD toggle at its brightest gold
+    r.wasd_mode = true;
+    r.wasd_keys = 0;
     let f = r.settle();
     let plain = f.0[10];
-    let [caps, f12, game, knob, steno, raw] = [11, 12, 13, 14, 15, 16].map(|i| f.0[i]);
-    // all seven are told apart from each other, with some margin (the gamma curve squeezes the dim values)
-    let all = [plain, caps, f12, game, knob, steno, raw];
+    let [caps, f12, game, knob, steno, raw, wasd] = [11, 12, 13, 14, 15, 16, 17].map(|i| f.0[i]);
+    // all eight are told apart from each other, with some margin (the gamma curve squeezes the dim values)
+    let all = [plain, caps, f12, game, knob, steno, raw, wasd];
     for (i, a) in all.iter().enumerate() {
         for (j, b) in all.iter().enumerate().skip(i + 1) {
             // (at the top of the range, 192: the gamma leaves these as about half the counts they had at 255)
@@ -854,6 +872,10 @@ fn the_special_fn_keys_each_have_a_colour_of_their_own() {
     assert!(caps.r > caps.g && caps.g > caps.b * 2, "caps {caps:?}");
     assert!(f12.g >= f12.r && f12.r > f12.b * 2, "f12 {f12:?}");
     assert!(game.r > game.b && game.b > game.g * 2, "game {game:?}");
+    assert!(
+        wasd.r > wasd.g && wasd.g > caps.g && wasd.b == 0,
+        "wasd {wasd:?}"
+    );
     assert!(knob.b > knob.r && knob.r > knob.g, "knob {knob:?}");
     assert!(steno.g > steno.r && steno.g > steno.b, "steno {steno:?}");
     assert!(
@@ -1333,7 +1355,7 @@ fn the_brightest_frames_at_the_top_stay_under_the_cap() {
     for brightness in [LedConfig::MAX_BRIGHTNESS, 255] {
         for mode in [Mode::Solid, Mode::Reactive, Mode::Breathe, Mode::Dark] {
             for slot in 0..4u8 {
-                for case in 0..9 {
+                for case in 0..10 {
                     let mut r = Rig::new();
                     r.cfg.brightness = brightness;
                     r.cfg.mode = mode;
@@ -1369,12 +1391,24 @@ fn the_brightest_frames_at_the_top_stay_under_the_cap() {
                             r.layer_keys = !0;
                             r.hints.game = 0xFFFF;
                         }
+                        8 => {
+                            // analog WASD on every key, Fn held over all of them
+                            r.wasd_mode = true;
+                            r.wasd_keys = !0;
+                            r.layer = Layer::Fn;
+                            r.layer_keys = !0;
+                            r.hints.wasd = 0xFFFF;
+                        }
                         _ => r.cal = CalState::Running(!0),
                     }
                     for n in 0..80 {
                         // case 7: game mode toggles every 400 ms, so the flashes are in it too
                         if case == 7 && n % 25 == 24 {
                             r.game_mode = !r.game_mode;
+                        }
+                        // case 8: analog WASD toggles every 400 ms (in the same slot: its flashes)
+                        if case == 8 && n % 25 == 24 {
+                            r.wasd_mode = !r.wasd_mode;
                         }
                         let (plan, f) = r.frame();
                         let ma = power::frame_ma(&f);
@@ -1484,6 +1518,8 @@ fn slices_equal_a_whole_frame() {
             caps: 0,
             game_mode: false,
             game_keys: 0,
+            wasd_mode: false,
+            wasd_keys: 0,
             cal_keys: 0,
             brain: Brain::NotFitted,
             cal: CalState::Ok,
@@ -1514,6 +1550,8 @@ fn slices_equal_a_whole_frame() {
             caps: 0,
             game_mode: false,
             game_keys: 0,
+            wasd_mode: false,
+            wasd_keys: 0,
             cal_keys: 0,
             brain: Brain::NotFitted,
             cal: CalState::Ok,
@@ -2590,6 +2628,451 @@ fn the_game_indicator_stays_under_the_cap() {
     r.pressed = !0;
     for n in 0..200 {
         if n % 30 == 29 {
+            r.game_mode = !r.game_mode;
+        }
+        let f = r.frame().1;
+        assert!(power::frame_ma(&f) <= power::MAX_TOTAL_MA);
+        assert!(r.e.last_ma <= power::MAX_TOTAL_MA);
+    }
+}
+
+// ---- analog WASD indicator (the slot's four WASD keys on the board) ----
+
+/// The WASD indicator's gold (`WASD_ON`, `HINT_WASD`) as it comes out: red first, green a good part of it (the gaming
+/// red-orange and the Caps amber have far less), no blue.
+fn is_gold(c: steno_leds::color::Rgb16) -> bool {
+    c.b == 0 && c.g > 0 && c.r > c.g && u32::from(c.g) * 10 > u32::from(c.r) * 4
+}
+
+/// A rig and its twin with the same settings: one with analog WASD on, one off.
+fn wasd_rigs(mode: Mode, slot: u8, brightness: u8) -> (Rig, Rig) {
+    let mk = |on| {
+        let mut r = Rig::new();
+        r.cfg.mode = mode;
+        r.cfg.brightness = brightness;
+        r.slot = slot;
+        r.wasd_mode = on;
+        r.uncapped = true;
+        r
+    };
+    (mk(true), mk(false))
+}
+
+#[test]
+fn analog_wasd_on_lights_its_four_keys_gold_in_every_look_and_off_leaves_them_alone() {
+    for brightness in [
+        LedConfig::MIN_BRIGHTNESS,
+        96,
+        160,
+        LedConfig::MAX_BRIGHTNESS,
+    ] {
+        for mode in LOOKS {
+            for slot in 0..4u8 {
+                let (mut on, mut off) = wasd_rigs(mode, slot, brightness);
+                // the same rig with no WASD keys at all: what the keys show without the feature
+                let mut none = Rig::new();
+                none.cfg = off.cfg;
+                none.slot = slot;
+                none.uncapped = true;
+                none.wasd_keys = 0;
+                none.wasd_mode = true;
+                let (a, b, n) = (
+                    settle16(&mut on, 80),
+                    settle16(&mut off, 80),
+                    settle16(&mut none, 80),
+                );
+                let what = format!("{mode:?} slot {slot} brightness {brightness}");
+                for l in WASD_LEDS {
+                    assert!(is_gold(a.0[l]), "{what}: on, LED {l} {:?}", a.0[l]);
+                    assert_ne!(a.0[l], b.0[l], "{what}: LED {l}");
+                    // off: no indicator, the key looks like any other
+                    assert_eq!(b.0[l], n.0[l], "{what}: off, LED {l}");
+                    // the four keys alike
+                    assert_eq!(a.0[l], a.0[WASD_LEDS[0]], "{what}: LED {l}");
+                }
+                // only the four keys change
+                for i in 0..NUM_LEDS {
+                    if WASD_MASK & bit(i) == 0 {
+                        assert_eq!(a.0[i], b.0[i], "{what}: LED {i}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_wasd_gold_is_no_profile_colour_nor_the_game_pink_and_as_bright_as_caps() {
+    // in the colour itself: every profile background and the pink differ from it in a whole channel
+    for (n, c) in DEFAULT_COLORS.iter().enumerate() {
+        let far = |a: u8, b: u8| a.abs_diff(b) >= 100;
+        assert!(
+            far(c.r, HINT_WASD.r) || far(c.g, HINT_WASD.g) || far(c.b, HINT_WASD.b),
+            "profile {n} {c:?}"
+        );
+    }
+    assert_ne!(HINT_WASD, HINT_GAME);
+    const { assert!(HINT_GAME.b > 100 && HINT_WASD.b == 0 && HINT_WASD.g >= 200 && HINT_GAME.g == 0) };
+    // as it comes out, beside each profile's own keys
+    for slot in [0u8, 1, 3] {
+        let (mut on, _) = wasd_rigs(Mode::Solid, slot, 160);
+        let f = settle16(&mut on, 80);
+        let (w, bg) = (f.0[WASD_LEDS[0]], f.0[WASD_LEDS[0] + 1]);
+        assert!(is_gold(w), "slot {slot}: {w:?}");
+        assert!(
+            !is_gold(bg),
+            "slot {slot}: the background {bg:?} is not gold"
+        );
+    }
+    // the game indicator beside it stays pink: the two never look alike
+    let (mut on, _) = wasd_rigs(Mode::Solid, 0, 160);
+    on.game_mode = true;
+    let f = settle16(&mut on, 80);
+    assert!(is_pink(f.0[GAME_LED]) && !is_gold(f.0[GAME_LED]));
+    assert!(is_gold(f.0[WASD_LEDS[0]]) && !is_pink(f.0[WASD_LEDS[0]]));
+    // the level of the Caps Lock indicator (200 of 255 before the brightness): the red channels match
+    let (mut on, _) = wasd_rigs(Mode::Solid, 0, 160);
+    let mut caps = Rig::new();
+    caps.cfg = on.cfg;
+    caps.slot = 0;
+    caps.uncapped = true;
+    caps.caps = bit(WASD_LEDS[0]);
+    let (w, c) = (
+        settle16(&mut on, 80).0[WASD_LEDS[0]],
+        settle16(&mut caps, 80).0[WASD_LEDS[0]],
+    );
+    assert_eq!(w.r, c.r, "{w:?} {c:?}");
+    // and not the Caps amber: far more green
+    assert!(w.g > c.g * 2, "{w:?} {c:?}");
+}
+
+#[test]
+fn analog_wasd_shows_while_fn_is_held_bright_gold_on_dim_white_off() {
+    for mode in LOOKS {
+        for slot in 0..4u8 {
+            let (mut on, mut off) = wasd_rigs(mode, slot, 160);
+            for r in [&mut on, &mut off] {
+                r.layer = Layer::Fn;
+                // the toggle, a plain Fn key, and W A S D themselves doing something on the layer too
+                r.layer_keys = bit(WASD_TOGGLE_LED) | bit(WASD_TOGGLE_LED + 1) | WASD_MASK;
+                r.hints.wasd = bit(WASD_TOGGLE_LED);
+            }
+            let (a, b) = (settle16(&mut on, 80), settle16(&mut off, 80));
+            let what = format!("{mode:?} slot {slot}");
+            let (gold, white) = (a.0[WASD_TOGGLE_LED], b.0[WASD_TOGGLE_LED]);
+            assert!(is_gold(gold), "{what}: {gold:?}");
+            // off: a dim neutral white, nothing like the gold, and not the Fn layer's cyan
+            assert!(
+                white.r == white.g && white.g == white.b && white.r > 0,
+                "{what}: {white:?}"
+            );
+            assert!(white.r * 3 < gold.r, "{what}: dim against the gold");
+            let cyan = b.0[WASD_TOGGLE_LED + 1];
+            assert!(cyan.r == 0 && cyan.b > 0, "{what}: {cyan:?}");
+            // the toggle is brighter than the indicator on W A S D, which stays on over the Fn layer
+            for l in WASD_LEDS {
+                assert!(is_gold(a.0[l]), "{what}: LED {l} {:?}", a.0[l]);
+                assert!(gold.r > a.0[l].r, "{what}: the toggle stands out");
+                assert!(!is_gold(b.0[l]), "{what}: off, LED {l}");
+            }
+        }
+    }
+}
+
+#[test]
+fn analog_wasd_shows_on_the_other_layers_and_under_the_rescue_light() {
+    for layer in [Layer::Mouse, Layer::Nav, Layer::NoHrm, Layer::Cmd] {
+        let (mut on, mut off) = wasd_rigs(Mode::Reactive, 0, 160);
+        on.layer = layer;
+        off.layer = layer;
+        let (a, b) = (settle16(&mut on, 80), settle16(&mut off, 80));
+        for l in WASD_LEDS {
+            assert!(is_gold(a.0[l]), "{layer:?}");
+            assert!(!is_gold(b.0[l]), "{layer:?}");
+        }
+    }
+    let (mut on, _) = wasd_rigs(Mode::Dark, 0, 160);
+    on.cfg.enabled = false;
+    on.rescue = true;
+    on.layer = Layer::Fn;
+    let f = settle16(&mut on, 10);
+    for l in WASD_LEDS {
+        assert!(is_gold(f.0[l]), "rescue light: LED {l}");
+    }
+}
+
+#[test]
+fn analog_wasd_keys_glow_when_pressed_and_hold_the_gold_at_rest() {
+    let (mut on, _) = wasd_rigs(Mode::Reactive, 0, 160);
+    let rest = settle16(&mut on, 80).0[WASD_LEDS[0]];
+    // the stick pushed half way: the key glows over its gold, brighter, and gold again once let go
+    on.depth[WASD_LEDS[0]] = 500;
+    on.pressed = bit(WASD_LEDS[0]);
+    let pushed = on.frame16().0[WASD_LEDS[0]];
+    assert!(lum16(pushed) > lum16(rest), "{pushed:?} {rest:?}");
+    on.depth[WASD_LEDS[0]] = 0;
+    on.pressed = 0;
+    let after = settle16(&mut on, 60).0[WASD_LEDS[0]];
+    assert_eq!(after, rest);
+}
+
+fn lum16(c: steno_leds::color::Rgb16) -> u32 {
+    u32::from(c.r) + u32::from(c.g) + u32::from(c.b)
+}
+
+#[test]
+fn analog_wasd_shows_in_the_depth_view_while_its_keys_are_at_rest() {
+    let (mut on, mut off) = wasd_rigs(Mode::Reactive, 0, 160);
+    on.depth_view = true;
+    off.depth_view = true;
+    let (a, b) = (settle16(&mut on, 80), settle16(&mut off, 80));
+    for l in WASD_LEDS {
+        assert!(is_gold(a.0[l]), "{:?}", a.0[l]);
+        // off: the depth view's red at rest, like every key
+        assert_eq!(b.0[l], b.0[GAME_LED + 1]);
+    }
+    // pushed, a key shows its travel like the others (what the stick reads)
+    on.depth[WASD_LEDS[1]] = 600;
+    off.depth[WASD_LEDS[1]] = 600;
+    let (a, b) = (on.frame16(), off.frame16());
+    assert_eq!(a.0[WASD_LEDS[1]], b.0[WASD_LEDS[1]]);
+    assert!(a.0[WASD_LEDS[1]].g > 0);
+    assert!(is_gold(a.0[WASD_LEDS[2]]), "the others still gold");
+}
+
+#[test]
+fn analog_wasd_survives_the_knob_meter_and_a_brightness_edit_in_dark_mode() {
+    let (mut on, _) = wasd_rigs(Mode::Dark, 0, 96);
+    on.e.knob_ui.row = core::array::from_fn(|n| (60 + n) as u8);
+    settle16(&mut on, 80);
+    on.cfg.nudge_brightness(3);
+    on.e.knob_ui.touch();
+    let f = on.frame16();
+    assert!(on.e.knob_ui.editing(on.now));
+    for l in WASD_LEDS {
+        assert!(is_gold(f.0[l]), "{:?}", f.0[l]);
+    }
+}
+
+#[test]
+fn a_running_calibration_alerts_and_tests_cover_the_wasd_indicator() {
+    let (mut on, mut off) = wasd_rigs(Mode::Reactive, 0, 160);
+    on.cal = CalState::Running(0);
+    off.cal = CalState::Running(0);
+    assert_eq!(settle16(&mut on, 80), settle16(&mut off, 80), "calibration");
+    // a toggle during calibration: no flash shows through it either
+    let (mut on, mut off) = wasd_rigs(Mode::Reactive, 0, 160);
+    on.cal = CalState::Running(0);
+    off.cal = CalState::Running(0);
+    settle16(&mut on, 80);
+    settle16(&mut off, 80);
+    on.wasd_mode = false;
+    for _ in 0..30 {
+        assert_eq!(on.frame16(), off.frame16(), "calibration over the flash");
+    }
+    let (mut on, mut off) = wasd_rigs(Mode::Reactive, 0, 160);
+    let now = on.now;
+    on.e.raise(Alert::Error, now, 60_000);
+    off.e.raise(Alert::Error, now, 60_000);
+    assert_eq!(settle16(&mut on, 80), settle16(&mut off, 80), "alert");
+    let (mut on, mut off) = wasd_rigs(Mode::Reactive, 0, 160);
+    let now = on.now;
+    let _ = on.e.start_test(1, now);
+    let _ = off.e.start_test(1, now);
+    assert_eq!(
+        settle16(&mut on, 80),
+        settle16(&mut off, 80),
+        "test pattern"
+    );
+}
+
+/// What the WASD keys show frame by frame for `ms` after analog WASD is toggled to `to` in the same slot (16 ms
+/// frames), beside a twin already in that state (the rest of the board must match it). The four keys show the same.
+fn wasd_flash_run(
+    to: bool,
+    ms: u32,
+) -> Vec<(u32, steno_leds::color::Rgb16, steno_leds::color::Rgb16)> {
+    let (mut r, mut twin) = wasd_rigs(Mode::Reactive, 0, 160);
+    r.wasd_mode = !to;
+    twin.wasd_mode = to;
+    settle16(&mut r, 80);
+    settle16(&mut twin, 80);
+    r.wasd_mode = to;
+    let start = r.now + 16;
+    let mut out = Vec::new();
+    for _ in 0..ms / 16 {
+        let (f, t) = (r.frame16(), twin.frame16());
+        for i in 0..NUM_LEDS {
+            if WASD_MASK & bit(i) == 0 {
+                assert_eq!(f.0[i], t.0[i], "LED {i}");
+            }
+        }
+        for l in WASD_LEDS {
+            assert_eq!(f.0[l], f.0[WASD_LEDS[0]], "the four keys flash together");
+        }
+        out.push((r.now - start, f.0[WASD_LEDS[0]], t.0[WASD_LEDS[0]]));
+    }
+    out
+}
+
+#[test]
+fn turning_analog_wasd_on_flashes_its_keys_gold_twice_then_steady() {
+    let run = wasd_flash_run(true, 800);
+    let lit: Vec<bool> = run.iter().map(|&(_, c, _)| is_gold(c)).collect();
+    let mut edges = Vec::new();
+    for (n, w) in lit.windows(2).enumerate() {
+        if w[0] != w[1] {
+            edges.push(run[n + 1].0);
+        }
+    }
+    assert!(lit[0], "the first frame after the toggle is lit");
+    assert_eq!(edges.len(), 4, "two pulses, then steady: {edges:?}");
+    assert!(*edges.last().unwrap() <= 400, "over in 400 ms: {edges:?}");
+    for &(t, c, steady) in &run {
+        if t > WASD_FLASH_ON_MS {
+            assert_eq!(c, steady, "{t} ms: steady");
+        }
+    }
+    // the pulses are the full gold, brighter than the steady indicator after them
+    assert!(run[0].1.r > run.last().unwrap().1.r);
+}
+
+#[test]
+fn turning_analog_wasd_off_flashes_its_keys_white_once() {
+    let run = wasd_flash_run(false, 800);
+    let white = |c: steno_leds::color::Rgb16| c.r > 0 && c.r == c.g && c.g == c.b;
+    let flash: Vec<u32> = run
+        .iter()
+        .filter(|&&(_, c, _)| white(c))
+        .map(|&(t, ..)| t)
+        .collect();
+    assert!(!flash.is_empty() && flash[0] == run[0].0, "{flash:?}");
+    assert!(flash.windows(2).all(|w| w[1] - w[0] == 16), "{flash:?}");
+    assert!(*flash.last().unwrap() <= 400);
+    for &(t, c, twin) in &run {
+        if t > WASD_FLASH_OFF_MS {
+            assert_eq!(c, twin, "{t} ms: as if it had always been off");
+        }
+    }
+}
+
+#[test]
+fn the_wasd_flash_covers_the_glow_of_a_held_key() {
+    let (mut r, _) = wasd_rigs(Mode::Reactive, 0, 160);
+    r.wasd_mode = false;
+    settle16(&mut r, 80);
+    // W held deep while Fn+G turns analog WASD on
+    r.depth[WASD_LEDS[0]] = 900;
+    r.pressed = bit(WASD_LEDS[0]);
+    r.wasd_mode = true;
+    let f = r.frame16();
+    assert!(is_gold(f.0[WASD_LEDS[0]]), "{:?}", f.0[WASD_LEDS[0]]);
+}
+
+#[test]
+fn a_profile_switch_shows_the_new_slots_wasd_state_without_a_flash() {
+    // analog in typing, digital in gaming (as the owner had it): switching shows the gaming keys plain at once
+    let (mut r, _) = wasd_rigs(Mode::Solid, 1, 160);
+    settle16(&mut r, 80);
+    let (_, mut twin) = wasd_rigs(Mode::Solid, 0, 160);
+    settle16(&mut twin, 80);
+    r.slot = 0;
+    r.wasd_mode = false;
+    for _ in 0..30 {
+        let (a, b) = (r.frame16(), twin.frame16());
+        assert_eq!(a.0[WASD_LEDS[0]], b.0[WASD_LEDS[0]], "no white flash");
+    }
+    // and back: gold at once, no pulses
+    r.slot = 1;
+    r.wasd_mode = true;
+    for _ in 0..30 {
+        assert!(is_gold(r.frame16().0[WASD_LEDS[0]]), "steady gold");
+    }
+    // a toggle in the new slot still flashes
+    r.wasd_mode = false;
+    let f = r.frame16().0[WASD_LEDS[0]];
+    assert!(f.r > 0 && f.r == f.g && f.g == f.b, "{f:?}");
+}
+
+#[test]
+fn no_flash_at_power_up_with_analog_wasd_already_on() {
+    let (mut r, _) = wasd_rigs(Mode::Reactive, 0, 160);
+    let mut seen = Vec::new();
+    for _ in 0..80 {
+        seen.push(r.frame16().0[WASD_LEDS[0]]);
+    }
+    let first_lit = seen.iter().position(|c| is_gold(*c)).unwrap();
+    assert!(seen[first_lit..].iter().all(|c| is_gold(*c)), "{seen:?}");
+}
+
+#[test]
+fn wasd_flash_timings() {
+    assert_eq!(wasd_flash(true, 0), Some(HINT_WASD));
+    assert_eq!(wasd_flash(true, 99), Some(HINT_WASD));
+    assert_eq!(wasd_flash(true, 100), Some(Rgb::BLACK));
+    assert_eq!(wasd_flash(true, 180), Some(HINT_WASD));
+    assert_eq!(wasd_flash(true, 280), Some(Rgb::BLACK));
+    assert_eq!(wasd_flash(true, WASD_FLASH_ON_MS), None);
+    assert_eq!(wasd_flash(false, 0), Some(Rgb::WHITE));
+    assert_eq!(wasd_flash(false, WASD_FLASH_OFF_MS), None);
+    const { assert!(WASD_FLASH_ON_MS <= 400 && WASD_FLASH_OFF_MS <= 400) };
+}
+
+#[test]
+fn analog_wasd_and_game_mode_show_side_by_side_and_flash_on_their_own() {
+    let (mut r, _) = wasd_rigs(Mode::Reactive, 0, 160);
+    r.game_mode = true;
+    let f = settle16(&mut r, 80);
+    assert!(is_pink(f.0[GAME_LED]) && is_gold(f.0[WASD_LEDS[0]]));
+    // game mode goes off: only the game key flashes, the WASD keys stay steady gold
+    r.game_mode = false;
+    let f = r.frame16();
+    assert!(is_gold(f.0[WASD_LEDS[0]]));
+    let g = f.0[GAME_LED];
+    assert!(
+        g.r > 0 && g.r == g.g && g.g == g.b,
+        "the game key's white flash {g:?}"
+    );
+}
+
+#[test]
+fn low_power_and_switched_off_leds_show_no_wasd_indicator_and_no_flash() {
+    for usb in [Usb::Unconfigured, Usb::Suspended] {
+        let (mut r, _) = wasd_rigs(Mode::Solid, 0, 160);
+        r.usb = usb;
+        for n in 0..100 {
+            if n % 10 == 9 {
+                r.wasd_mode = !r.wasd_mode;
+            }
+            let (plan, f) = r.frame();
+            assert!(!plan.power && f.all_black(), "{usb:?}");
+        }
+    }
+    let (mut r, _) = wasd_rigs(Mode::Solid, 0, 160);
+    r.cfg.enabled = false;
+    for n in 0..100 {
+        if n % 10 == 9 {
+            r.wasd_mode = !r.wasd_mode;
+        }
+        let (plan, f) = r.frame();
+        assert!(!plan.power && f.all_black());
+    }
+}
+
+#[test]
+fn the_wasd_indicator_stays_under_the_cap() {
+    let (mut r, _) = wasd_rigs(Mode::Solid, 0, LedConfig::MAX_BRIGHTNESS);
+    r.uncapped = false;
+    r.cfg.colors = [Rgb::WHITE; SLOTS];
+    r.depth = [1000; NUM_LEDS];
+    r.pressed = !0;
+    r.wasd_keys = !0;
+    r.game_mode = true;
+    for n in 0..200 {
+        if n % 30 == 29 {
+            r.wasd_mode = !r.wasd_mode;
+        }
+        if n % 45 == 44 {
             r.game_mode = !r.game_mode;
         }
         let f = r.frame().1;

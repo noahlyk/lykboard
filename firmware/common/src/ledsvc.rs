@@ -1,6 +1,7 @@
 //! The LED service: settings, effects state and the keyboard-side inputs, with no hardware (`app` runs it from the LED
 //! task; the scan task only hands it key depths). Host-tested in `tests/ledsvc.rs`.
 
+use crate::extras::WasdKeys;
 use crate::hid::key as hk;
 use crate::keymap::{Action, led};
 use crate::keymaps::{Keymap, LAYER_BASE};
@@ -113,6 +114,7 @@ impl RolesBuild {
                 Action::Key(hk::CAPS_LOCK) => r.hints.caps |= bit(l),
                 Action::Key(hk::F12) => r.hints.f12 |= bit(l),
                 Action::GameMode => r.hints.game |= bit(l),
+                Action::ToggleWasd => r.hints.wasd |= bit(l),
                 Action::Knob(c) => {
                     r.hints.knob |= bit(l);
                     if matches!(c, codes::LED_UP | codes::LED_DOWN) {
@@ -138,6 +140,22 @@ impl RolesBuild {
     }
 }
 
+/// The LEDs of a slot's four WASD keys (`Extras::wasd`, key indices): what the analog WASD indicator lights.
+pub const fn wasd_mask(keys: &WasdKeys) -> Mask {
+    let mut m = 0;
+    let mut n = 0;
+    while n < keys.len() {
+        let k = keys[n] as usize;
+        if k < NUM_KEYS
+            && let Some(l) = led_of(k)
+        {
+            m |= bit(l);
+        }
+        n += 1;
+    }
+    m
+}
+
 /// What the scan side tells the LED task, as often as it likes (cheap to set).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct KeyboardState {
@@ -147,6 +165,10 @@ pub struct KeyboardState {
     pub caps: bool,
     /// Game mode is on (`ProfileService::game_mode`): the key, the host's game window or its flag.
     pub game: bool,
+    /// Analog WASD is on in the active slot (its `Extras::mode`; Fn+G, `wasd toggle`, `wasd set`).
+    pub wasd: bool,
+    /// The active slot's four WASD keys, as LEDs ([`wasd_mask`]).
+    pub wasd_keys: Mask,
     pub brain: Brain,
     pub cal: CalState,
     pub usb: Usb,
@@ -234,6 +256,8 @@ const fn inputs<'a>(
             Some(l) => bit(l),
             None => 0,
         },
+        wasd_mode: kb.wasd,
+        wasd_keys: kb.wasd_keys,
         cal_keys: match led_of(CAL_KEY) {
             Some(l) => bit(l),
             None => 0,
@@ -284,6 +308,7 @@ impl LedService {
                         caps: 0,
                         f12: 0,
                         game: 0,
+                        wasd: 0,
                         knob: 0,
                         profile: [0; steno_leds::config::SLOTS],
                     },
@@ -293,6 +318,8 @@ impl LedService {
                 pressed: 0,
                 caps: false,
                 game: false,
+                wasd: false,
+                wasd_keys: 0,
                 brain: Brain::NotFitted,
                 cal: CalState::Ok,
                 usb: Usb::Unconfigured,

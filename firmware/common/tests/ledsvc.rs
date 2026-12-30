@@ -189,6 +189,7 @@ fn roles_follow_the_layers() {
         bit(led("R1C1")),
         "Fn+top-left is the game mode"
     );
+    assert_eq!(fnl.hints.wasd, bit(led("R4C6")), "Fn+G toggles analog WASD");
     for id in ["R1C3", "R1C4", "R1C8", "R1C9", "R3C8", "R3C9"] {
         assert!(fnl.hints.knob & bit(led(id)) != 0, "{id} is a knob key");
     }
@@ -634,6 +635,7 @@ fn roles_mask_by_mask(map: &steno_common::keymaps::Keymap, layers: &[u8]) -> Rol
         hints.caps = of(&|a| a == Action::Key(hk::CAPS_LOCK));
         hints.f12 = of(&|a| a == Action::Key(hk::F12));
         hints.game = of(&|a| a == Action::GameMode);
+        hints.wasd = of(&|a| a == Action::ToggleWasd);
         hints.knob = of(&|a| matches!(a, Action::Knob(_)));
         led_keys = of(&|a| {
             matches!(
@@ -694,7 +696,7 @@ fn roles_built_key_by_key_are_the_roles_built_mask_by_mask() {
                     rnd(m.layers.len() as u32) as usize,
                     rnd(NUM_KEYS as u32) as usize,
                 );
-                m.layers[l][k] = match rnd(12) {
+                m.layers[l][k] = match rnd(13) {
                     0 => Action::Transparent,
                     1 => Action::NoOp,
                     2 => Action::Key(steno_common::hid::key::CAPS_LOCK),
@@ -706,6 +708,7 @@ fn roles_built_key_by_key_are_the_roles_built_mask_by_mask() {
                     8 => Action::Profile(rnd(6) as u8, rnd(3) as u8),
                     9 => Action::OneShot(0xE1),
                     10 => Action::Key(0xE0 + rnd(8) as u8),
+                    11 => Action::ToggleWasd,
                     _ => Action::Key(4 + rnd(20) as u8),
                 };
             }
@@ -780,5 +783,66 @@ fn game_mode_lights_r1c1_through_the_service() {
     }
     let (p, w) = (a.0[r1c1], b.0[r1c1]);
     assert!(p.r > p.b && p.b > p.g, "on {p:?}");
+    assert!(w.r == w.g && w.g == w.b && w.r > 0, "off {w:?}");
+}
+
+/// The service's `kb.wasd` and `kb.wasd_keys` (the app sets them from the active slot's extras) light the four WASD
+/// keys gold, and only them; the Fn layer's G says on or off.
+#[test]
+fn analog_wasd_lights_its_four_keys_through_the_service() {
+    use steno_common::extras::DEFAULT_WASD_KEYS;
+    let keys = wasd_mask(&DEFAULT_WASD_KEYS);
+    assert_eq!(keys.count_ones(), 4, "the default W A S D all have LEDs");
+    for id in ["R3C3", "R4C2", "R4C3", "R4C4"] {
+        assert_ne!(keys & bit(led(id)), 0, "{id}");
+    }
+    // a key index out of range (never valid, but never a panic either) lights nothing
+    let lit = [0usize, 1, 2]
+        .iter()
+        .filter(|&&k| led_of(k).is_some())
+        .count();
+    assert_eq!(wasd_mask(&[0, 1, 2, 255]).count_ones() as usize, lit);
+    let mk = |on| {
+        let mut s = LedService::new(LedConfig::DEFAULT);
+        s.kb.usb = Usb::Configured;
+        s.kb.slot = 0;
+        s.kb.wasd = on;
+        s.kb.wasd_keys = keys;
+        s.cfg.brightness = 60;
+        s
+    };
+    let (mut on, mut off) = (mk(true), mk(false));
+    let mut now = 1000;
+    let (mut a, mut b) = (Frame::BLACK, Frame::BLACK);
+    for _ in 0..80 {
+        now += 16;
+        a = frame(&mut on, now).1;
+        b = frame(&mut off, now).1;
+    }
+    let gold = |c: steno_leds::color::Rgb| {
+        c.b == 0 && c.g > 0 && c.r > c.g && u32::from(c.g) * 10 > u32::from(c.r) * 4
+    };
+    for l in 0..NUM_LEDS {
+        if keys & bit(l) != 0 {
+            assert!(gold(a.0[l]), "LED {l} {:?}", a.0[l]);
+            assert!(!gold(b.0[l]), "off: the gaming red {:?}", b.0[l]);
+        } else {
+            assert_eq!(a.0[l], b.0[l], "LED {l}");
+        }
+    }
+    // Fn held: G is in the Fn layer's roles, bright gold on, a grey off
+    let map = KeymapSet::defaults().slots[0];
+    let fn_roles = roles(&map, &[LAYER_BASE, LAYER_FN]);
+    let g = led("R4C6");
+    assert_ne!(fn_roles.hints.wasd & bit(g), 0, "Fn + G is the WASD toggle");
+    on.kb.roles = fn_roles;
+    off.kb.roles = fn_roles;
+    for _ in 0..80 {
+        now += 16;
+        a = frame(&mut on, now).1;
+        b = frame(&mut off, now).1;
+    }
+    let (y, w) = (a.0[g], b.0[g]);
+    assert!(gold(y), "on {y:?}");
     assert!(w.r == w.g && w.g == w.b && w.r > 0, "off {w:?}");
 }
