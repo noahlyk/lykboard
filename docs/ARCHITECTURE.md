@@ -151,8 +151,10 @@ the host layout (US QWERTY); non-ASCII goes to keymux as a Unicode report (0x81)
 Unicode mode (default `auto`: by the OS detected from USB enumeration). Exists, host-tested only: every such
 decision, the per-OS sequences and the detection are in `hands::unicode` (decision table at its top). The
 deadline exists: out of time, the solver answers the strokes it read and types the rest as keys, and goes on from
-there on the next stroke (`steno-solver`). Offload exists: with keymux there, a miss the solver read is held up to
-30 ms for keymux's reading (0x82), which wins when it comes in time (`brain-core`, `firmware/brain-core/tests/offload.rs`).
+there on the next stroke (`steno-solver`). The race exists: with keymux there and on the board's blob, a question the
+solver cannot read in its first go goes to keymux (0x82) while the brain reads on; the first reading wins, keymux's only
+when it carries the brain's blob id, and each one typed is read again by the brain when idle (`brain-core` `steno.rs`,
+`firmware/brain-core/tests/{offload,slow_solver}.rs`, `firmware/docs/hid-profiles.md`).
 
 ### 5.4 Images and flashing
 

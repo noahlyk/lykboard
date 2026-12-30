@@ -389,6 +389,9 @@ fn detail_text(w: &dyn Wire) -> String {
     if let Some(d) = page(detail::start::PAGE).filter(|d| d.values.iter().any(|&v| v != 0)) {
         let _ = detail::write_start(&d, &mut out);
     }
+    if let Some(d) = page(detail::offload::PAGE).filter(|d| d.values.iter().any(|&v| v != 0)) {
+        let _ = detail::write_offload(&d, &mut out);
+    }
     out
 }
 

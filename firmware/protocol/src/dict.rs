@@ -738,9 +738,9 @@ pub mod detail {
         pub const TEXT_VALUES: usize = 21;
     }
 
-    /// Page 3: the solver race with keymux (`tagteam::caps::SOLVER_RACE`).
+    /// Page 5: the solver race with keymux (`tagteam::caps::SOLVER_RACE`).
     pub mod offload {
-        pub const PAGE: u8 = 3;
+        pub const PAGE: u8 = 5;
         /// Questions sent to keymux
         pub const OFFLOADED: usize = 0;
         /// Of those, answered by keymux first (its reading typed) and by the brain first (its own typed)

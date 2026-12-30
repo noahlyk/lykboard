@@ -313,6 +313,9 @@ impl TagTeam {
         if alive && self.brain.caps & sl::caps::SOLVER_OFFLOAD != 0 {
             c |= caps::SOLVER_OFFLOAD;
         }
+        if alive && self.brain.caps & sl::caps::SOLVER_RACE != 0 {
+            c |= caps::SOLVER_RACE;
+        }
         c
     }
 
@@ -571,6 +574,20 @@ impl TagTeam {
                     let text = core::str::from_utf8(text).unwrap_or("");
                     // No room: the brain's deadline passes and it types its own reading
                     let _ = link.send(Extra::offload_answer(id, text));
+                    None
+                }
+                // The race: only a brain that races gets the new kind. No room: the brain reads on by itself (it
+                // never waits for keymux)
+                Ok(Offload::Verified {
+                    id,
+                    blob_id,
+                    reading,
+                }) => {
+                    if self.brain.caps & sl::caps::SOLVER_RACE != 0
+                        && let Some(answer) = Extra::race_answer(id, blob_id, reading)
+                    {
+                        let _ = link.send(answer);
+                    }
                     None
                 }
                 _ => Some(short(cmd::SOLVER_OFFLOAD, status::BAD_ARGUMENT)),
@@ -1003,14 +1020,20 @@ impl TagTeam {
                     Offload::question(stroke_seq, lane, outline.as_bytes(), context.as_bytes())
                         .ok()
                         .and_then(|q| q.encode().ok());
+                let racing = self.brain.caps & sl::caps::SOLVER_RACE != 0;
+                let asked = if racing {
+                    caps::SOLVER_RACE
+                } else {
+                    caps::SOLVER_OFFLOAD
+                };
                 match question {
-                    Some(r)
-                        if self.agreed(true, now_ms) & caps::SOLVER_OFFLOAD != 0
-                            && self.out_len < OUTBOX =>
-                    {
+                    Some(r) if self.agreed(true, now_ms) & asked != 0 && self.out_len < OUTBOX => {
                         self.push(r);
                     }
-                    // keymux is not there (or the question does not fit): the brain need not wait
+                    // keymux is not there (or the question does not fit): the brain need not wait for it
+                    _ if racing => {
+                        let _ = link.send(Extra::race_declined(stroke_seq));
+                    }
                     _ => {
                         let _ = link.send(Extra::offload_answer(stroke_seq, ""));
                     }

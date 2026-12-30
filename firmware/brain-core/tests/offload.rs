@@ -1,10 +1,11 @@
-//! Both chips and keymux's side of the vendor reports on the host: solver misses offloaded to keymux and raced
-//! against a deadline, engine commands and Unicode passed to keymux, and all of it without keymux.
+//! Both chips and keymux's side of the vendor reports on the host: the solver race's questions and answers relayed
+//! by the F723 (and declined for a keymux that is not there), engine commands and Unicode passed to keymux, and all
+//! of it without keymux. The race itself, on the real lexicon, is `slow_solver.rs`'s.
 
 #![allow(clippy::cast_possible_truncation, clippy::too_many_lines)]
 
 use steno_brain_core::link::{BrainLink, In, Out};
-use steno_brain_core::steno::{Brain, OFFLOAD_WAIT_MS, Solver};
+use steno_brain_core::steno::{Brain, RaceStats, Solver};
 use steno_engine::dict::{Builder, PackedDict};
 use steno_engine::layout::Layout;
 use steno_hands::link::{Event, HandsLink};
@@ -28,28 +29,41 @@ fn image() -> &'static [u8] {
 enum Keymux {
     /// Not there: no hello, no heartbeat
     Absent,
-    /// There, answers every offload question with this
+    /// There, races: answers every question with this reading, from blob 7
     Answers(&'static str),
-    /// There, never answers
+    /// There, races, never answers
     Silent,
 }
 
+/// The id of the blob the test's keymux reads with.
+const BLOB: u64 = 7;
+
 struct Run {
     typed: String,
-    questions: Vec<(String, String, bool)>,
+    questions: Vec<(u16, String, String, bool)>,
+    /// What reached the brain for its race questions: id, blob, reading
+    answers: Vec<(u16, u64, Option<String>)>,
     commands: Vec<String>,
     unicode: Vec<String>,
     /// Time from the last stroke to the last character typed
     settle_ms: u32,
-    brain_won: u32,
-    late: u32,
     dropped_commands: u32,
 }
 
-fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
+/// The chips and keymux for a while: `strokes` struck 40 ms apart once the brain is up, and `ask` (id, outline,
+/// context) sent by the brain as a race question at 200 ms, as a brain with a lexicon would. `brain_caps`: what the
+/// brain says it has.
+fn run(
+    strokes: &[&str],
+    keymux: Keymux,
+    corrupt_every: u64,
+    brain_caps: u32,
+    ask: Option<(u16, &str, &str)>,
+) -> Run {
     let layout = Layout::lyk();
     let dict = PackedDict::open(image(), true).unwrap();
     let mut brain = Brain::new(dict, Solver::new(None));
+    brain.blob_id = BLOB;
     let mut blink = BrainLink::new();
     let mut hands = HandsLink::new(b"test", 0);
     let mut tt = TagTeam::new(true);
@@ -57,11 +71,10 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
     let mut out = Run {
         typed: String::new(),
         questions: Vec::new(),
+        answers: Vec::new(),
         commands: Vec::new(),
         unicode: Vec::new(),
         settle_ms: 0,
-        brain_won: 0,
-        late: 0,
         dropped_commands: 0,
     };
     let mut todo: std::collections::VecDeque<u32> = strokes
@@ -82,7 +95,7 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
         if keymux != Keymux::Absent && (now == 1 || now.is_multiple_of(500)) {
             let hello = Hello {
                 version: tagteam::TAGTEAM_VERSION,
-                caps: caps::UNICODE | caps::SOLVER_OFFLOAD | caps::STENO_ON_BOARD | caps::CMD_KEYS,
+                caps: caps::UNICODE | caps::SOLVER_RACE | caps::STENO_ON_BOARD | caps::CMD_KEYS,
                 blob_id: 0,
                 dict_version: 0,
                 board_fw: b"keymux",
@@ -99,6 +112,16 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
             assert!(hands.stroke(s, 0, now));
             last_stroke = now;
         }
+        if now == 200
+            && let Some((id, outline, context)) = ask
+        {
+            blink.send(Out::SolverOffload {
+                stroke_seq: id,
+                lane: false,
+                outline: outline.into(),
+                context: context.into(),
+            });
+        }
         blink.next_frame(now, &mut btx);
         hands.next_frame(now, &mut htx);
         if coin() {
@@ -111,9 +134,9 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
             In::Hello { .. } => {
                 brain.reset();
                 blink.send(Out::HelloReply {
-                    caps: steno_brain_core::caps(true, false),
+                    caps: brain_caps,
                     slot: 0,
-                    blob_id: 0,
+                    blob_id: BLOB,
                     dict_version: 1,
                     fw: "brain".into(),
                 });
@@ -122,8 +145,17 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
             In::Stroke {
                 seq, bits, repeat, ..
             } => brain.stroke(&mut blink, seq, bits, repeat, now),
-            In::OffloadAnswer { for_seq, text } => {
-                brain.offload_answer(&mut blink, for_seq, std::str::from_utf8(text).unwrap(), now);
+            In::RaceAnswer {
+                id,
+                blob_id,
+                reading,
+            } => {
+                out.answers.push((
+                    id,
+                    blob_id,
+                    reading.map(|r| String::from_utf8(r.to_vec()).unwrap()),
+                ));
+                brain.race_answer(&mut blink, id, blob_id, reading, now);
             }
             _ => {}
         }
@@ -171,14 +203,16 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
                         panic!("a question")
                     };
                     out.questions.push((
+                        id,
                         String::from_utf8(outline.to_vec()).unwrap(),
                         String::from_utf8(context.to_vec()).unwrap(),
                         lane,
                     ));
                     if let Keymux::Answers(word) = keymux {
-                        let answer = Offload::Answer {
+                        let answer = Offload::Verified {
                             id,
-                            text: word.as_bytes(),
+                            blob_id: BLOB,
+                            reading: Some(word.as_bytes()),
                         }
                         .encode()
                         .unwrap();
@@ -198,128 +232,123 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
                 other => panic!("unexpected report {other:#x}"),
             }
         }
-        if todo.is_empty() && now > last_stroke + 300 && typer.idle() && !brain.waiting() {
+        if todo.is_empty()
+            && now > last_stroke + 300
+            && now > 400
+            && typer.idle()
+            && !brain.reading_slow()
+        {
             break;
         }
     }
     assert!(todo.is_empty(), "every stroke sent");
     out.typed = brain.engine.translator.text().to_string();
     out.settle_ms = last_typed.saturating_sub(last_stroke);
-    out.brain_won = brain.keymux_won;
-    out.late = brain.offload_late;
     out.dropped_commands = tt.commands_dropped;
     out
 }
 
+/// A brain with a lexicon: it races.
+const RACING: u32 = steno_brain_core::caps(true, true);
+/// A brain without one: it never asks.
+const ALONE: u32 = steno_brain_core::caps(true, false);
+
 #[test]
-fn keymux_reads_a_miss_and_its_answer_is_typed() {
+fn a_race_question_reaches_keymux_and_its_answer_the_brain() {
     for corrupt in [0, 7] {
         let r = run(
-            &["KAT", "STKPW", "TKOG"],
+            &["KAT"],
             Keymux::Answers("computer"),
             corrupt,
+            RACING,
+            Some((9, "STKPW", "cat")),
         );
-        assert_eq!(r.typed, "cat computer dog", "corrupt every {corrupt}");
-        assert_eq!(r.brain_won, 1);
-        assert_eq!(r.questions.len(), 1);
-        let (outline, context, lane) = &r.questions[0];
-        assert_eq!(outline, "STKPW");
-        assert_eq!(context, "cat");
-        assert!(!lane);
+        assert_eq!(
+            r.questions,
+            [(9, "STKPW".into(), "cat".into(), false)],
+            "corrupt every {corrupt}"
+        );
+        assert_eq!(r.answers, [(9, BLOB, Some("computer".into()))]);
+        assert_eq!(r.typed, "cat");
     }
 }
 
 #[test]
-fn a_silent_keymux_costs_the_deadline_and_the_brain_types_its_own() {
-    let r = run(&["KAT", "STKPW", "TKOG"], Keymux::Silent, 0);
-    // No model on this brain: its own reading of the miss is the keys
+fn without_keymux_the_f723_declines_the_question_at_once() {
+    let r = run(&["KAT"], Keymux::Absent, 0, RACING, Some((3, "STKPW", "")));
+    assert_eq!(r.questions, []);
+    // Declined: blob 0, no reading (the brain stops waiting for keymux)
+    assert_eq!(r.answers, [(3, 0, None)]);
+}
+
+#[test]
+fn a_brain_without_a_lexicon_never_races() {
+    // The F723 does not offer the race for it, and the brain asks nothing: its misses are typed as their keys
+    let r = run(
+        &["KAT", "STKPW", "TKOG"],
+        Keymux::Answers("computer"),
+        0,
+        ALONE,
+        None,
+    );
     assert_eq!(r.typed, "cat STKPW- dog");
-    assert_eq!(r.late, 1);
-    assert_eq!(r.questions.len(), 1);
+    assert_eq!(r.questions, []);
+    assert_eq!(r.answers, []);
 }
 
 #[test]
 fn without_keymux_nothing_waits() {
-    let r = run(&["KAT", "STKPW", "TKOG"], Keymux::Absent, 0);
+    let r = run(&["KAT", "STKPW", "TKOG"], Keymux::Absent, 0, RACING, None);
     assert_eq!(r.typed, "cat STKPW- dog");
     assert_eq!(r.questions, []);
-    assert_eq!(r.late, 0);
-    // The last stroke types within a few link frames, not after the offload deadline
-    assert!(r.settle_ms < OFFLOAD_WAIT_MS, "{} ms", r.settle_ms);
+    // The last stroke types within a few link frames
+    assert!(r.settle_ms < 30, "{} ms", r.settle_ms);
 }
 
 #[test]
-fn keymux_without_a_reading_changes_nothing() {
-    let r = run(&["KAT", "STKPW"], Keymux::Answers(""), 0);
-    assert_eq!(r.typed, "cat STKPW-");
-    assert_eq!(r.late, 0);
-    assert_eq!(r.brain_won, 0);
+fn a_silent_keymux_delays_nothing() {
+    let r = run(&["KAT", "STKPW", "TKOG"], Keymux::Silent, 0, RACING, None);
+    assert_eq!(r.typed, "cat STKPW- dog");
+    assert!(r.settle_ms < 30, "{} ms", r.settle_ms);
+}
+
+#[test]
+fn race_answers_the_brain_did_not_ask_for_or_from_another_blob_are_not_used() {
+    let layout = Layout::lyk();
+    let dict = PackedDict::open(image(), true).unwrap();
+    let mut brain = Brain::new(dict, Solver::new(None));
+    brain.blob_id = BLOB;
+    let mut link = BrainLink::new();
+    brain.set_host(&mut link, caps::SOLVER_RACE, 0);
+    assert!(brain.racing());
+    // Never asked: nothing changes, nothing is counted
+    brain.race_answer(&mut link, 5, BLOB, Some(b"computer"), 1);
+    brain.race_answer(&mut link, 6, BLOB + 1, Some(b"computer"), 1);
+    assert_eq!(brain.race_stats, RaceStats::default());
+    brain.stroke(&mut link, 1, layout.parse_stroke("STKPW").unwrap(), 0, 2);
+    assert_eq!(brain.engine.translator.text(), "STKPW-");
+    // keymux gone: no race
+    brain.set_host(&mut link, 0, 3);
+    assert!(!brain.racing());
+    // No blob known (no lexicon): no race either
+    brain.set_host(&mut link, caps::SOLVER_RACE, 4);
+    brain.blob_id = 0;
+    assert!(!brain.racing());
 }
 
 #[test]
 fn engine_commands_go_to_keymux_or_are_dropped() {
-    let r = run(&["PWROUZ"], Keymux::Silent, 0);
+    let r = run(&["PWROUZ"], Keymux::Silent, 0, RACING, None);
     assert_eq!(r.commands, ["run:browser"]);
-    let r = run(&["PWROUZ"], Keymux::Absent, 0);
+    let r = run(&["PWROUZ"], Keymux::Absent, 0, RACING, None);
     assert_eq!(r.commands, Vec::<String>::new());
     assert_eq!(r.dropped_commands, 1);
 }
 
 #[test]
 fn unicode_goes_to_keymux_when_it_agreed() {
-    let r = run(&["KAFR"], Keymux::Silent, 0);
+    let r = run(&["KAFR"], Keymux::Silent, 0, RACING, None);
     assert_eq!(r.unicode, ["é"]);
-    let r = run(&["KAFR"], Keymux::Absent, 0);
+    let r = run(&["KAFR"], Keymux::Absent, 0, RACING, None);
     assert_eq!(r.unicode, Vec::<String>::new());
-}
-
-#[test]
-fn strokes_that_waited_behind_one_are_read_one_a_call_in_order() {
-    // Each stroke's first go at the solver may take the brain's loop its whole budget: read in one call, a handful that
-    // had waited kept the loop from its link for all their budgets on end
-    let layout = Layout::lyk();
-    let dict = PackedDict::open(image(), true).unwrap();
-    let mut brain = Brain::new(dict, Solver::new(None));
-    let mut link = BrainLink::new();
-    brain.set_host(&mut link, caps::SOLVER_OFFLOAD, 0);
-    let stroke = |s: &str| layout.parse_stroke(s).unwrap();
-    // A stroke no dictionary has: its question goes to keymux and it waits
-    brain.stroke(&mut link, 1, stroke("STPH"), 0, 0);
-    assert!(brain.waiting());
-    let _ = link.take_queued();
-    // Three strokes and a key typed by hand come meanwhile
-    brain.stroke(&mut link, 2, stroke("KAT"), 0, 1);
-    brain.keys(&mut link, "x");
-    brain.stroke(&mut link, 3, stroke("TKOG"), 0, 2);
-    brain.stroke(&mut link, 4, stroke("KAT"), 0, 3);
-    assert_eq!(link.take_queued(), Vec::new(), "they wait behind the first");
-    assert!(
-        !brain.reading_slow(),
-        "nothing to do until keymux answers or its time is up"
-    );
-    let seqs = |link: &mut BrainLink| -> Vec<u16> {
-        link.take_queued()
-            .into_iter()
-            .filter_map(|out| match out {
-                Out::Output { stroke_seq, .. } => Some(stroke_seq),
-                _ => None,
-            })
-            .collect()
-    };
-    // keymux's time is up: the first stroke is typed, and the next one with it, no more
-    brain.poll(&mut link, OFFLOAD_WAIT_MS);
-    assert_eq!(seqs(&mut link), [1, 2]);
-    assert!(brain.reading_slow(), "two more wait");
-    // A stroke that comes now goes behind them
-    brain.stroke(&mut link, 5, stroke("TKOG"), 0, OFFLOAD_WAIT_MS);
-    assert_eq!(link.take_queued(), Vec::new());
-    // One stroke a call (the key typed by hand goes with the stroke after it), in the order they came
-    assert!(brain.read_slow(&mut link, OFFLOAD_WAIT_MS));
-    assert_eq!(seqs(&mut link), [3]);
-    assert!(brain.read_slow(&mut link, OFFLOAD_WAIT_MS));
-    assert_eq!(seqs(&mut link), [4]);
-    assert!(brain.read_slow(&mut link, OFFLOAD_WAIT_MS));
-    assert_eq!(seqs(&mut link), [5]);
-    assert!(!brain.reading_slow());
-    assert!(!brain.read_slow(&mut link, OFFLOAD_WAIT_MS));
 }

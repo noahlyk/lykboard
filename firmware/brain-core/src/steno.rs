@@ -7,10 +7,20 @@
 //! keymux would write with digits (`#` and a number key) reaches the plugin as digits, which lyk's parser refuses,
 //! so it gets no reading here either.
 //!
-//! **Offload** (keymux there and agreed, `tagteam::caps::SOLVER_OFFLOAD`): a stroke the solver read is held, its
-//! question goes to keymux through the F723, and the brain waits up to [`OFFLOAD_WAIT_MS`]: keymux's answer, when
-//! it comes in time and differs, replaces the brain's (the stroke is struck again from the history before it, with
-//! keymux's reading given for that run); else the brain's own is typed. Strokes after it wait behind it, in order.
+//! **The race** (keymux there and agreed, `tagteam::caps::SOLVER_RACE`, and a lexicon whose blob id is known): a
+//! stroke whose first go at the solver runs out of time is read on in slices as without keymux (below), and the
+//! question that ran out goes to keymux through the F723 at once ([`Brain::race_answer`]). keymux reads it with lyk's
+//! plugin, the same decoder over the same blob at the same beam, and answers with the id of the blob it read with.
+//! An answer from another blob is refused; one from the brain's own is kept ([`Solver`]'s raced readings) and the
+//! next slice's question is answered from it at once: whichever reads the question first, the brain or keymux, types
+//! it, and the text is the same either way. The brain never waits for keymux: its own reading goes on until keymux's
+//! answer is in, and a keymux that is slow, gone or busy costs nothing but the short budgets below, which end after
+//! [`OFFLOAD_MISSES`] of a stroke's questions in a row without an answer in [`OFFLOAD_WAIT_MS`]. While keymux answers,
+//! the first go has [`OFFLOAD_FIRST_US`], the brain holds off its own reading [`OFFLOAD_PAUSE_MS`] after the question
+//! goes out (its slave armed for the answer's transfer) and a slice with a question out has [`OFFLOAD_SLICE_US`]. Every
+//! keymux reading typed is read again by the brain in its idle time ([`CHECK_SLICE_US`] a go): one that differs is a
+//! mismatch, and the first turns the race off until the brain restarts. A question whose context, cut to fit a report,
+//! would read differently (another word before the run) is not sent.
 //!
 //! **Time** (no keymux to ask): a stroke's first go has [`SOLVER_BUDGET_US`]. One that runs out
 //! of it is taken back untyped, the engine as it was before it, and read on in slices of [`SOLVER_SLICE_US`] by
@@ -41,8 +51,42 @@ use steno_solver::{Model, Paged, Scratch};
 /// lyk's join key in keymux's stroke bits.
 pub const JOIN: u32 = 1 << 23;
 
-/// How long a held stroke waits for keymux's answer to its solver question.
+/// A race question keymux has not answered in this long is a timeout (its answer is still taken while the stroke is
+/// being read): [`OFFLOAD_MISSES`] of a stroke's in a row end the short budgets until keymux answers again.
 pub const OFFLOAD_WAIT_MS: u32 = 30;
+
+/// A stroke's questions in a row keymux did not answer in [`OFFLOAD_WAIT_MS`] (or declined, or answered from another
+/// blob) that end the race's short budgets ([`OFFLOAD_FIRST_US`], [`OFFLOAD_PAUSE_MS`], [`OFFLOAD_SLICE_US`]) until it
+/// answers in time again.
+pub const OFFLOAD_MISSES: u32 = 2;
+
+/// How long the brain holds off its own reading of a stroke once the stroke's question went to keymux (while keymux
+/// answers): its loop serves the link meanwhile with its slave armed, so keymux's answer, which the F723 clocks in as
+/// soon as it comes, lands. A transfer clocked while the brain reads a slice finds no slave armed and is lost until
+/// the F723 sends it again (100 ms later while the brain is busy, `steno_hands::link::PATIENT_RESEND_MS`). keymux
+/// answers in 2 to 3 ms (measured host side through the board). Paid on every raced stroke whose keymux answer is
+/// late, so only while keymux answers ([`OFFLOAD_MISSES`]).
+pub const OFFLOAD_PAUSE_MS: u32 = 6;
+
+/// A stroke's first go at the solver while keymux answers, in microseconds: one the brain cannot read in it is
+/// taken back, its question goes to keymux, and it is read on in slices (no work is lost, the slice goes on from the
+/// walk the go cut short). A stroke read in it is answered as ever.
+pub const OFFLOAD_FIRST_US: u64 = 5_000;
+
+/// One slice of a stroke read on while its question is out to keymux (and not timed out), in microseconds:
+/// keymux's answer is taken at the next slice, so shorter than [`SOLVER_SLICE_US`].
+pub const OFFLOAD_SLICE_US: u64 = 4_000;
+
+/// One go at reading a keymux reading again in the brain's idle time ([`Brain::read_slow`]), in microseconds: a
+/// stroke that comes meanwhile waits at most this long. The solver goes on from the walk a go cut short.
+pub const CHECK_SLICE_US: u64 = 2_000;
+
+/// keymux readings kept (for the slices of the stroke that asked, and for the same question asked again).
+pub const RACED_KEPT: usize = 32;
+
+/// The stroke frame of a race question asked while a chord's keys were coming up ([`Brain::read_ahead`]): no frame
+/// is 0 (`steno_protocol::link::Seq`).
+const AHEAD_SEQ: u16 = 0;
 
 /// How long a stroke's first go at the solver may take, in microseconds on the brain's clock. A stroke read in time
 /// is answered as fast as ever, and the F723 never waits for it; one that is not is read on in slices, so the
@@ -148,6 +192,29 @@ pub struct Solver<'a> {
     preset: RefCell<Option<(Vec<u32>, String)>>,
     /// The lexicon is being rewritten: it is not read
     paused: core::cell::Cell<bool>,
+    /// The question that ran out of time since [`Self::begin_stroke`] (the race's question)
+    expired: RefCell<Option<Question>>,
+    /// keymux's readings, from the brain's own blob, newest last ([`Brain::race_answer`])
+    raced: RefCell<VecDeque<Raced>>,
+    /// Ids of the raced readings answered since [`Self::begin_stroke`]
+    raced_used: RefCell<Vec<u16>>,
+    /// The first go's budget while keymux answers ([`OFFLOAD_FIRST_US`]), and a slice's while a question is out
+    /// ([`OFFLOAD_SLICE_US`]): only for a stroke that is taken back and read again when it runs out
+    pub race_first: core::cell::Cell<Option<u64>>,
+    pub race_slice: core::cell::Cell<Option<u64>>,
+}
+
+/// keymux's reading of a race question, from the brain's own blob.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Raced {
+    /// The question's id
+    pub id: u16,
+    pub run: Vec<u32>,
+    pub before: String,
+    pub lane: bool,
+    pub reading: Option<String>,
+    /// Typed, and given to the brain's check ([`Brain::read_slow`])
+    pub checked: bool,
 }
 
 impl<'a> Solver<'a> {
@@ -194,6 +261,11 @@ impl<'a> Solver<'a> {
             question: RefCell::new(None),
             preset: RefCell::new(None),
             paused: core::cell::Cell::new(false),
+            expired: RefCell::new(None),
+            raced: RefCell::new(VecDeque::new()),
+            raced_used: RefCell::new(Vec::new()),
+            race_first: core::cell::Cell::new(None),
+            race_slice: core::cell::Cell::new(None),
         }
     }
 
@@ -234,6 +306,81 @@ impl<'a> Solver<'a> {
         self.ran_out.set(false);
         self.retrying.set(retrying);
         self.until.set(None);
+        self.expired.borrow_mut().take();
+        self.raced_used.borrow_mut().clear();
+    }
+
+    /// The question that ran out of time since [`Self::begin_stroke`], once.
+    pub fn take_expired(&self) -> Option<Question> {
+        self.expired.borrow_mut().take()
+    }
+
+    /// keymux's reading of a question, kept: the solver answers that question with it from now on.
+    pub fn add_raced(&self, raced: Raced) {
+        let mut all = self.raced.borrow_mut();
+        all.retain(|r| (&r.run, &r.before, r.lane) != (&raced.run, &raced.before, raced.lane));
+        all.push_back(raced);
+        while all.len() > RACED_KEPT {
+            all.pop_front();
+        }
+    }
+
+    /// Whether keymux's reading of this question is in.
+    pub fn has_raced(&self, run: &[u32], before: &str, lane: bool) -> bool {
+        self.raced
+            .borrow()
+            .iter()
+            .any(|r| r.run == run && r.before == before && r.lane == lane)
+    }
+
+    /// Forget keymux's readings (a mismatch: none is trusted any more).
+    pub fn clear_raced(&self) {
+        self.raced.borrow_mut().clear();
+    }
+
+    /// Forget which raced readings were answered (a go read ahead: nothing of it is typed).
+    pub fn raced_used_clear(&self) {
+        self.raced_used.borrow_mut().clear();
+    }
+
+    /// The ids of the raced readings answered since [`Self::begin_stroke`], and those of them typed for the first
+    /// time, marked so (for the brain's check).
+    pub fn raced_used(&self) -> (Vec<u16>, Vec<Raced>) {
+        let used = core::mem::take(&mut *self.raced_used.borrow_mut());
+        let mut first = Vec::new();
+        for r in self.raced.borrow_mut().iter_mut() {
+            if used.contains(&r.id) && !r.checked {
+                r.checked = true;
+                first.push(r.clone());
+            }
+        }
+        (used, first)
+    }
+
+    /// Read a question as [`Reader::read`] does, for the brain's check of keymux's reading: `None` while a go of
+    /// `budget` (in the clock's unit) is not enough (the next call goes on from where it stopped), else the reading.
+    /// `None` too without a model or a clock.
+    #[allow(clippy::option_option)] // not read yet, and read as nothing, are different things
+    pub fn check(
+        &self,
+        run: &[u32],
+        before: &str,
+        lane: bool,
+        budget: u64,
+    ) -> Option<Option<String>> {
+        let model = self.model.as_ref().filter(|_| !self.paused.get())?;
+        let (now, _) = self.clock?;
+        let outline = Layout::lyk().render_strokes(run);
+        let mut sc = self.scratch.borrow_mut();
+        let until = now().saturating_add(budget);
+        sc.set_deadline(Some(steno_solver::Deadline { now, until }));
+        sc.set_drop_cut(true);
+        let answer = model.answer_in(&mut sc, &outline, before, lane);
+        if sc.expired() {
+            return None;
+        }
+        sc.trim(KEPT_BYTES);
+        Some(answer)
     }
 
     /// Remember no readings (every question read in full, as before `MEMO_RUNS`): for measuring.
@@ -281,12 +428,17 @@ impl<'a> Solver<'a> {
             // which comes only after the stroke's readings are listed (a stretch of up to 25 ms that came on top
             // of the budget; a go that began with it and ended in another was three stretches long)
             (Some((now, budget)), None) => {
+                // The race's budgets only for a stroke taken back and read on when it runs out
+                let race =
+                    |b: &core::cell::Cell<Option<u64>>| b.get().filter(|_| self.retrying.get());
                 let budget = if self.ahead.get() {
                     self.ahead_budget.unwrap_or(budget)
                 } else if self.slow.get() {
-                    self.slow_budget.unwrap_or(budget)
+                    race(&self.race_slice)
+                        .or(self.slow_budget)
+                        .unwrap_or(budget)
                 } else {
-                    budget
+                    race(&self.race_first).unwrap_or(budget)
                 };
                 let until = now().saturating_add(budget);
                 self.until.set(Some(until));
@@ -415,6 +567,17 @@ impl Reader for Solver<'_> {
         if self.retrying.get() && self.ran_out.get() {
             return None;
         }
+        // keymux read this question first (the race): its reading, from the brain's own blob, is the brain's
+        if let Some(r) = self
+            .raced
+            .borrow()
+            .iter()
+            .rev()
+            .find(|r| r.run == strokes && r.before == before && r.lane == lane)
+        {
+            self.raced_used.borrow_mut().push(r.id);
+            return r.reading.clone();
+        }
         let model = self.model.as_ref().filter(|_| !self.paused.get());
         // Asked as keymux asks lyk's plugin: the outline as keymux writes it, parsed by lyk (a stroke written with
         // digits, `+ə`, ... is no stroke to lyk, so the run gets no reading)
@@ -442,12 +605,19 @@ impl Reader for Solver<'_> {
             }
             answer
         });
-        *self.question.borrow_mut() = Some(Question {
+        let question = Question {
             run: strokes.to_vec(),
             before: String::from(before),
             lane,
             answer: answer.clone(),
-        });
+        };
+        if self.ran_out.get() {
+            let mut expired = self.expired.borrow_mut();
+            if expired.is_none() {
+                *expired = Some(question.clone());
+            }
+        }
+        *self.question.borrow_mut() = Some(question);
         answer
     }
 }
@@ -463,17 +633,53 @@ fn prompt_kind(command: &str) -> Option<Kind> {
     }
 }
 
-/// A stroke held for keymux's answer.
-struct Pending {
+/// A race question out to keymux.
+#[derive(Clone, Debug)]
+struct Asked {
+    id: u16,
+    /// The stroke's frame ([`AHEAD_SEQ`]: asked while a chord's keys came up)
     seq: u16,
-    bits: u32,
-    repeat: u8,
-    /// The engine before the stroke
-    before: Snapshot,
-    /// What the stroke types with the brain's own reading
-    ops: Vec<OutputOp>,
-    question: Question,
-    since_ms: u32,
+    run: Vec<u32>,
+    before: String,
+    lane: bool,
+    sent_ms: u32,
+    /// When it was queued, on the stopwatch
+    sent_us: Option<u64>,
+    /// keymux answered (or declined, or refused)
+    answered: bool,
+    /// Counted as a timeout
+    timed_out: bool,
+    /// When the brain began to hold off its own reading for it ([`OFFLOAD_PAUSE_MS`]): the first call of
+    /// [`Brain::read_slow`] after it was queued, about when it goes out
+    paused_at: Option<u32>,
+}
+
+/// What the race did since the start (`steno_protocol::dict::detail::offload`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RaceStats {
+    /// Questions sent to keymux
+    pub offloaded: u64,
+    /// Questions whose stroke was typed with keymux's reading, and with the brain's own (it read first)
+    pub keymux_first: u64,
+    pub brain_first: u64,
+    /// keymux readings the brain read again and found different (must stay 0), and the same
+    pub mismatches: u64,
+    pub verified: u64,
+    /// keymux readings the check gave up on (the solver paused, or out of every slice)
+    pub unchecked: u64,
+    /// Questions keymux had not answered in [`OFFLOAD_WAIT_MS`]
+    pub timeouts: u64,
+    /// Answers from another blob than the brain's, and questions keymux (or the F723) declined
+    pub refused: u64,
+    pub declined: u64,
+    /// Questions not sent: the context cut to fit reads differently, or the outline does not fit
+    pub unsent: u64,
+    /// keymux readings used again (the same question later), not raced
+    pub reused: u64,
+    /// Round trips: their sum and the longest, microseconds, and how many
+    pub rtt_us: u64,
+    pub rtt_max_us: u64,
+    pub rtt_n: u64,
 }
 
 /// What waits behind a held stroke.
@@ -489,8 +695,9 @@ struct Slow {
     seq: u16,
     bits: u32,
     repeat: u8,
-    /// Slices it has had
+    /// Slices it has had, and short ones while its question was out to keymux (not counted against its slices)
     slices: u32,
+    short: u32,
     /// When its first go began, on the stopwatch ([`Brain::stopwatch`])
     began: Option<u64>,
     /// What it has cost so far
@@ -574,9 +781,22 @@ impl<R: Region> Region for Timed<'_, R> {
 pub struct Brain<'a> {
     /// The packed dictionary with the overlay in front (`crate::overlay`)
     pub engine: Engine<Layered<'a>, Solver<'a>>,
-    /// keymux agreed to read solver misses too
-    offload: bool,
-    pending: Option<Pending>,
+    /// keymux agreed to race the solver (`tagteam::caps::SOLVER_RACE`)
+    race: bool,
+    /// The id of the blob the brain's lexicon was made from (0: none known, no race): keymux's answers must carry it
+    pub blob_id: u64,
+    /// Race questions out to keymux, oldest first, and the next one's id
+    asked: VecDeque<Asked>,
+    next_id: u16,
+    /// A stroke's race questions in a row keymux did not answer in time ([`OFFLOAD_MISSES`] end the short budgets)
+    misses: u32,
+    /// A keymux reading differed from the brain's own: no more race until the brain restarts
+    distrusted: bool,
+    /// keymux readings typed, for the brain to read again in its idle time, and the goes the first has had
+    checks: VecDeque<Raced>,
+    check_goes: u32,
+    /// What the race did
+    pub race_stats: RaceStats,
     /// A stroke whose first reading ran out of time, nothing of it typed: read again by [`Self::read_slow`]
     slow: Option<Slow>,
     /// What came after a held stroke (or one read again), in order
@@ -588,10 +808,6 @@ pub struct Brain<'a> {
     /// Strokes that had been read ahead when they came, and of those the ones read to the end by then
     pub read_ahead: u32,
     pub read_ahead_done: u32,
-    /// Questions sent to keymux, answers of keymux's typed, questions keymux did not answer in time
-    pub offloaded: u32,
-    pub keymux_won: u32,
-    pub offload_late: u32,
     /// Strokes read again with more time, and how many of those ran out of it too (typed with what was read)
     pub read_again: u32,
     pub read_again_late: u32,
@@ -654,8 +870,15 @@ impl<'a> Brain<'a> {
         // drop out and a number stroke with them is still digits
         Self {
             engine: Engine::new(translator, notation),
-            offload: false,
-            pending: None,
+            race: false,
+            blob_id: 0,
+            asked: VecDeque::new(),
+            next_id: 0,
+            misses: 0,
+            distrusted: false,
+            checks: VecDeque::new(),
+            check_goes: 0,
+            race_stats: RaceStats::default(),
             slow: None,
             held: VecDeque::new(),
             ahead: None,
@@ -678,9 +901,6 @@ impl<'a> Brain<'a> {
             link_page: [0; steno_protocol::dict::Detail::VALUES],
             start_page: [0; steno_protocol::dict::Detail::VALUES],
             probe: (0, 0, 0),
-            offloaded: 0,
-            keymux_won: 0,
-            offload_late: 0,
             keymux: false,
             prompt: None,
             save: None,
@@ -722,6 +942,9 @@ impl<'a> Brain<'a> {
                     .engine_times
                     .page(&grouping, &self.holds)
                     .encode(report[1]);
+            }
+            steno_protocol::dict::detail::offload::PAGE => {
+                return self.race_page().encode(report[1]);
             }
             page => {
                 let mut detail = steno_protocol::dict::Detail::new(page);
@@ -824,7 +1047,7 @@ impl<'a> Brain<'a> {
     /// One sector of the overlay's spare bank erased, when one is still to erase and no stroke is owed
     /// (`Overlay::tidy`): the glue's loop calls it between transfers, so a compaction, when it comes, only writes.
     pub fn tidy_overlay<R: Region>(&mut self, region: &mut R) -> bool {
-        if self.reading_slow() || self.pending.is_some() {
+        if self.reading_slow() {
             return false;
         }
         let dict = self.engine.translator.dictionary();
@@ -844,16 +1067,70 @@ impl<'a> Brain<'a> {
         done
     }
 
+    /// The race as a status page (`steno_protocol::dict::detail::offload`).
+    pub fn race_page(&self) -> steno_protocol::dict::Detail {
+        use steno_protocol::dict::detail::offload as at;
+        let s = &self.race_stats;
+        let mut d = steno_protocol::dict::Detail::new(at::PAGE);
+        d.set(at::OFFLOADED, s.offloaded);
+        d.set(at::KEYMUX_FIRST, s.keymux_first);
+        d.set(at::BRAIN_FIRST, s.brain_first);
+        d.set(at::MISMATCHES, s.mismatches);
+        d.set(at::TIMEOUTS, s.timeouts);
+        d.set(at::REFUSED, s.refused);
+        d.set(at::DECLINED, s.declined);
+        d.set(at::VERIFIED, s.verified);
+        d.set(at::RTT, s.rtt_us / s.rtt_n.max(1) / 100);
+        d.set(at::RTT_MAX_MS, s.rtt_max_us / 1000);
+        d.set(at::UNSENT, s.unsent);
+        d.set(
+            at::RACING,
+            if self.quick() {
+                2
+            } else {
+                u64::from(self.racing())
+            },
+        );
+        d.set(at::DISTRUSTED, u64::from(self.distrusted));
+        d.set(at::REUSED, s.reused);
+        d
+    }
+
     /// What keymux agreed to (`tagteam::caps`; the F723 sends it, 0 when keymux is not there).
-    pub fn set_host(&mut self, link: &mut BrainLink, caps: u32, now_ms: u32) {
-        self.offload = caps & steno_protocol::tagteam::caps::SOLVER_OFFLOAD != 0;
-        self.keymux = caps & steno_protocol::tagteam::caps::STENO_ON_BOARD != 0;
-        if !self.offload
-            && let Some(p) = self.pending.take()
-        {
-            Self::queue_ops(link, p.seq, p.ops);
-            self.release_held(link, now_ms);
+    pub fn set_host(&mut self, _link: &mut BrainLink, caps: u32, _now_ms: u32) {
+        let race = caps & steno_protocol::tagteam::caps::SOLVER_RACE != 0;
+        if race != self.race {
+            // A keymux that comes (back) starts with a clean slate; one that goes leaves nothing to wait for
+            self.misses = 0;
+            self.asked.clear();
         }
+        self.race = race;
+        self.keymux = caps & steno_protocol::tagteam::caps::STENO_ON_BOARD != 0;
+    }
+
+    /// Whether the brain races keymux now: agreed, a blob to check its answers by, and no mismatch yet.
+    pub const fn racing(&self) -> bool {
+        self.race && self.blob_id != 0 && !self.distrusted
+    }
+
+    /// Whether the race's short budgets are on: racing, and keymux answered in time lately.
+    pub const fn quick(&self) -> bool {
+        self.racing() && self.misses < OFFLOAD_MISSES
+    }
+
+    /// Race questions out to keymux now.
+    pub fn questions_out(&self) -> usize {
+        self.asked.len()
+    }
+
+    /// Whether keymux's answer to a race question may come any moment (asked, not answered, not timed out, the
+    /// short budgets on): the glue keeps its link's slave armed then, so the answer's transfer is not lost
+    /// (`Session::on_frame` reads no slice before the frame meanwhile).
+    pub fn awaits_keymux(&self, now_ms: u32) -> bool {
+        self.quick()
+            && self.asked.iter().any(|a| {
+                !a.answered && !a.timed_out && now_ms.wrapping_sub(a.sent_ms) < OFFLOAD_WAIT_MS
+            })
     }
 
     /// The lexicon is being rewritten: the solver is not asked until it is not.
@@ -869,11 +1146,6 @@ impl<'a> Brain<'a> {
             raw.push(' ');
             link.send_output(seq, 0, &raw);
         }
-    }
-
-    /// Whether a stroke is held for keymux.
-    pub const fn waiting(&self) -> bool {
-        self.pending.is_some()
     }
 
     /// Whether the chord held (`stroke`, with `released` already up) is sent now (`{:firstup}`).
@@ -927,10 +1199,10 @@ impl<'a> Brain<'a> {
         self.run_stroke(link, seq, bits, repeat, now_ms);
     }
 
-    /// A stroke waits (for keymux, or to be read again), or something still waits behind one that did: what comes
-    /// now waits behind it.
+    /// A stroke waits to be read again, or something still waits behind one that did: what comes now waits behind
+    /// it.
     fn waits(&self) -> bool {
-        self.pending.is_some() || self.busy()
+        self.busy()
     }
 
     /// Whether an answer is owed that [`Self::read_slow`] works on: a stroke waits to be read again, a lookup to be
@@ -939,14 +1211,13 @@ impl<'a> Brain<'a> {
     pub fn busy(&self) -> bool {
         // Strokes that waited behind one that is answered now
         let behind = !self.held.is_empty();
-        let free = self.pending.is_none();
-        self.slow.is_some() || self.search.is_some() || (behind && free)
+        self.slow.is_some() || self.search.is_some() || behind
     }
 
-    /// Whether [`Self::read_slow`] has something to do: an answer is owed ([`Self::busy`]), or a stroke is being read
-    /// ahead.
+    /// Whether [`Self::read_slow`] has something to do: an answer is owed ([`Self::busy`]), a stroke is being read
+    /// ahead, or a keymux reading waits to be read again by the brain.
     pub fn reading_slow(&self) -> bool {
-        self.busy() || self.ahead.is_some()
+        self.busy() || self.ahead.is_some() || !self.checks.is_empty()
     }
 
     /// The keys of a chord are coming up (`bits`: the stroke it is so far, which it nearly always stays): read it
@@ -956,7 +1227,6 @@ impl<'a> Brain<'a> {
     pub fn read_ahead(&mut self, bits: u32) {
         let reader = self.engine.translator.reader();
         if self.waits()
-            || self.offload
             || self.prompt.is_some()
             || reader.ahead_budget.is_none()
             || !reader.reads_again()
@@ -970,9 +1240,9 @@ impl<'a> Brain<'a> {
     }
 
     /// One go at the stroke read ahead.
-    fn go_ahead(&mut self, bits: u32) {
+    fn go_ahead(&mut self, link: &mut BrainLink, bits: u32, now_ms: u32) {
         let began = self.stopwatch.map(|now| now());
-        self.go_ahead_untimed(bits);
+        self.go_ahead_untimed(link, bits, now_ms);
         if let (Some(now), Some(began)) = (self.stopwatch, began) {
             self.engine_times.ahead_max_us = self
                 .engine_times
@@ -981,7 +1251,9 @@ impl<'a> Brain<'a> {
         }
     }
 
-    fn go_ahead_untimed(&mut self, bits: u32) {
+    /// A question it runs out of time on goes to keymux already (racing): its answer is there for the stroke when it
+    /// comes, if it is that stroke.
+    fn go_ahead_untimed(&mut self, link: &mut BrainLink, bits: u32, now_ms: u32) {
         let reader = self.engine.translator.reader();
         let _ = reader.take_question();
         reader.begin_stroke(true);
@@ -991,10 +1263,16 @@ impl<'a> Brain<'a> {
         let reader = self.engine.translator.reader();
         reader.set_ahead(false);
         let _ = reader.take_question();
+        let expired = reader.take_expired();
+        // Answers from keymux it took are the stroke's to count, when it comes
+        reader.raced_used_clear();
         if reader.ran_out() {
             self.ahead = Some(bits);
         } else {
             self.ahead_done = Some(bits);
+        }
+        if let Some(q) = expired {
+            self.ask_keymux(link, AHEAD_SEQ, q, now_ms);
         }
     }
 
@@ -1246,21 +1524,52 @@ impl<'a> Brain<'a> {
         }
         let Some(mut slow) = self.slow.take() else {
             // Nothing is being read: the next of what waited behind
-            if self.pending.is_none() && !self.held.is_empty() {
+            if !self.held.is_empty() {
                 self.release_held(link, now_ms);
                 return true;
             }
             // Nothing is owed: the stroke whose keys are coming up
             if let Some(bits) = self.ahead.take() {
-                if self.pending.is_none() && self.takes_back(repeat::NO) {
-                    self.go_ahead(bits);
+                if self.takes_back(repeat::NO) {
+                    self.go_ahead(link, bits, now_ms);
                 }
                 return true;
             }
-            return false;
+            // Nothing at all: a go at reading a keymux reading again
+            return self.check_one();
         };
-        slow.slices += 1;
+        self.poll(link, now_ms);
+        // The stroke's question just went to keymux: no slice yet, the link served with the slave armed, so the
+        // answer lands ([`OFFLOAD_PAUSE_MS`])
+        let quick = self.quick();
+        let pause = quick
+            && self.asked.iter_mut().any(|a| {
+                a.seq == slow.seq
+                    && !a.answered
+                    && now_ms.wrapping_sub(*a.paused_at.get_or_insert(now_ms)) < OFFLOAD_PAUSE_MS
+            });
+        if pause {
+            self.slow = Some(slow);
+            return true;
+        }
+        // A question of this stroke out to keymux and not timed out: a short slice, so its answer is taken soon. It
+        // does not count against the stroke's slices: the brain reads it for as long as without keymux, at least
+        let waiting = quick
+            && self.asked.iter().any(|a| {
+                a.seq == slow.seq
+                    && !a.answered
+                    && !a.timed_out
+                    && now_ms.wrapping_sub(a.sent_ms) < OFFLOAD_WAIT_MS
+            });
+        if waiting {
+            slow.short += 1;
+        } else {
+            slow.slices += 1;
+        }
+        let reader = self.engine.translator.reader();
+        reader.race_slice.set(waiting.then_some(OFFLOAD_SLICE_US));
         self.go_at(link, slow, now_ms);
+        self.engine.translator.reader().race_slice.set(None);
         true
     }
 
@@ -1371,6 +1680,7 @@ impl<'a> Brain<'a> {
             bits,
             repeat,
             slices: 0,
+            short: 0,
             began,
             track: Track {
                 began: began.unwrap_or(0),
@@ -1390,19 +1700,19 @@ impl<'a> Brain<'a> {
     /// the last one queues what the stroke types.
     fn go_at(&mut self, link: &mut BrainLink, mut slow: Slow, now_ms: u32) {
         use steno_protocol::dict::detail::engine as kind;
-        let first = slow.slices == 0;
+        let first = slow.slices == 0 && slow.short == 0;
         let go = self.stopwatch.map(|now| now());
         let mark = self.mark();
         let reader = self.engine.translator.reader();
-        // Without keymux to answer, a stroke whose reading runs out of time is taken back untyped and read on with
-        // more time once its ack is out: a reading cut short types the keys read back as sounds
+        // A stroke whose reading runs out of time is taken back untyped and read on with more time once its ack is
+        // out: a reading cut short types the keys read back as sounds. With keymux racing, the question that ran out
+        // goes to keymux too, and the first go is short while keymux answers
         let retry = if first {
-            !self.offload && reader.reads_again()
+            reader.reads_again()
         } else {
             slow.slices < SOLVER_SLICES
         };
-        reader.set_slow(!first);
-        let mut before = None;
+        self.go_begins(first, retry);
         let mut rewind = None;
         // The stroke stands, a command of it was cut short: on with the command
         let was_cut = slow.cut.take();
@@ -1446,10 +1756,6 @@ impl<'a> Brain<'a> {
             if first && !self.engine.takes_back_itself() {
                 self.engine_times.mode_strokes += 1;
             }
-            // Only a stroke no mode takes is asked about: the outline modes read on a copy
-            before =
-                (first && self.offload && slow.erase.is_empty() && self.engine.modes().plain())
-                    .then(|| self.snapshot());
             // The engine as it is now, to put back: only when the translator cannot take the stroke back itself (a
             // mode is on, the stroke is a repeat). Copying the history before every stroke cost more than most
             // strokes
@@ -1477,10 +1783,14 @@ impl<'a> Brain<'a> {
                 kind::KIND_SLICE
             },
         );
-        self.engine.translator.reader().set_slow(false);
+        let expired = self.go_ends();
         if given_up {
             let _ = self.engine.translator.reader().take_question();
             self.ran_out_first(&slow, first);
+            // The question that ran out goes to keymux too (when racing): the next go may have its answer
+            if let Some(q) = expired {
+                self.ask_keymux(link, slow.seq, q, now_ms);
+            }
             self.slow = Some(slow);
             return;
         }
@@ -1496,21 +1806,35 @@ impl<'a> Brain<'a> {
             self.slow = Some(slow);
             return;
         }
-        self.answered(link, slow, ops, before, ran_out, now_ms);
+        self.answered(link, slow, ops, ran_out);
     }
 
-    /// A stroke is read ([`Self::go_at`]'s last go at it): its timing, the window it may open, and what it types
-    /// queued, or held for keymux's answer.
+    /// The solver's budgets for a go: a slice's (not the first go), and the race's short first go while keymux answers.
+    fn go_begins(&self, first: bool, retry: bool) {
+        let reader = self.engine.translator.reader();
+        reader.set_slow(!first);
+        let quick = first && retry && self.quick();
+        reader.race_first.set(quick.then_some(OFFLOAD_FIRST_US));
+    }
+
+    /// The go's budgets back to the usual ones; the question it ran out on, if any (for keymux).
+    fn go_ends(&self) -> Option<Question> {
+        let reader = self.engine.translator.reader();
+        reader.set_slow(false);
+        reader.race_first.set(None);
+        reader.take_expired()
+    }
+
+    /// A stroke is read ([`Self::go_at`]'s last go at it): its timing, the window it may open, its race questions
+    /// settled, and what it types queued.
     fn answered(
         &mut self,
         link: &mut BrainLink,
         mut slow: Slow,
         mut ops: Vec<OutputOp>,
-        before: Option<Snapshot>,
         ran_out: bool,
-        now_ms: u32,
     ) {
-        let first = slow.slices == 0;
+        let first = slow.slices == 0 && slow.short == 0;
         if !first {
             self.read_again += 1;
             if ran_out {
@@ -1522,29 +1846,11 @@ impl<'a> Brain<'a> {
         if !first || self.engine.translator.reader().asked.get() != slow.asked {
             self.timed(slow.began, &slow.track);
         }
-        let question = self.engine.translator.reader().take_question();
+        let _ = self.engine.translator.reader().take_question();
+        self.settle_race(slow.seq);
         self.open_prompt(&mut ops);
         if !slow.erase.is_empty() {
             ops.splice(0..0, core::mem::take(&mut slow.erase));
-        }
-        if let (Some(before), Some(question)) = (before, question) {
-            link.send(Out::SolverOffload {
-                stroke_seq: slow.seq,
-                lane: question.lane,
-                outline: Layout::lyk().render_strokes(&question.run),
-                context: question.before.clone(),
-            });
-            self.offloaded += 1;
-            self.pending = Some(Pending {
-                seq: slow.seq,
-                bits: slow.bits,
-                repeat: slow.repeat,
-                before,
-                ops,
-                question,
-                since_ms: now_ms,
-            });
-            return;
         }
         Self::queue_ops(link, slow.seq, ops);
     }
@@ -1577,37 +1883,197 @@ impl<'a> Brain<'a> {
         }
     }
 
-    /// keymux's answer to the question of stroke `for_seq` (empty: no reading). Late or unasked: ignored.
-    pub fn offload_answer(&mut self, link: &mut BrainLink, for_seq: u16, text: &str, now_ms: u32) {
-        let Some(p) = self.pending.take_if(|p| p.seq == for_seq) else {
+    /// Ask keymux a question the solver ran out of time on (stroke frame `seq`): unless racing is off, it was asked
+    /// already, keymux's reading is in, or the question would not read the same in a report (the outline does not
+    /// fit, or the context cut to fit ends on another word before the run).
+    fn ask_keymux(&mut self, link: &mut BrainLink, seq: u16, q: Question, now_ms: u32) {
+        if !self.racing() {
             return;
-        };
-        if text.is_empty() || p.question.answer.as_deref() == Some(text) {
-            Self::queue_ops(link, p.seq, p.ops);
-        } else {
-            self.engine.restore(p.before);
-            let reader = self.engine.translator.reader();
-            reader.begin_stroke(false);
-            reader.preset(p.question.run, String::from(text));
-            let ops = self.translate(p.bits, p.repeat);
-            let reader = self.engine.translator.reader();
-            reader.clear_preset();
-            let _ = reader.take_question();
-            self.keymux_won += 1;
-            Self::queue_ops(link, p.seq, ops);
         }
-        self.release_held(link, now_ms);
+        let same = |a: &Asked| a.run == q.run && a.before == q.before && a.lane == q.lane;
+        if self.asked.iter().any(same)
+            || self
+                .engine
+                .translator
+                .reader()
+                .has_raced(&q.run, &q.before, q.lane)
+        {
+            return;
+        }
+        let outline = Layout::lyk().render_strokes(&q.run);
+        if outline.len() > steno_protocol::tagteam::OFFLOAD_QUESTION {
+            self.race_stats.unsent += 1;
+            return;
+        }
+        let cut = steno_protocol::tagteam::offload_context(outline.len(), q.before.as_bytes());
+        let cut = core::str::from_utf8(cut).unwrap_or("");
+        // The solver reads the context only for the word it ends on: that word must be the same in what keymux gets
+        if steno_solver::core::previous_word(cut) != steno_solver::core::previous_word(&q.before) {
+            self.race_stats.unsent += 1;
+            return;
+        }
+        self.next_id = self.next_id.wrapping_add(1);
+        let id = self.next_id;
+        link.send(Out::SolverOffload {
+            stroke_seq: id,
+            lane: q.lane,
+            outline,
+            context: String::from(cut),
+        });
+        self.race_stats.offloaded += 1;
+        // Questions of strokes long typed whose answers never came: not kept for ever
+        while self.asked.len() >= RACED_KEPT {
+            self.asked.pop_front();
+        }
+        self.asked.push_back(Asked {
+            id,
+            seq,
+            run: q.run,
+            before: q.before,
+            lane: q.lane,
+            sent_ms: now_ms,
+            sent_us: self.stopwatch.map(|now| now()),
+            answered: false,
+            timed_out: false,
+            paused_at: None,
+        });
     }
 
-    /// Time passing: a held stroke past [`OFFLOAD_WAIT_MS`] types the brain's own reading.
-    pub fn poll(&mut self, link: &mut BrainLink, now_ms: u32) {
-        if let Some(p) = self
-            .pending
-            .take_if(|p| now_ms.wrapping_sub(p.since_ms) >= OFFLOAD_WAIT_MS)
-        {
-            self.offload_late += 1;
-            Self::queue_ops(link, p.seq, p.ops);
-            self.release_held(link, now_ms);
+    /// Stroke `seq` is answered: its questions out to keymux are settled (keymux's reading typed, or the brain's),
+    /// and the keymux readings typed for the first time wait for the brain's check.
+    fn settle_race(&mut self, seq: u16) {
+        let (used, first) = self.engine.translator.reader().raced_used();
+        let mut mine = Vec::new();
+        self.asked.retain(|a| {
+            // A question asked while the stroke's keys came up is this stroke's when its answer was used, and done
+            // with once answered or timed out
+            let ahead = a.seq == AHEAD_SEQ && (used.contains(&a.id) || a.answered || a.timed_out);
+            if a.seq == seq || ahead {
+                mine.push(a.id);
+                false
+            } else {
+                true
+            }
+        });
+        for id in &mine {
+            if used.contains(id) {
+                self.race_stats.keymux_first += 1;
+            } else {
+                self.race_stats.brain_first += 1;
+            }
+        }
+        self.race_stats.reused += used.iter().filter(|id| !mine.contains(id)).count() as u64;
+        self.checks.extend(first);
+    }
+
+    /// keymux's answer to race question `id`: kept when it is from the brain's own blob (the next slice of the
+    /// stroke that asked is answered from it), else counted and dropped. `blob_id` 0: keymux (or the F723) declined.
+    pub fn race_answer(
+        &mut self,
+        _link: &mut BrainLink,
+        id: u16,
+        blob_id: u64,
+        reading: Option<&[u8]>,
+        _now_ms: u32,
+    ) {
+        // A question settled already (the brain read it first, or the stroke was dropped): nothing to do
+        let Some(a) = self.asked.iter_mut().find(|a| a.id == id && !a.answered) else {
+            return;
+        };
+        a.answered = true;
+        let in_time = !a.timed_out;
+        if blob_id == 0 {
+            // No reading by keymux's deadline: as good as none in time, for the short budgets
+            self.race_stats.declined += 1;
+            if a.seq != AHEAD_SEQ {
+                self.misses += 1;
+            }
+            return;
+        }
+        let reading = match reading.map(core::str::from_utf8) {
+            None => Some(None),
+            Some(Ok(text)) => Some(Some(String::from(text))),
+            Some(Err(_)) => None,
+        };
+        let (Some(reading), true, false) = (reading, blob_id == self.blob_id, self.distrusted)
+        else {
+            // keymux reads another blob (a board one lexicon push behind): as good as no answer, for the short budgets
+            self.race_stats.refused += 1;
+            if a.seq != AHEAD_SEQ {
+                self.misses += 1;
+            }
+            return;
+        };
+        if in_time {
+            self.misses = 0;
+        }
+        if let (Some(now), Some(sent)) = (self.stopwatch, a.sent_us) {
+            let took = now().saturating_sub(sent);
+            self.race_stats.rtt_us += took;
+            self.race_stats.rtt_n += 1;
+            self.race_stats.rtt_max_us = self.race_stats.rtt_max_us.max(took);
+        }
+        let raced = Raced {
+            id,
+            run: a.run.clone(),
+            before: a.before.clone(),
+            lane: a.lane,
+            reading,
+            checked: false,
+        };
+        self.engine.translator.reader().add_raced(raced);
+    }
+
+    /// One go at reading the oldest keymux reading typed again ([`CHECK_SLICE_US`]): the same is verified, another
+    /// is a mismatch, which turns the race off. False with none to read.
+    fn check_one(&mut self) -> bool {
+        let Some(c) = self.checks.front() else {
+            return false;
+        };
+        let reader = self.engine.translator.reader();
+        let found = reader.check(&c.run, &c.before, c.lane, CHECK_SLICE_US);
+        self.check_goes += 1;
+        match found {
+            Some(mine) => {
+                if mine == c.reading {
+                    self.race_stats.verified += 1;
+                } else {
+                    self.race_stats.mismatches += 1;
+                    self.distrusted = true;
+                    reader.clear_raced();
+                    self.asked.clear();
+                }
+            }
+            // Not read to the end in the time a stroke gets in all: given up
+            None if u64::from(self.check_goes) * CHECK_SLICE_US >= SOLVER_SLOW_BUDGET_US => {
+                self.race_stats.unchecked += 1;
+            }
+            None => return true,
+        }
+        self.checks.pop_front();
+        self.check_goes = 0;
+        true
+    }
+
+    /// Time passing: a race question keymux has not answered in [`OFFLOAD_WAIT_MS`] is a timeout (nothing waits
+    /// for it: the brain reads on).
+    pub fn poll(&mut self, _link: &mut BrainLink, now_ms: u32) {
+        for a in &mut self.asked {
+            // A stroke's question is timed from when it was queued, or from when the brain held off for it (about
+            // when it went out), whichever is later
+            let from = a.paused_at.unwrap_or(a.sent_ms);
+            let waited = now_ms
+                .wrapping_sub(a.sent_ms)
+                .min(now_ms.wrapping_sub(from));
+            if !a.answered && !a.timed_out && waited >= OFFLOAD_WAIT_MS {
+                a.timed_out = true;
+                self.race_stats.timeouts += 1;
+                // Only a stroke's own question counts against keymux: one asked while keys came up may be of a chord
+                // that never came
+                if a.seq != AHEAD_SEQ {
+                    self.misses += 1;
+                }
+            }
         }
     }
 
@@ -1616,8 +2082,7 @@ impl<'a> Brain<'a> {
     /// [`Self::reading_slow`]): each stroke's first go is a call of its own, so the brain's loop is never away from
     /// its link for several strokes' goes on end, however many waited.
     fn release_held(&mut self, link: &mut BrainLink, now_ms: u32) {
-        while self.pending.is_none()
-            && self.slow.is_none()
+        while self.slow.is_none()
             && self.search.is_none()
             && let Some(held) = self.held.pop_front()
         {
@@ -1710,7 +2175,8 @@ impl<'a> Brain<'a> {
     /// Forget the text so far: focus moved (keymux's fence: the engine's modes stay). A held stroke and those behind
     /// it are dropped: they belong to the old place.
     pub fn reset(&mut self) {
-        self.pending = None;
+        // Their strokes are dropped: their questions are settled by nobody
+        self.asked.clear();
         self.slow = None;
         self.search = None;
         self.ahead = None;

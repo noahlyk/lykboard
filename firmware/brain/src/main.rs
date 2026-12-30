@@ -324,6 +324,8 @@ async fn main(_spawner: Spawner) {
     let mut brain = Brain::with_overlay(dict, overlay, solver);
     // The solver's timing for the status: strokes by how long their answer took, and the fetch costs measured above
     brain.stopwatch = Some(now_us);
+    // keymux's answers in the solver race are taken only when they come from this blob (none without a lexicon)
+    brain.blob_id = if have_solver { blob_id } else { 0 };
     // The page windows' reads and remaps, for the status's account of a solver stroke
     let windows = (
         match lexicon_src {

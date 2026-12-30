@@ -253,6 +253,15 @@ pub enum Extra {
         len: u8,
         text: [u8; steno_protocol::tagteam::OFFLOAD_TEXT],
     },
+    /// keymux's verified answer to a race question (`blob_id` 0: declined, no answer is coming).
+    RaceAnswer {
+        id: u16,
+        blob_id: u64,
+        /// The solver had a reading
+        has: bool,
+        len: u8,
+        text: [u8; steno_protocol::tagteam::OFFLOAD_VERIFIED_TEXT],
+    },
     /// A dictionary overlay request from the host, as it came (`steno_protocol::dict`).
     DictRequest {
         report: [u8; steno_protocol::tagteam::REPORT_LEN],
@@ -280,6 +289,31 @@ impl Extra {
             for_seq,
             len: n as u8,
             text: t,
+        }
+    }
+
+    /// A race answer as keymux sent it (a reading too long for a report is never sent: `None` then).
+    pub fn race_answer(id: u16, blob_id: u64, reading: Option<&[u8]>) -> Option<Self> {
+        let mut t = [0u8; steno_protocol::tagteam::OFFLOAD_VERIFIED_TEXT];
+        let r = reading.unwrap_or(&[]);
+        t.get_mut(..r.len())?.copy_from_slice(r);
+        Some(Self::RaceAnswer {
+            id,
+            blob_id,
+            has: reading.is_some(),
+            len: r.len() as u8,
+            text: t,
+        })
+    }
+
+    /// The F723 declines race question `id` for keymux (not there, no room): the brain stops waiting for it.
+    pub const fn race_declined(id: u16) -> Self {
+        Self::RaceAnswer {
+            id,
+            blob_id: 0,
+            has: false,
+            len: 0,
+            text: [0; steno_protocol::tagteam::OFFLOAD_VERIFIED_TEXT],
         }
     }
 }
@@ -1003,6 +1037,17 @@ fn extra_message(e: &Extra) -> Message<'_> {
         Extra::OffloadAnswer { for_seq, len, text } => Message::OffloadAnswer {
             for_seq: *for_seq,
             text: &text[..*len as usize],
+        },
+        Extra::RaceAnswer {
+            id,
+            blob_id,
+            has,
+            len,
+            text,
+        } => Message::RaceAnswer {
+            id: *id,
+            blob_id: *blob_id,
+            reading: has.then(|| &text[..*len as usize]),
         },
         Extra::DictRequest { report } => Message::DictRequest { report },
     }

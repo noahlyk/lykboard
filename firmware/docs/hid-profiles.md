@@ -569,7 +569,7 @@ fitted), `NoBrain` (15) to updates and the ROM loader. Without keymux nothing wa
 |---|---|---|---|
 | 0x80 | Hello | `[1]` version (2) `[2..6]` caps `[6..14]` 0 `[14..18]` 0 `[18]` len `[19..41]` host version | the board's hello: `[1]` version `[2..6]` caps `[6..14]` solver blob id `[14..18]` dictionary version `[18]` len `[19..41]` board fw `[41]` len `[42..64]` brain fw |
 | 0x81 | Unicode | (board to host) `[1..3]` id `[3]` more `[4]` len `[5..]` UTF-8 | none |
-| 0x82 | Offload | question (board to host): `[1..3]` id `[3]` 0 `[4]` bit 0 name lane `[5]` outline len `[6]` context len `[7..]` outline, context; answer (host to board): `[1..3]` id `[3]` 1 `[4]` len `[5..]` UTF-8 (empty: none) | none |
+| 0x82 | Offload | question (board to host): `[1..3]` id `[3]` 0 `[4]` bit 0 name lane `[5]` outline len `[6]` context len `[7..]` outline, context; answer (host to board, the old hold-and-wait offload, no brain asks for it now): `[1..3]` id `[3]` 1 `[4]` len `[5..]` UTF-8 (empty: none); verified answer (host to board, the race): `[1..3]` id `[3]` 2 `[4]` 1 a reading, 0 none `[5]` len `[6..14]` solver blob id `[14..]` UTF-8 (at most 50 bytes; blob id 0: declined) | none |
 | 0x83 | BrainUpdate | `[1]` part (0 image, 1 dict, 2 lexicon) `[2]` op (0 begin, 1 chunk, 2 commit, 3 abort) `[3..7]` offset (begin: total size) `[7]` len `[8..64]` data (begin: CRC-32, version) | `[2]` brain ack code `[3]` part `[4]` op `[5..9]` bytes taken |
 | 0x84 | BrainStatus | none | `[2]` flags (bit 0 fitted, 1 up, 2 in ROM loader, 3 updating) `[3]` state `[4]` app slot `[5..7]` detail `[7..11]` brain caps `[11..19]` blob id `[19..23]` dict version `[23..27]` link errors `[27..31]` strokes dropped `[31..35]` caps agreed with the host `[35]` len `[36..58]` brain fw |
 | 0x85 | RomLoader | `[1]` op (0 enter, 1 data, 2 read, 3 exit, 4 baud) `[2..6]` baud `[6]` len `[7..64]` data | `[2]` op `[3]` len `[4..64]` data (read) |
@@ -587,7 +587,8 @@ events, 2 Unicode, 3 steno on the board (the brain is up with a dictionary: keym
 through), 4 solver offload, 5 brain update, 6 ROM loader; tag-team version 3 adds 7 dictionary overlay, 8 board
 keymap (the board's typing is final: keymux backs off), 9 stroke handoff, 10 settings sync, 11 stroke echo, 12 keys mirror
 (the steno keys also on Plover HID while keymux asks, for its overlay; `docs/board-sync.md`), 13 host keys (keymux tells the
-brain when the focus moved or the mouse clicked). keymux counts as there for 3 s after any request or
+brain when the focus moved or the mouse clicked), 14 host levels, 15 stroke capture, 16 solver race (below; it replaces bit 4,
+which no brain offers now). keymux counts as there for 3 s after any request or
 heartbeat (0x62); then the agreed set is 0 and the brain is told so.
 
 **Updates** (0x83): begin, then chunks of up to 56 bytes in order (`offset` = bytes sent before), then commit. The
@@ -604,11 +605,19 @@ to drop its half); an abort is always passed on. While an update runs the brain 
 update), without the solver (a lexicon update) or as raw keys (a dictionary update). `lykboard-calib brain flash IMAGE`,
 `dict push DICT`, `lexicon push FILE`.
 
-**Solver offload** (0x82): the brain asks for every miss its solver reads while keymux agreed to offload, holds that
-stroke (and those after it) and waits up to 30 ms (`brain-core` `OFFLOAD_WAIT_MS`); keymux's answer, when it comes
-in time and differs, is typed instead of the brain's (the stroke is struck again from the history before it); else
-the brain's own. keymux reads the question as its lyk plugin would: the outline in lyk's notation, the context
-(the end of the text before, cut to fit), the name lane flag.
+**Solver race** (0x82, cap 16): a brain with a lexicon races keymux on every solver question it cannot read in its first go
+(5 ms while keymux answers, else 30 ms): the question goes to keymux at once and the brain reads it on in slices meanwhile;
+whichever reads it first types it. keymux reads the question as its lyk plugin would (the outline in lyk's notation, the
+context: the end of the text before, cut to fit, the name lane flag) on the plugin's own instance and answers with the id
+of the blob the plugin reads (FNV-1a of its `05-lyk-solver.bin`, which the plugin's source names). The brain takes the
+answer only when that id is its own lexicon's and the question is one it asked; a question whose context, cut to fit,
+would end on another word is not sent. keymux asks for the race only while its blob is the one the board's hello names
+(`keymux board` says why not otherwise: usually a `lexicon push` the board has not had). The brain never waits for keymux;
+a keymux that does not answer in 30 ms (`brain-core` `OFFLOAD_WAIT_MS`) twice in a row ends the short budgets until it
+answers again. Every keymux reading typed is read again by the brain in its idle time: one that differs turns the race
+off until the brain restarts. Counters: the brain status's offload page (`lykboard-calib brain status`). The F723
+declines a question at once (blob 0) when keymux is not there or the outbox is full. Link kind 0x26 (`RaceAnswer`), sent
+only to a brain with link cap 7 (`SOLVER_RACE`).
 
 **ROM loader** (0x85, recovery): enter (the board stops the SPI link, holds GPIO0 low and pulses EN: the brain starts
 its mask-ROM loader; USART2 opens at `baud`), data (bytes for the UART as they are; `Busy` when its 512-byte buffer

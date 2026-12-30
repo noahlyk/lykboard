@@ -667,7 +667,6 @@ impl<'a> Sim<'a> {
             && self.link.pending() == 0
             && self.session.link.pending() == 0
             && !self.brain.reading_slow()
-            && !self.brain.waiting()
             && self.received.is_none()
             && self.us >= self.free_at
         {
@@ -688,7 +687,6 @@ impl<'a> Sim<'a> {
     pub fn quiet(&self) -> bool {
         self.us >= self.free_at
             && !self.brain.reading_slow()
-            && !self.brain.waiting()
             && self.session.link.pending() == 0
             && self.link.pending() == 0
             && self.received.is_none()
@@ -707,9 +705,6 @@ impl<'a> Sim<'a> {
         }
         if self.brain.reading_slow() {
             why.push("brain reading slow".into());
-        }
-        if self.brain.waiting() {
-            why.push("brain waits for keymux".into());
         }
         if self.session.link.pending() > 0 {
             why.push(format!(

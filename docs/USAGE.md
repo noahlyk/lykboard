@@ -288,7 +288,7 @@ With keymux, which turns game mode on while a game window is in front:
 - macOS: Super is Cmd, Alt is Option. A non-US host layout moves characters, and right Alt may be AltGr.
 - Windows, macOS, Linux: one USB configuration asking 100 mA, a plain composite device, nothing to install. Works
   through any hub, bus-powered ones too ([Hubs](#hubs)).
-- Needs a PC with keymux: command ids, window / game detection, solver offload. Steno characters US QWERTY lacks work
+- Needs a PC with keymux: command ids, window / game detection, the solver race (keymux reads the solver's hard strokes too; the first answer is typed, the same text either way). Steno characters US QWERTY lacks work
   without it, as far as the PC allows ([Unicode modes](#text-on-another-computer)).
 
 ## Hubs

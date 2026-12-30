@@ -88,7 +88,7 @@ const RECENT: usize = 8;
 /// owed came first.
 const fn cause_of(message: &In<'_>, owed: bool) -> u8 {
     match message {
-        In::Stroke { .. } | In::KeyUp { .. } | In::OffloadAnswer { .. } => Holds::STROKE,
+        In::Stroke { .. } | In::KeyUp { .. } | In::RaceAnswer { .. } => Holds::STROKE,
         In::DictRequest { .. } => Holds::OVERLAY,
         In::PartBegin { .. }
         | In::PartChunk { .. }
@@ -293,16 +293,20 @@ impl Session {
         // stroke read ahead is the wait loop's work, between transfers. A go at it here and then the stroke itself,
         // which this frame may well bring, were two goes with the link not served between them (174 ms seen on the
         // board, the longest single go 92 ms)
-        if brain.busy() {
+        // Not while keymux's race answer may come any moment: a slice here is read with no frame armed, and the
+        // answer the F723 clocks meanwhile would be lost (sent again only after the F723's patient 100 ms). The wait
+        // loop reads the slice instead, armed
+        if brain.busy() && !brain.awaits_keymux(now) {
             self.work(brain, now);
         }
-        // A stroke held for keymux past its deadline types the brain's own reading
+        // Race questions keymux did not answer in time are counted (nothing waits for them)
         brain.poll(&mut self.link, now);
         let busy = self.updater.busy();
         let message = self.link.on_frame(now, frame);
         self.frame_cause = cause_of(&message, owed);
         match message {
-            In::None => {}
+            // The hold-and-wait offload's answer (no brain asks for it any more) is nothing to do either
+            In::None | In::OffloadAnswer { .. } => {}
             In::Hello { caps, .. } => self.hello(brain, id, caps, now),
             // Sent again after a Hello though the brain had read it (its ack was lost): read once
             In::Stroke { time_ms, bits, .. }
@@ -329,7 +333,7 @@ impl Session {
                 }
             }
             In::ResetContext => brain.reset(),
-            // What keymux agreed to: solver misses are offloaded while it reads them too
+            // What keymux agreed to: the solver's questions are raced while it reads them too
             In::Host { caps } => brain.set_host(&mut self.link, caps, now),
             In::Options {
                 spaces_after,
@@ -374,10 +378,11 @@ impl Session {
                 self.commit_seq = None;
                 self.link.send(Out::Ack { of_seq: seq, code });
             }
-            In::OffloadAnswer { for_seq, text } => {
-                let text = core::str::from_utf8(text).unwrap_or("");
-                brain.offload_answer(&mut self.link, for_seq, text, now);
-            }
+            In::RaceAnswer {
+                id,
+                blob_id,
+                reading,
+            } => brain.race_answer(&mut self.link, id, blob_id, reading, now),
             In::DictRequest { report } => {
                 let report = brain.dict_request(&mut Via(flash), report, now);
                 self.link.send(Out::DictReply { report });

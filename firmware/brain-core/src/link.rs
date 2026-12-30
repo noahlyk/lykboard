@@ -123,6 +123,12 @@ pub enum In<'a> {
         for_seq: u16,
         text: &'a [u8],
     },
+    /// keymux's verified answer to race question `id` (`steno_protocol::link::Message::RaceAnswer`)
+    RaceAnswer {
+        id: u16,
+        blob_id: u64,
+        reading: Option<&'a [u8]>,
+    },
     /// A dictionary overlay request from the host (tag-team 0x88-0x8C).
     DictRequest {
         report: &'a [u8; steno_protocol::tagteam::REPORT_LEN],
@@ -147,6 +153,9 @@ pub struct BrainLink {
     busy_told: bool,
     /// Frames made again because the F723's ack had not covered them yet
     pub resent: u32,
+    /// The ack in the frame made last (armed), and the one the F723 has (the frame it clocked last carried it)
+    armed_ack: Option<u16>,
+    acked: Option<u16>,
 }
 
 impl BrainLink {
@@ -170,10 +179,16 @@ impl BrainLink {
     /// soon has the frame that acknowledges the stroke and says the brain is busy. Once it has that frame the line is
     /// let go until there is something to send: held low for as long as the brain was busy, it had the F723 clock
     /// transfer after transfer into a slave that was reading and not armed (thousands a second, none with a frame).
+    ///
+    /// An ack the F723 does not have yet asks too: until it has it, the F723 sends nothing else (its frames go one at
+    /// a time), and a brain with nothing to send (busy with a slow stroke, or the frame was keys or options) left it
+    /// waiting for its resend (30 ms, 100 ms while the brain is busy) or heartbeat. keymux's race answer waited behind
+    /// a stroke's ack so. Only while armed (the glue pulls the line in its wait loop), at most two transfers an ack.
     pub fn wants_irq(&self) -> bool {
         let waiting = self.unacked.is_some() || !self.queue.is_empty();
         let untold = self.busy && !self.busy_told;
-        waiting || untold
+        let ack_owed = self.heard.is_some() && self.heard != self.acked;
+        waiting || untold || ack_owed
     }
 
     /// The brain is reading a stroke that takes long (or is done): the frames say so (`flags::BUSY`), and the F723 waits
@@ -227,6 +242,7 @@ impl BrainLink {
             self.unacked = Some((seq, out));
         }
         let ack = self.heard.unwrap_or(0);
+        self.armed_ack = self.heard;
         let busy = if self.busy { flags::BUSY } else { 0 };
         self.sent_busy = self.busy;
         let _ = match &self.unacked {
@@ -348,10 +364,12 @@ impl BrainLink {
             }
         };
         self.last_heard_ms = now_ms;
-        // The F723 clocked the frame made last (its own came with it): it knows the brain is busy, if that said so
+        // The F723 clocked the frame made last (its own came with it): it knows the brain is busy, if that said so,
+        // and has the ack it carried
         if self.sent_busy && self.busy {
             self.busy_told = true;
         }
+        self.acked = self.armed_ack;
         // Acknowledged by exactly its own `seq` (frames go one at a time; a stale ack must not match a later frame)
         if let Some((seq, _)) = &self.unacked
             && header.ack == *seq
@@ -415,6 +433,15 @@ impl BrainLink {
             Message::PartCommit { part } => In::PartCommit { seq, part },
             Message::PartAbort { part } => In::PartAbort { seq, part },
             Message::OffloadAnswer { for_seq, text } => In::OffloadAnswer { for_seq, text },
+            Message::RaceAnswer {
+                id,
+                blob_id,
+                reading,
+            } => In::RaceAnswer {
+                id,
+                blob_id,
+                reading,
+            },
             Message::DictRequest { report } => report
                 .try_into()
                 .map_or(In::None, |report| In::DictRequest { report }),

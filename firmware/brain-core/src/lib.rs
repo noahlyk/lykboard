@@ -48,13 +48,14 @@ pub mod update;
 /// Capabilities the brain reports, from what it has loaded.
 pub const fn caps(dictionary: bool, solver: bool) -> u32 {
     use steno_protocol::link::caps;
-    // Offload works without a model too (keymux reads what the brain cannot)
-    let mut c = caps::IMAGE_UPDATE | caps::PART_UPDATE | caps::SOLVER_OFFLOAD;
+    // The solver race needs a model: keymux's answer is taken only when it read with the brain's own blob. The old
+    // hold-and-wait offload (`caps::SOLVER_OFFLOAD`) is not offered any more
+    let mut c = caps::IMAGE_UPDATE | caps::PART_UPDATE;
     if dictionary {
         c |= caps::ENGINE;
     }
     if solver {
-        c |= caps::SOLVER;
+        c |= caps::SOLVER | caps::SOLVER_RACE;
     }
     c
 }

@@ -30,6 +30,7 @@ use steno_hands::scankeys::ScanKeys;
 use steno_hands::tagteam::TagTeam;
 use steno_hands::typing::{Typer, ascii_key};
 use steno_protocol::link::{CommandKind, FRAME_LEN, Part};
+use steno_protocol::tagteam::{self, Hello, Offload};
 
 /// The brain's time a deadline check of the solver stands for: a desktop core's 35 us between checks (lyk's backups,
 /// beam 512, mean) times 70, the slow end of the ESP32-S3's estimated 50-70.
@@ -133,6 +134,83 @@ struct Board {
     /// Times the F723 called the brain lost, and the longest the brain was busy (ms)
     lost: u32,
     longest_busy: u32,
+    /// keymux on the host, racing the brain's solver (`None`: not there)
+    keymux: Option<Keymux>,
+    /// When the last character was typed, and when the last stroke's keys were all up
+    typed_at: u32,
+    up_at: u32,
+    /// The F723 clocks only when it has something to send or the brain's line asks (else every millisecond), and
+    /// whether the brain's line asks (its slave armed with a frame that wants out)
+    on_demand: bool,
+    irq: bool,
+}
+
+/// keymux's side of the solver race on the host: lyk's solver over the same lexicon, every reading in full (as its
+/// plugin reads on a PC), each question answered `delay_ms` after it came off the board (the USB round trip and the
+/// plugin's time), with `blob_id`. No clock of the brain's is looked at.
+struct Keymux {
+    model: steno_solver::Model<'static, steno_solver::Paged>,
+    scratch: steno_solver::Scratch,
+    blob_id: u64,
+    delay_ms: u32,
+    /// Agrees to the race and never answers
+    silent: bool,
+    due: std::collections::VecDeque<(u32, [u8; tagteam::REPORT_LEN])>,
+    questions: u32,
+}
+
+impl Keymux {
+    fn new(lex: &'static [u8], blob_id: u64, delay_ms: u32, silent: bool) -> Self {
+        Self {
+            model: steno_solver::Model::open_whole(lex, false).expect("the lexicon opens"),
+            scratch: Solver::scratch(),
+            blob_id,
+            delay_ms,
+            silent,
+            due: std::collections::VecDeque::new(),
+            questions: 0,
+        }
+    }
+
+    /// A report the board sent: a race question is read and its answer queued.
+    fn report(&mut self, r: &[u8; tagteam::REPORT_LEN], ms: u32) {
+        let Ok(Offload::Question {
+            id,
+            lane,
+            outline,
+            context,
+        }) = Offload::decode(r)
+        else {
+            return;
+        };
+        self.questions += 1;
+        if self.silent {
+            return;
+        }
+        let (outline, context) = (
+            std::str::from_utf8(outline).unwrap(),
+            std::str::from_utf8(context).unwrap(),
+        );
+        let reading = self
+            .model
+            .answer_in(&mut self.scratch, outline, context, lane);
+        let verified = Offload::Verified {
+            id,
+            blob_id: self.blob_id,
+            reading: reading.as_deref().map(str::as_bytes),
+        }
+        .encode()
+        .or_else(|_| {
+            Offload::Verified {
+                id,
+                blob_id: 0,
+                reading: None,
+            }
+            .encode()
+        })
+        .unwrap();
+        self.due.push_back((ms + self.delay_ms, verified));
+    }
 }
 
 impl Board {
@@ -153,10 +231,59 @@ impl Board {
             free_at: 0,
             lost: 0,
             longest_busy: 0,
+            keymux: None,
+            typed_at: 0,
+            up_at: 0,
+            on_demand: false,
+            irq: false,
         };
         b.wait(30);
         assert!(b.link.alive(b.ms));
         b
+    }
+
+    /// [`Self::new`] with keymux racing the brain's solver: the brain knows its lexicon's blob, keymux agreed.
+    fn racing(mut brain: Brain<'static>, lex: &'static [u8], keymux: Keymux) -> Self {
+        brain.blob_id = steno_solver::Model::blob_id(lex).expect("a blob id");
+        let mut b = Self::new(brain);
+        b.keymux = Some(keymux);
+        b.wait(600);
+        assert!(b.brain.racing(), "keymux agreed to the race");
+        b
+    }
+
+    /// keymux's turn of a millisecond: its hello (also its heartbeat) every 500 ms, the board's reports read, answers
+    /// that are due sent.
+    fn keymux_step(&mut self) {
+        let Some(km) = self.keymux.as_mut() else {
+            return;
+        };
+        self.tagteam.poll(&mut self.link, self.ms);
+        if self.ms % 500 == 1 {
+            let hello = Hello {
+                version: tagteam::TAGTEAM_VERSION,
+                caps: tagteam::caps::SOLVER_RACE,
+                blob_id: 0,
+                dict_version: 0,
+                board_fw: b"keymux",
+                brain_fw: &[],
+            };
+            let _ = self
+                .tagteam
+                .request(&mut self.link, &hello.encode(), b"board", 0, self.ms);
+        }
+        while let Some(r) = self.tagteam.take_report() {
+            km.report(&r, self.ms);
+        }
+        while km.due.front().is_some_and(|(at, _)| *at <= self.ms) {
+            let (_, answer) = km.due.pop_front().unwrap();
+            assert_eq!(
+                self.tagteam
+                    .request(&mut self.link, &answer, b"board", 0, self.ms),
+                None,
+                "an answer gets no reply"
+            );
+        }
     }
 
     /// Run `f` on the brain and keep its core busy for the time the solver's clock moved meanwhile.
@@ -187,22 +314,35 @@ impl Board {
         if self.ms >= self.free_at && self.received.is_none() && self.brain.reading_slow() {
             self.brain_runs(|s, b, now| s.work(b, now));
         }
-        let mut hands_tx = [0u8; FRAME_LEN];
-        let was_up = self.link.alive(self.ms);
-        self.link.next_frame(self.ms, &mut hands_tx);
-        if was_up && !self.link.alive(self.ms) {
-            self.lost += 1;
-        }
-        // A slave that is not armed answers nothing (the line idles)
-        let brain_tx = self.armed.take().map_or([0u8; FRAME_LEN], |frame| {
-            self.received = Some(hands_tx);
-            frame
-        });
-        let was_up = self.link.alive(self.ms);
-        let event = self.link.on_frame(self.ms, &brain_tx);
-        if was_up && !self.link.alive(self.ms) {
-            self.lost += 1;
-        }
+        // The F723 clocks a transfer every millisecond, or (`on_demand`, as `app/src/steno.rs` does) only when it has
+        // something to send or the brain's line asks
+        // The brain's line: pulled while its slave is armed and its link has a frame that wants out (`main.rs` looks
+        // at it every pass of its wait loop)
+        self.irq = self.armed.is_some() && self.session.link.wants_irq();
+        let clocks = !self.on_demand || self.link.wants_transfer(self.ms) || self.irq;
+        let mut brain_tx = [0u8; FRAME_LEN];
+        let event = if clocks {
+            let mut hands_tx = [0u8; FRAME_LEN];
+            let was_up = self.link.alive(self.ms);
+            self.link.next_frame(self.ms, &mut hands_tx);
+            if was_up && !self.link.alive(self.ms) {
+                self.lost += 1;
+            }
+            // A slave that is not armed answers nothing (the line idles)
+            if let Some(frame) = self.armed.take() {
+                self.received = Some(hands_tx);
+                self.irq = false;
+                brain_tx = frame;
+            }
+            let was_up = self.link.alive(self.ms);
+            let event = self.link.on_frame(self.ms, &brain_tx);
+            if was_up && !self.link.alive(self.ms) {
+                self.lost += 1;
+            }
+            event
+        } else {
+            Event::None
+        };
         match event {
             Event::Output {
                 backspaces, text, ..
@@ -223,6 +363,7 @@ impl Board {
             _ => {}
         }
         self.tagteam.on_event(&mut self.link, &event, self.ms);
+        self.keymux_step();
         self.typer.env = self.tagteam.unicode_env(false, None, self.ms);
         while let Some((r, _)) = self.typer.next_report() {
             self.feed(&r);
@@ -243,6 +384,7 @@ impl Board {
                 });
                 self.screen.push(c.map_or('?', char::from));
             }
+            self.typed_at = self.ms;
         }
         self.last = *r;
     }
@@ -261,6 +403,12 @@ impl Board {
             && self.link.pending() == 0
             && self.received.is_none()
             && self.typer.idle()
+            && self.keymux.as_ref().is_none_or(|k| k.due.is_empty())
+    }
+
+    /// From the last stroke's keys all up to its last character typed, ms (0: it typed nothing after).
+    const fn settle_ms(&self) -> u32 {
+        self.typed_at.saturating_sub(self.up_at)
     }
 
     /// Board keys that make `bits`, one a bit (`None`: a bit no key has).
@@ -284,6 +432,7 @@ impl Board {
         for keys in strokes {
             self.set(keys, true);
             self.set(keys, false);
+            self.up_at = self.ms;
             self.wait(40);
         }
         let mut waited = 0;
@@ -526,4 +675,164 @@ fn strokes_read_ahead_type_what_they_type_read_when_they_come() {
     assert!(strokes > 0);
     assert!(ahead.read_ahead > 0, "strokes were read ahead");
     assert_eq!(differ, 0, "of {strokes} strokes");
+}
+
+/// Race boards against the brain alone: `(board, keymux)` for each kind of keymux.
+fn race_board(lex: &'static [u8], dict: &'static [u8], kind: Race) -> Board {
+    let brain = brain(lex, dict, Clock::Board);
+    let mut b = match kind {
+        Race::Alone => Board::new(brain),
+        Race::Answers(delay) => {
+            let blob = steno_solver::Model::blob_id(lex).unwrap();
+            Board::racing(brain, lex, Keymux::new(lex, blob, delay, false))
+        }
+        Race::Silent => {
+            let blob = steno_solver::Model::blob_id(lex).unwrap();
+            Board::racing(brain, lex, Keymux::new(lex, blob, 0, true))
+        }
+        Race::OtherBlob => {
+            let blob = steno_solver::Model::blob_id(lex).unwrap();
+            Board::racing(brain, lex, Keymux::new(lex, blob ^ 1, 3, false))
+        }
+    };
+    // The F723's link task as it runs: a transfer only when one is due or the brain's line asks
+    b.on_demand = true;
+    b
+}
+
+/// Which keymux a race board has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Race {
+    /// None: the brain alone (keymux not there)
+    Alone,
+    /// Answers every question this many ms after it came off the board
+    Answers(u32),
+    /// Agreed to the race, never answers
+    Silent,
+    /// Answers from another blob (one lexicon push behind)
+    OtherBlob,
+}
+
+#[test]
+fn city_raced_against_keymux_is_city_and_comes_sooner() {
+    let Some((lex, dict)) = images() else {
+        eprintln!("skipped: LYK_LEXICON and LYK_DICT not set");
+        return;
+    };
+    let mut alone = race_board(lex, dict, Race::Alone);
+    let mut raced = race_board(lex, dict, Race::Answers(4));
+    let (mut slow, mut fast) = (0, 0);
+    for _ in 0..3 {
+        alone.fresh();
+        raced.fresh();
+        alone.strike(&city_keys());
+        raced.strike(&city_keys());
+        assert_eq!(raced.screen, alone.screen);
+        slow += alone.settle_ms();
+        fast += raced.settle_ms();
+    }
+    assert_eq!(raced.screen, "city");
+    let s = raced.brain.race_stats;
+    println!(
+        "city: brain alone {slow} ms, raced {fast} ms over 3 strokes; {} questions, keymux first {}, brain first {}, \
+         checked {} mismatches {}",
+        s.offloaded, s.keymux_first, s.brain_first, s.verified, s.mismatches
+    );
+    assert!(s.offloaded >= 1 && s.keymux_first >= 1, "{s:?}");
+    assert_eq!(s.mismatches, 0);
+    assert_eq!(raced.lost, 0);
+    assert!(fast < slow, "raced {fast} ms, alone {slow} ms");
+}
+
+/// The steno-diff of the race: lyk's backups struck on a racing board, on one whose keymux never answers, on one
+/// whose keymux reads another blob, and on the brain alone, each against the full reading. Zero differences, the
+/// brain never lost, no mismatch; and the time from the last key up to the last character typed, by kind.
+#[test]
+fn raced_words_type_what_the_brain_alone_types() {
+    let Some((lex, dict)) = images() else {
+        eprintln!("skipped: LYK_LEXICON and LYK_DICT not set");
+        return;
+    };
+    let step = std::env::var("STEP")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(700);
+    let Some(runs) = runs(dict, step) else {
+        eprintln!("skipped: RUNS not set");
+        return;
+    };
+    let delay = std::env::var("RACE_DELAY_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4);
+    let kinds = [
+        Race::Alone,
+        Race::Answers(delay),
+        Race::Silent,
+        Race::OtherBlob,
+    ];
+    let mut boards: Vec<Board> = kinds.iter().map(|&k| race_board(lex, dict, k)).collect();
+    let mut reference = Board::new(brain(lex, dict, Clock::None));
+    let mut differ = [0usize; 4];
+    let mut settle: [Vec<u32>; 4] = Default::default();
+    let mut compared = 0usize;
+    for run in &runs {
+        let Some(keys) = run
+            .iter()
+            .map(|&s| Board::keys_of(s))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        reference.fresh();
+        let want = reference.strike(&keys).to_owned();
+        for (i, b) in boards.iter_mut().enumerate() {
+            b.fresh();
+            let got = b.strike(&keys).to_owned();
+            differ[i] += usize::from(got != want);
+            settle[i].push(b.settle_ms());
+        }
+        compared += 1;
+    }
+    assert!(compared > 0);
+    for (i, kind) in kinds.iter().enumerate() {
+        let b = &boards[i];
+        let t = &mut settle[i];
+        t.sort_unstable();
+        let mean = t.iter().map(|&v| u64::from(v)).sum::<u64>() / t.len().max(1) as u64;
+        let at = |p: usize| t[(t.len() - 1) * p / 100];
+        let s = b.brain.race_stats;
+        println!(
+            "{kind:?}: {compared} runs, differ {}, last key up to typed: mean {mean} ms, p50 {} p95 {} max {} ms; \
+             questions {}, keymux first {}, brain first {}, timeouts {}, refused {}, declined {}, unsent {}, checked \
+             {} mismatches {}; brain lost {}",
+            differ[i],
+            at(50),
+            at(95),
+            at(100),
+            s.offloaded,
+            s.keymux_first,
+            s.brain_first,
+            s.timeouts,
+            s.refused,
+            s.declined,
+            s.unsent,
+            s.verified,
+            s.mismatches,
+            b.lost
+        );
+        assert_eq!(differ[i], 0, "{kind:?}: typed output differs");
+        assert_eq!(b.lost, 0, "{kind:?}");
+        assert_eq!(s.mismatches, 0, "{kind:?}");
+    }
+    let raced = boards[1].brain.race_stats;
+    assert!(
+        raced.keymux_first > 0,
+        "keymux answered first at least once"
+    );
+    assert_eq!(
+        boards[3].brain.race_stats.keymux_first, 0,
+        "another blob is never typed"
+    );
+    assert!(boards[3].brain.race_stats.refused > 0);
 }

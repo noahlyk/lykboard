@@ -208,8 +208,15 @@ die of the command just sent.
   put / delete records over the packed dictionary, read first by every lookup; requests 0x88-0x8C come relayed by the
   F723 (`lykboard-calib dict put KAT cat`, `docs/board-sync.md`). A block erase (64 KB, about 150 ms) speeds up full
   pushes. `brain recover` erases the overlay (its merged image pads the gap with 0xFF), not the dictionary.
-- Solver offload: with keymux there and agreed (`In::Host`), a miss the solver read is held up to 30 ms for keymux's
-  reading (`In::OffloadAnswer`); keymux's wins when it comes in time.
+- Solver race: with keymux there and agreed (`In::Host`, tag-team `SOLVER_RACE`) and a lexicon loaded, a question the
+  solver cannot read in its first go goes to keymux at once (0x82) while the brain reads it on in slices; keymux's
+  answer (`In::RaceAnswer`) carries its solver blob's id and is taken only when that is the brain's own
+  (`brain.blob_id`), and only for the question asked. The brain never waits for it. While keymux answers, the first
+  go is 5 ms (`OFFLOAD_FIRST_US`), the brain holds off its own reading up to 6 ms after the question goes out
+  (`OFFLOAD_PAUSE_MS`: the loop keeps its slave armed so the answer's transfer lands) and a slice with a question out
+  is 4 ms (`OFFLOAD_SLICE_US`); two of a stroke's questions in a row unanswered in 30 ms end that. Every keymux reading typed is read again by the brain when it is idle, 2 ms a go: a
+  mismatch turns the race off until a restart. `lykboard-calib brain status` prints the race's page (questions,
+  keymux first, brain first, timeouts, refused, mismatches, round trip).
 - Slow solver strokes (no keymux to ask): a stroke's first go has 15 ms (`SOLVER_BUDGET_US`; it was keymux's 30).
   One that runs out is taken back untyped and read on in slices of 15 ms (`SOLVER_SLICE_US`) between the link's
   transfers (`Session::work` in the transfer wait), the solver going on where the slice before stopped, up to 4 s in
