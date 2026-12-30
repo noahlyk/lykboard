@@ -17,6 +17,9 @@ pub struct Memo {
     map: BTreeMap<(Vec<u32>, Option<String>), Vec<Cand>>,
     order: VecDeque<(Vec<u32>, Option<String>)>,
     cap: usize,
+    /// (Board) About how many bytes of heap the readings kept take ([`Memo::weight`]), and how many they may
+    bytes: usize,
+    room: usize,
     hits: u64,
     misses: u64,
 }
@@ -33,14 +36,33 @@ impl Memo {
         found
     }
 
+    /// About what one run's readings take of the heap: the key twice (the map's and the order's), each reading's
+    /// text and record, and a block's own overhead for each of those. An estimate to keep the whole within a
+    /// share of the brain's PSRAM, not an account.
+    fn weight(key: &(Vec<u32>, Option<String>), cands: &[Cand]) -> usize {
+        const BLOCK: usize = 16;
+        let key = 2 * (4 * key.0.len() + key.1.as_ref().map_or(0, String::len) + 2 * BLOCK + 24);
+        let cands: usize = cands
+            .iter()
+            .map(|c| c.text.len() + BLOCK + core::mem::size_of::<Cand>())
+            .sum();
+        key + cands + 2 * BLOCK
+    }
+
     pub(super) fn put(&mut self, run: &[u32], locked: Option<&str>, cands: Vec<Cand>) {
         let key = (run.to_vec(), locked.map(String::from));
-        if self.map.insert(key.clone(), cands).is_none() {
-            self.order.push_back(key);
+        self.bytes += Self::weight(&key, &cands);
+        match self.map.insert(key.clone(), cands) {
+            Some(was) => self.bytes = self.bytes.saturating_sub(Self::weight(&key, &was)),
+            None => self.order.push_back(key),
         }
-        while self.order.len() > self.cap {
-            if let Some(old) = self.order.pop_front() {
-                self.map.remove(&old);
+        // The oldest go first: by count, and (board) by what they take of the heap. The run just put stays
+        while self.order.len() > self.cap || (self.bytes > self.room && self.order.len() > 1) {
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(was) = self.map.remove(&old) {
+                self.bytes = self.bytes.saturating_sub(Self::weight(&old, &was));
             }
         }
     }
@@ -117,6 +139,24 @@ impl SlotMap {
         }
         self.stamp = self.home_stamp << NODE_BITS;
         self.used = 0;
+    }
+
+    /// What the wide table takes of the heap while the beam is in the home (0 while it is in the wide one):
+    /// [`Scratch::trim`].
+    pub fn wide_bytes(&self) -> usize {
+        if self.in_wide {
+            0
+        } else {
+            self.other.len() * core::mem::size_of::<[u32; 2]>()
+        }
+    }
+
+    /// The wide table goes: the next beam that goes wide makes one of the size it needs.
+    pub fn drop_wide(&mut self) {
+        if !self.in_wide {
+            self.other = Vec::new();
+            self.wide_stamp = 0;
+        }
     }
 
     /// Where the home table lies (for the brain's status: is it in internal RAM?).
@@ -273,6 +313,21 @@ impl Spill {
         self.list.reserve_exact(n);
     }
 
+    /// What the spare takes of the heap while the list is at home (0 while the list is in it): [`Scratch::trim`].
+    fn spare_bytes(&self) -> usize {
+        if self.spilled {
+            0
+        } else {
+            self.spare.capacity() * core::mem::size_of::<St>()
+        }
+    }
+
+    fn halve_spare(&mut self, halved: impl Fn(&mut Vec<St>)) {
+        if !self.spilled {
+            halved(&mut self.spare);
+        }
+    }
+
     /// Where the home lies.
     fn home(&self) -> usize {
         if self.spilled {
@@ -322,6 +377,23 @@ impl Scratch {
         while self.pool.len() < POOL {
             self.pool.push(Vec::with_capacity(LIST));
         }
+    }
+
+    /// (Board) A tracing working memory ([`super::Model::tracing`]) forgets the run it read: its trail, its strokes'
+    /// readings, what it kept to go on from. The next run starts anew, in the same lists.
+    pub fn retrace(&mut self) {
+        self.trail.clear();
+        self.alts.clear();
+        self.runs.clear();
+        self.partial = None;
+        self.expired = false;
+        self.done = 0;
+    }
+
+    /// (Board) How long a tracing working memory's trail is: it grows with every stroke read until
+    /// [`Self::retrace`].
+    pub const fn traced(&self) -> usize {
+        self.trail.len()
     }
 
     /// (Board) Where the lists the beam is built in lie ([`Self::reserve`]): the slot table, the beam, the root's
@@ -397,10 +469,79 @@ impl Scratch {
                 map: BTreeMap::new(),
                 order: VecDeque::new(),
                 cap: runs,
+                bytes: 0,
+                room: usize::MAX,
                 hits: 0,
                 misses: 0,
             })
         });
+    }
+
+    /// (Board) Give back what heavy strokes made the lists grow to, the largest first, until what is kept from one
+    /// run to the next is within `bytes`: the list a stroke's readings gather in and the one they settle in, the
+    /// spares of the three lists a beam is built in, the wide slot table. They only ever grew, each to the largest
+    /// it had ever been (a list of 32,768 positions is 655 KB), and stayed: on the brain that is its PSRAM, 2.3 MB for
+    /// everything, where the next heavy stroke's list then found no room to double in, and an allocation that finds
+    /// no room is a panic. Between two runs only (nothing of a run is in them then; a walk cut short has its own
+    /// lists). What is read afterwards is read the same.
+    pub fn trim(&mut self, bytes: usize) {
+        let st = core::mem::size_of::<St>();
+        loop {
+            let kept = [
+                self.gathered.capacity() * st,
+                self.ends.capacity() * st,
+                self.beam.spare_bytes(),
+                self.frontier.spare_bytes(),
+                self.next.spare_bytes(),
+                self.slots.wide_bytes(),
+            ];
+            let total: usize = kept.iter().sum();
+            let Some((largest, &size)) = kept.iter().enumerate().max_by_key(|&(_, &size)| size)
+            else {
+                return;
+            };
+            if total <= bytes || size == 0 {
+                break;
+            }
+            // A list is halved, not dropped: the next heavy stroke then doubles it once, not from nothing. (A new
+            // list and the old one freed: making a list shorter in place copies it on the brain's heap.) None of
+            // them holds anything between two runs
+            let halved = |list: &mut Vec<St>| {
+                let half = list.capacity() / 2;
+                *list = if half >= LIST {
+                    Vec::with_capacity(half)
+                } else {
+                    Vec::new()
+                };
+            };
+            match largest {
+                0 => halved(&mut self.gathered),
+                1 => halved(&mut self.ends),
+                2 => self.beam.halve_spare(halved),
+                3 => self.frontier.halve_spare(halved),
+                4 => self.next.halve_spare(halved),
+                _ => self.slots.drop_wide(),
+            }
+        }
+        if let Some(names) = self.names.as_mut() {
+            names.trim(bytes);
+        }
+    }
+
+    /// (Board) Keep the remembered readings within about `bytes` of heap, the oldest runs forgotten first
+    /// ([`Self::remember_readings`] bounds their number only, and a run's readings are a few bytes or a few
+    /// kilobytes). The answers are the same: a run forgotten is read again.
+    pub fn remember_within(&mut self, bytes: usize) {
+        if let Some(memo) = self.memo.as_mut() {
+            memo.room = bytes;
+        }
+    }
+
+    /// (Board) Runs remembered now, and about how many bytes of heap they take.
+    pub fn remembered(&self) -> (usize, usize) {
+        self.memo
+            .as_ref()
+            .map_or((0, 0), |m| (m.order.len(), m.bytes))
     }
 
     /// Questions answered from remembered readings, and questions that had to be read.

@@ -604,9 +604,12 @@ fn dcache(image: &[u8], beam: usize, line: u32, sample: &[(String, String, Vec<u
 /// the run in one go (must be 0), and how many calls a stroke took.
 fn sliced(model: &Model<'_>, sample: &[(String, String, Vec<u32>)]) {
     let (mut differ, mut calls, mut strokes, mut most) = (0usize, 0u64, 0u64, 0u64);
+    let (mut groups_differ, mut groups_known, mut groups_calls, mut groups_most) =
+        (0usize, 0usize, 0u64, 0u64);
     let mut n = 0u64;
     for (outline, _, _) in sample {
         let (mut sc, mut whole) = (model.scratch(), model.scratch());
+        let mut tracing = model.tracing();
         let parts: Vec<&str> = outline.split('/').collect();
         for k in 1..=parts.len() {
             let so_far = parts[..k].join("/");
@@ -627,10 +630,64 @@ fn sliced(model: &Model<'_>, sample: &[(String, String, Vec<u32>)]) {
             calls += took;
             most = most.max(took);
             strokes += 1;
+            // How the reading split each stroke's keys (the outline commands ask), the same way, in one working
+            // memory that goes on from the run a stroke shorter, as the brain's does
+            let want = model.groups_after(&so_far, "", false);
+            let mut took = 0u64;
+            let got = loop {
+                n = n
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                tracing.set_step_budget(Some(1 + (n >> 61)));
+                let got = model.groups_in(&mut tracing, &so_far, "", false);
+                took += 1;
+                if !tracing.expired() || took > 1_000_000 {
+                    break got;
+                }
+            };
+            groups_differ += usize::from(got != want);
+            groups_known += usize::from(want.is_some());
+            groups_calls += took;
+            groups_most = groups_most.max(took);
         }
     }
     println!(
         "  in slices of 1-8 steps: {differ} answers differ from one go; {:.1} calls a stroke, {most} at most",
         calls as f64 / strokes.max(1) as f64
+    );
+    // A stroke's readings made only when near enough, against all of them listed and the far ones dropped: every
+    // stroke of the sample as a word's first and as a later one, and strokes of many keys (any eleven to twenty)
+    let (mut checked, mut readings_differ) = (0usize, 0usize);
+    let mut strokes_seen: Vec<u32> = sample
+        .iter()
+        .flat_map(|(outline, _, _)| outline.split('/').filter_map(steno_solver::parse_stroke))
+        .collect();
+    strokes_seen.sort_unstable();
+    strokes_seen.dedup();
+    for round in 0..400u64 {
+        let mut bits = 0u32;
+        let keys = 11 + round % 10;
+        while u64::from(bits.count_ones()) < keys {
+            n = n
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            bits |= 1 << ((n >> 59) % 23);
+        }
+        strokes_seen.push(bits);
+    }
+    for &stroke in &strokes_seen {
+        for first in [true, false] {
+            checked += 1;
+            readings_differ += usize::from(!model.readings_agree(stroke, first));
+        }
+    }
+    println!(
+        "  a stroke's readings made only when near the cheapest: {readings_differ} of {checked} differ from all of \
+         them listed"
+    );
+    println!(
+        "  the key groups of a reading in slices of 1-8 steps: {groups_differ} of {strokes} differ from one go \
+         ({groups_known} with groups); {:.1} calls a run, {groups_most} at most",
+        groups_calls as f64 / strokes.max(1) as f64
     );
 }

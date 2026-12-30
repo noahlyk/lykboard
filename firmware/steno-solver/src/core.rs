@@ -590,12 +590,14 @@ struct Frame {
 /// (Board) A stroke's walk the deadline cut short ([`Model::walk`]): which stroke of which run (and lock and beam
 /// width) it reads, the calls waiting, what it has put out so far, and what was worked out before it began (a
 /// stroke of many keys has readings that take as long to list as a few steps do). It goes on only for that same
-/// question: the beam before the stroke is then the same one.
+/// question: the beam before the stroke is then the same one. A traced walk's goes on only in the working memory
+/// that cut it short, which holds its trail ([`Model::groups_in`]).
 struct Partial {
     run: Vec<u32>,
     stroke: usize,
     locked: Option<String>,
     beam: usize,
+    trace: bool,
     /// The stroke's readings, and the exact pieces ending with it (their arena entries, and where they arrive)
     alts: Vec<StrokeReading>,
     pieces: Vec<(u32, Piece)>,
@@ -614,7 +616,7 @@ impl Partial {
         beam: usize,
         trace: bool,
     ) -> bool {
-        !trace
+        self.trace == trace
             && self.stroke == stroke
             && self.beam == beam
             && self.run == run
@@ -1592,6 +1594,166 @@ impl<'a, S: Store<'a>> Model<'a, S> {
 
     /// [`Self::readings`], and the few with a prefix chord that are kept past the cap on them.
     fn readings_kept(&self, stroke: u32, first: bool) -> (Vec<StrokeReading>, Vec<StrokeReading>) {
+        let (onsets, plain_onsets, rights) = self.reading_parts(stroke, first);
+        let mut out: Vec<(Vec<Tok>, u32)> = Vec::new();
+        let mut with_prefix: Vec<(Vec<Tok>, u32)> = Vec::new();
+        for (i, (onset, onset_cost)) in onsets.iter().enumerate() {
+            for (right, cost) in &rights {
+                // The consonants after the vowel in every order, a swap costing what the rules
+                // say it does: the keys are in steno order, the sounds need not be
+                let at = right
+                    .iter()
+                    .position(|t| !matches!(t, Tok::C(_)))
+                    .map_or(0, |p| p + 1);
+                for (coda, order_cost) in self.orders(&right[at..]) {
+                    let mut toks: Vec<Tok> = onset.clone();
+                    toks.extend_from_slice(&right[..at]);
+                    toks.extend(coda);
+                    if !toks.is_empty() {
+                        let into = if i < plain_onsets {
+                            &mut out
+                        } else {
+                            &mut with_prefix
+                        };
+                        into.push((toks, cost + order_cost + onset_cost));
+                    }
+                }
+            }
+        }
+        Self::order_readings(&mut with_prefix);
+        // The prefix chord's best readings are kept past the cap on readings: a stroke with dozens
+        // of free readings (`STKPAOER`) would otherwise cut *dis-* altogether
+        let kept: Vec<(Vec<Tok>, u32)> =
+            with_prefix.iter().take(PREFIX_READINGS).cloned().collect();
+        out.extend(with_prefix);
+        Self::order_readings(&mut out);
+        (weak_first(stroke, out), weak_first(stroke, kept))
+    }
+
+    /// Cheapest first, and of equal cost the fewest sounds: a big chord read as its plainest
+    /// (`STKPWHR` Z L before J DH P), so the cap on readings keeps those
+    fn order_readings(v: &mut Vec<(Vec<Tok>, u32)>) {
+        v.sort();
+        v.dedup_by(|a, b| a.0 == b.0);
+        v.sort_by_key(|a| (a.1, a.0.len()));
+    }
+
+    /// (Board) [`Self::readings_kept`] as a stroke of a run is read: of the readings only the first `cap` of those
+    /// within `slack` of the cheapest, which are all that are tried, in the same order; the kept ones the same.
+    /// Listing every reading to throw most away is what a stroke of many keys cannot afford on the brain: each is
+    /// a list of its own on the heap, a stroke of thirteen keys has tens of thousands (megabytes, where the brain
+    /// has two for everything: an allocation that finds no room is a panic), and listing and sorting them took
+    /// longer than reading the stroke. Here every reading's cost and length are worked out first (numbers added,
+    /// nothing made), and a reading is made only when it would be among the first `cap` so far.
+    fn readings_near(
+        &self,
+        stroke: u32,
+        first: bool,
+        slack: u32,
+        cap: usize,
+    ) -> (Vec<StrokeReading>, Vec<StrokeReading>) {
+        let (onsets, plain_onsets, rights) = self.reading_parts(stroke, first);
+        // Each right-hand reading's consonants after the vowel in every order, once (not once an onset)
+        let codas: Vec<(usize, Vec<StrokeReading>)> = rights
+            .iter()
+            .map(|(right, _)| {
+                let at = right
+                    .iter()
+                    .position(|t| !matches!(t, Tok::C(_)))
+                    .map_or(0, |p| p + 1);
+                (at, self.orders(&right[at..]))
+            })
+            .collect();
+        // The first `cap` readings in [`Self::order_readings`]'s order (cost, then length, then the tokens; a
+        // reading that comes about in two ways counts at its cheaper) of those from onset `from` on that cost
+        // `within` at most
+        let select = |from: usize, within: u32, cap: usize| -> Vec<(Vec<Tok>, u32)> {
+            let mut best: Vec<(Vec<Tok>, u32)> = Vec::new();
+            if cap == 0 {
+                return best;
+            }
+            for (onset, onset_cost) in onsets.iter().skip(from) {
+                for (r, (right, cost)) in rights.iter().enumerate() {
+                    let len = onset.len() + right.len();
+                    if len == 0 {
+                        continue;
+                    }
+                    let (at, orders) = &codas[r];
+                    for (coda, order_cost) in orders {
+                        let cost = cost + order_cost + onset_cost;
+                        if cost > within {
+                            continue;
+                        }
+                        // Not among the first `cap` whatever its tokens are: not made
+                        if best.len() == cap
+                            && best
+                                .last()
+                                .is_some_and(|last| (cost, len) > (last.1, last.0.len()))
+                        {
+                            continue;
+                        }
+                        let mut toks: Vec<Tok> = Vec::with_capacity(len);
+                        toks.extend_from_slice(onset);
+                        toks.extend_from_slice(&right[..*at]);
+                        toks.extend_from_slice(coda);
+                        if let Some(same) = best.iter().position(|b| b.0 == toks) {
+                            if best[same].1 <= cost {
+                                continue;
+                            }
+                            best.remove(same);
+                        }
+                        let place =
+                            best.partition_point(|b| (b.1, b.0.len(), &b.0) < (cost, len, &toks));
+                        if place < cap {
+                            best.insert(place, (toks, cost));
+                            best.truncate(cap);
+                        }
+                    }
+                }
+            }
+            best
+        };
+        // The cheapest of all: nothing is made for it
+        let mut cheapest = u32::MAX;
+        for (onset, onset_cost) in &onsets {
+            for (r, (right, cost)) in rights.iter().enumerate() {
+                if onset.is_empty() && right.is_empty() {
+                    continue;
+                }
+                for (_, order_cost) in &codas[r].1 {
+                    cheapest = cheapest.min(cost + order_cost + onset_cost);
+                }
+            }
+        }
+        if cheapest == u32::MAX {
+            return (Vec::new(), Vec::new());
+        }
+        // The prefix chord's best readings are kept past the cap on readings ([`Self::readings_kept`])
+        let kept = select(plain_onsets, u32::MAX, PREFIX_READINGS);
+        let out = select(0, cheapest.saturating_add(slack), cap);
+        (weak_first(stroke, out), weak_first(stroke, kept))
+    }
+
+    /// (Board) Whether [`Self::readings_near`] gives `stroke` the readings [`Self::readings_kept`] gives it once
+    /// those beyond the slack and the cap are dropped, and the same kept ones: for the bench, which asks it of every
+    /// stroke of its sample and of strokes of many keys.
+    #[doc(hidden)]
+    pub fn readings_agree(&self, stroke: u32, first: bool) -> bool {
+        let (slack, cap) = (self.c.reading_slack, self.c.max_readings as usize);
+        let (mut all, kept) = self.readings_kept(stroke, first);
+        let cheapest = all.first().map_or(0, |a| a.1);
+        all.retain(|a| a.1 <= cheapest + slack);
+        all.truncate(cap);
+        (all, kept) == self.readings_near(stroke, first, slack, cap)
+    }
+
+    /// What a stroke's readings are made of: the left bank's (the first `.1` of them without a prefix chord), and
+    /// the right bank's.
+    fn reading_parts(
+        &self,
+        stroke: u32,
+        first: bool,
+    ) -> (Vec<StrokeReading>, usize, Vec<StrokeReading>) {
         let bits = stroke & !(JOIN | SPELL | WEAK | NUMBER);
         let left = bits & LEFT;
         let vowel_bits = bits & VOWELS;
@@ -1640,46 +1802,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         }
         let plain_onsets = if first { plain_onsets } else { onsets.len() };
         let rights = self.right_readings(vowel_bits, right_all);
-        let mut out: Vec<(Vec<Tok>, u32)> = Vec::new();
-        let mut with_prefix: Vec<(Vec<Tok>, u32)> = Vec::new();
-        for (i, (onset, onset_cost)) in onsets.iter().enumerate() {
-            for (right, cost) in &rights {
-                // The consonants after the vowel in every order, a swap costing what the rules
-                // say it does: the keys are in steno order, the sounds need not be
-                let at = right
-                    .iter()
-                    .position(|t| !matches!(t, Tok::C(_)))
-                    .map_or(0, |p| p + 1);
-                for (coda, order_cost) in self.orders(&right[at..]) {
-                    let mut toks: Vec<Tok> = onset.clone();
-                    toks.extend_from_slice(&right[..at]);
-                    toks.extend(coda);
-                    if !toks.is_empty() {
-                        let into = if i < plain_onsets {
-                            &mut out
-                        } else {
-                            &mut with_prefix
-                        };
-                        into.push((toks, cost + order_cost + onset_cost));
-                    }
-                }
-            }
-        }
-        // Cheapest first, and of equal cost the fewest sounds: a big chord read as its plainest
-        // (`STKPWHR` Z L before J DH P), so the cap on readings keeps those
-        let order = |v: &mut Vec<(Vec<Tok>, u32)>| {
-            v.sort();
-            v.dedup_by(|a, b| a.0 == b.0);
-            v.sort_by_key(|a| (a.1, a.0.len()));
-        };
-        order(&mut with_prefix);
-        // The prefix chord's best readings are kept past the cap on readings: a stroke with dozens
-        // of free readings (`STKPAOER`) would otherwise cut *dis-* altogether
-        let kept: Vec<(Vec<Tok>, u32)> =
-            with_prefix.iter().take(PREFIX_READINGS).cloned().collect();
-        out.extend(with_prefix);
-        order(&mut out);
-        (weak_first(stroke, out), weak_first(stroke, kept))
+        (onsets, plain_onsets, rights)
     }
 
     /// `coda` as struck, and (for three consonants or fewer) in every other order with what the
@@ -2296,7 +2419,8 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         self.advance(sc, run, locked);
         // Short of `k` only when the deadline ran out ([`Scratch::set_deadline`])
         let k = sc.done;
-        if k == 0 {
+        // (Board) A run cut short that is asked again (a traced one always is): nothing is made of what was read
+        if k == 0 || ((sc.trace || sc.drop_cut) && sc.expired) {
             return Vec::new();
         }
         let arena = &sc.runs[0].arena;
@@ -2408,7 +2532,10 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         let same = shared(&p);
         // (Board) A run cut short by the deadline and asked again: its last stroke read was read with this same
         // stroke after it, so it stands (reading it again would also drop the walk kept for the stroke after it)
-        let stands = same == p.run.len() && p.peek.is_some() && p.peek == run.get(same).copied();
+        // (and so does the last stroke of this very run read to its end before: nothing after it has changed)
+        let stands = same == p.run.len()
+            && (p.peek.is_some() && p.peek == run.get(same).copied()
+                || p.peek.is_none() && same == run.len());
         // The last stroke both share is read again only when it may start a hard two-stroke
         // suffix: that depends on the stroke after it, which has changed
         let from = match same.checked_sub(1) {
@@ -2476,6 +2603,13 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 break;
             }
             sc.steps += 1;
+            // (Board) The stroke is read and kept. What comes now (the next stroke's readings listed, or this run's
+            // made into text) is another stretch with no look at the clock in it, as long as a few steps: one look
+            // here, and out of time the call ends with this stroke done; asked again, it goes on from here
+            if sc.out_of_time() {
+                done = i + 1;
+                break;
+            }
         }
         p.run = run[..done].to_vec();
         p.peek = run.get(done).copied();
@@ -2547,7 +2681,12 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 (part.alts, part.stack, part.out)
             } else {
                 // A word's first stroke, unless a locked text came first
-                let (mut alts, kept) = self.readings_kept(run[i], i == 0 && p.locked.is_none());
+                let (mut alts, kept) = self.readings_near(
+                    run[i],
+                    i == 0 && p.locked.is_none(),
+                    self.c.reading_slack,
+                    self.c.max_readings as usize,
+                );
                 // Only the readings near the stroke's plainest: the rest never win
                 let cheapest = alts.first().map_or(0, |a| a.1);
                 alts.retain(|a| a.1 <= cheapest + self.c.reading_slack);
@@ -2592,22 +2731,22 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 sc.out_of_time();
             }
             if sc.expired {
-                // (Board) Cut short: what the walk has done is kept for the same run asked again (never a traced
-                // walk's: its trail is not kept), and `advance` drops the stroke
-                if !sc.trace {
-                    sc.partial = Some(Box::new(Partial {
-                        run: run.to_vec(),
-                        stroke: i,
-                        locked: p.locked.clone(),
-                        beam: self.beam,
-                        alts,
-                        pieces: p.arena.split_off(p.arena_at[i]),
-                        arrived,
-                        stack,
-                        out: next,
-                        folded: core::mem::take(&mut sc.folded),
-                    }));
-                }
+                // (Board) Cut short: what the walk has done is kept for the same run asked again (a traced walk's
+                // too: its trail stays in this working memory, which is the one that goes on with it,
+                // `Model::groups_in`), and `advance` drops the stroke
+                sc.partial = Some(Box::new(Partial {
+                    run: run.to_vec(),
+                    stroke: i,
+                    locked: p.locked.clone(),
+                    beam: self.beam,
+                    trace: sc.trace,
+                    alts,
+                    pieces: p.arena.split_off(p.arena_at[i]),
+                    arrived,
+                    stack,
+                    out: next,
+                    folded: core::mem::take(&mut sc.folded),
+                }));
                 return;
             }
             if self.c.must_use > 0 {
@@ -3521,6 +3660,29 @@ impl<'a, S: Store<'a>> Model<'a, S> {
     /// spelled run, a run with a lock or a late star in it. The run is read again, tracing which
     /// reading of each stroke the winner came through, so it costs nothing unless asked.
     pub fn groups_after(&self, outline: &str, context: &str, lane: bool) -> Option<Vec<Vec<u32>>> {
+        self.groups_in(&mut self.tracing(), outline, context, lane)
+    }
+
+    /// (Board) Working memory for [`Self::groups_in`]: one that traces.
+    pub fn tracing(&self) -> Scratch {
+        let mut sc = Scratch::new(self.node_count());
+        sc.trace = true;
+        sc
+    }
+
+    /// (Board) [`Self::groups_after`] in the caller's tracing working memory ([`Self::tracing`]), which may have a
+    /// deadline ([`Scratch::set_deadline`]): the run is read again from its first stroke, as long as a run of the
+    /// solver's takes, and the brain's loop cannot be away for that. Cut short ([`Scratch::expired`]) the answer is
+    /// `None` and means nothing; asked again **for the same run in the same working memory** it goes on where it
+    /// stopped (the strokes read, the walk of the one it was in), and gives what one call without a deadline
+    /// gives. A working memory is for one run: its trail and its strokes' readings are that run's.
+    pub fn groups_in(
+        &self,
+        sc: &mut Scratch,
+        outline: &str,
+        context: &str,
+        lane: bool,
+    ) -> Option<Vec<Vec<u32>>> {
         let run: Vec<u32> = outline
             .split('/')
             .map(parse_stroke)
@@ -3533,15 +3695,18 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         {
             return None;
         }
-        let mut sc = Scratch::new(self.node_count());
-        sc.trace = true;
+        debug_assert!(sc.trace, "a working memory that traces (Model::tracing)");
         sc.done = run.len();
         let limit = THRESHOLD + THRESHOLD_PER_STROKE * run.len() as u32;
         let best = self
-            .solve_locked(&mut sc, &run, 1, None, self.context_word(context))
+            .solve_locked(sc, &run, 1, None, self.context_word(context))
             .into_iter()
-            .next()
-            .filter(|r| r.cost <= limit)?;
+            .next();
+        // (Board) Cut short: nothing is known yet
+        if sc.expired() {
+            return None;
+        }
+        let best = best.filter(|r| r.cost <= limit)?;
         let mut groups = vec![Vec::new(); run.len()];
         let mut traced = vec![false; run.len()];
         let mut at = best.trail;
