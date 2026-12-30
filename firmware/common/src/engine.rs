@@ -245,6 +245,7 @@ impl Engine {
 
     /// Key `i` actuated at the last `process` by its own thresholds (rapid trigger, the noise floor, the confirm scan),
     /// before SOCD, binds or WASD masking pick what goes out: what the range learner counts as "typed".
+    #[inline]
     pub const fn actuated(&self, i: usize) -> bool {
         if self.confirm {
             self.conf[i]
@@ -254,6 +255,7 @@ impl Engine {
     }
 
     /// Key `i`'s actuation point in force, thousandths of travel after the dead zones.
+    #[inline]
     pub const fn actuation(&self, i: usize) -> u16 {
         self.cfg[i].actuation
     }

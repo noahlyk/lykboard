@@ -127,9 +127,17 @@ impl Board {
                 k.rest(&self.engine, self.now);
                 k
             });
+            // the step with its short cut for a scan with nothing to do, against the whole step
+            let mut short = self.knobs;
+            let short_out = short.step(&input, &self.engine, &self.settings, shift, self.now);
             let out: KnobOut =
                 self.knobs
-                    .step(&input, &self.engine, &self.settings, shift, self.now);
+                    .step_whole(&input, &self.engine, &self.settings, shift, self.now);
+            assert!(
+                short == self.knobs && short_out == out,
+                "the step's short cut differs from the whole step at {}",
+                self.now
+            );
             if let Some(k) = rested {
                 self.rests += 1;
                 assert!(

@@ -922,6 +922,26 @@ impl Knobs {
         shift: bool,
         now: u32,
     ) -> KnobOut {
+        // No knob key pressed or held and nothing in flight (nearly every scan that gets here: a key edge's pass):
+        // the whole step is the history's push (`idle`, `rest`). The walk over the pairs below is about a tenth of
+        // a full pass's instructions, in front of the keyboard report.
+        if *input == KnobInput::IDLE && self.idle() {
+            self.rest(engine, now);
+            return KnobOut::default();
+        }
+        self.step_whole(input, engine, settings, shift, now)
+    }
+
+    /// [`Self::step`] without its short cut for a scan with nothing to do (the tests hold the two against each
+    /// other, `common/tests/knob.rs`).
+    pub fn step_whole(
+        &mut self,
+        input: &KnobInput,
+        engine: &Engine,
+        settings: &KnobSettings,
+        shift: bool,
+        now: u32,
+    ) -> KnobOut {
         let depths = engine.scaled();
         let tune = KNOBS.map(|k| settings.tunes[if shift { k.shift_tune } else { k.tune }]);
         for ((pair, i), t) in self.pairs.iter_mut().zip(&input.0).zip(tune) {

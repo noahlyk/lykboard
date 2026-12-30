@@ -76,6 +76,11 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(400_000);
     let resting = std::env::var("REST").map_or(true, |v| v != "0");
+    // the profile the session is typed in: the steno slot (2), or `SLOT=1` for typing, `SLOT=0` for gaming
+    let slot: usize = std::env::var("SLOT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(STENO);
     let mut gate = Rest::new();
     let rest = 2000u16;
     let span = 900u16;
@@ -94,7 +99,9 @@ fn main() {
     let mut front = Frontend::new(&cal, Some(&boot_rest));
     let mut calibrator = Calibrator::new();
     let mut profiles = ProfileService::from_pages(&[0xFF; 64], &[0xFF; 64]);
-    profiles.board_toggle(STENO as u8);
+    if slot != profiles.target_slot() {
+        profiles.board_toggle(slot as u8);
+    }
     let mut kb = Keyboard::new();
     kb.switch_to(profiles.active_keymap());
     let mut keys_engine = ScanKeys::new();
@@ -174,7 +181,7 @@ fn main() {
         let moved = !resting
             || keys_engine.touched()
             || profiles.engine.moved()
-            || match keys_engine.depths_read(true, stroke_cfg) {
+            || match keys_engine.depths_read(slot == STENO, stroke_cfg) {
                 DepthsRead::No => false,
                 DepthsRead::Scaled => profiles.engine.scaled_moved(),
                 DepthsRead::Always => true,
@@ -233,7 +240,7 @@ fn main() {
             let plover_mode = stroke.map_or(steno_common::plover::Mode::Off, |cfg| cfg.plover);
             let r = keys_engine.scan_layers(
                 &mut link,
-                true,
+                slot == STENO,
                 false,
                 scanned,
                 stroke.map(|cfg| Depths {
