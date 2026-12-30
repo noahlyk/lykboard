@@ -510,3 +510,58 @@ fn stats_report_the_loop() {
     assert!(st.peak_slew <= cfg().max_slew);
     assert!(st.mean_err_q8 / 256 < 100, "{st:?}");
 }
+
+/// The timer's use of the controller (`app/src/sof.rs` `follow`): the scan's timer keeps its own grid, and once a
+/// pass the period that is running is made up to 1 % shorter or longer (`next_start` asked with the scan's own start
+/// as the time), then the grid's own again. A pass that comes too late for its period steers nothing (one in five
+/// here, and a stretch of 40 in a row). Host 60 ppm fast, the board 40 ppm slow, SOF stamps with 0.2 us of jitter:
+/// the scan's place in the microframe comes to the target and stays within 1 us of it.
+#[test]
+fn the_timer_steered_a_period_at_a_time_holds_its_place() {
+    let mut rng = Rng(77);
+    let target = 9_000u32;
+    let mut lock = SofLock::new(Config {
+        offset: target,
+        ..cfg()
+    });
+    // true time in board ticks; the host's period in those
+    let host = NOM as f64 * (1.0 - 100e-6);
+    let mut next_sof = 1234.5f64;
+    let mut start = 20_000i64;
+    let mut worst = 0f64;
+    for scan in 0..60_000u32 {
+        // the SOFs up to this scan's pass (40 us after its start)
+        let pass_at = start as f64 + 40.0 * US;
+        while next_sof <= pass_at {
+            lock.on_sof((next_sof + rng.unit() * 0.2 * US).round() as i64);
+            next_sof += host;
+        }
+        lock.poll(pass_at as i64);
+        let late = scan % 5 == 4 || (30_000..30_040).contains(&scan);
+        let period = if late {
+            NOM
+        } else {
+            let next = lock.next_start(start, start);
+            assert!(
+                (next - start - NOM).abs() <= 270,
+                "scan {scan}: {}",
+                next - start
+            );
+            next - start
+        };
+        // the scan's place in the microframe, against the true SOFs
+        let last_sof = next_sof - host;
+        let place = (start as f64 - last_sof).rem_euclid(host);
+        let err = (place - f64::from(target) + host / 2.0).rem_euclid(host) - host / 2.0;
+        if scan > 2_000 {
+            worst = worst.max(err.abs());
+        }
+        start += period;
+    }
+    assert!(lock.locked());
+    assert!(
+        worst <= 1.0 * US,
+        "the scan was {:.2} us off its place",
+        worst / US
+    );
+}

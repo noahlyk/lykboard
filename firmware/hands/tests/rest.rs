@@ -15,6 +15,7 @@ mod timed;
 mod util;
 
 use steno_common::calib::{CalPage, Calibration, KeyCal};
+use steno_common::early::{self, First};
 use steno_common::engine::KeyTarget;
 use steno_common::fnlight::{self, FnLight};
 use steno_common::frontend::Frontend;
@@ -63,6 +64,14 @@ struct Out {
 
 struct Side {
     rests: bool,
+    /// A key edge's report first (`steno_common::early`), and the engine's outputs at the last pass in full.
+    early: bool,
+    lead: bool,
+    prev_out: [bool; NUM_KEYS],
+    last_sent: Reports,
+    /// Passes whose keyboard report changed, and those of them handed over early.
+    changed: u32,
+    changed_early: u32,
     rest: Rest,
     front: Frontend,
     svc: ProfileService,
@@ -106,6 +115,12 @@ impl Side {
         kb.switch_to(svc.active_keymap());
         Self {
             rests,
+            early: false,
+            lead: false,
+            prev_out: [false; NUM_KEYS],
+            last_sent: Reports::default(),
+            changed: 0,
+            changed_early: 0,
             rest: Rest::new(),
             front: Frontend::new(&cal, Some(&[REST; NUM_KEYS])),
             svc,
@@ -140,7 +155,7 @@ impl Side {
     /// One pass of the scan task after the ADC: `scan_task`'s closure and its output gate. Returns whether it rested.
     fn pass(&mut self, raw: &[u16; NUM_KEYS], ms: u32, us: u32, out: &mut Out) -> bool {
         let dry = self.svc.dry.quiet(ms);
-        let mut edges = false;
+        let mut edges;
         let mut mouse_input = None;
         let mut knob = KnobOut::default();
         let calibrating = self.calibrating;
@@ -188,7 +203,9 @@ impl Side {
                 DepthsRead::Scaled => self.svc.engine.scaled_moved(),
                 DepthsRead::Always => true,
             };
+        let was_calm = self.rest.quiet_at(&probe);
         let resting = self.rest.rests(&probe, moved);
+        let mut early_report = None;
         let (reports, any_down, gesture_keys) = if let Some(kept) = resting {
             let engine = &self.svc.engine;
             self.front
@@ -196,7 +213,36 @@ impl Side {
             self.knobs.rest(engine, ms);
             (None, kept.any_down, (kept.esc, kept.fn_held))
         } else {
-            let mut happened = calibrating || self.svc.engine.moved();
+            self.front.set_lead(self.lead && steno_slot != STENO);
+            // A key edge's report first: the caller's conditions (`steno_common::early`), as `scan_pass` has them
+            let mut pre = First::default();
+            if self.early
+                && was_calm
+                && !calibrating
+                && !touched
+                && !boot
+                && !dry
+                && steno_slot != STENO
+                && self.keys.passes_keys()
+                && !self.leave
+                && self.knobs.idle()
+            {
+                let text = self.keys.text_mode();
+                pre = early::first(
+                    &mut self.svc,
+                    &mut self.kb,
+                    &self.prev_out,
+                    text,
+                    ms,
+                    &self.held,
+                );
+                early_report = pre.report.map(|mut r| {
+                    r.keyboard.merge(self.svc.engine.taps());
+                    r
+                });
+            }
+            edges = pre.edges;
+            let mut happened = calibrating;
             let mut scanned = *self.svc.engine.outputs();
             let actuated: [bool; NUM_KEYS] = core::array::from_fn(|i| self.svc.engine.actuated(i));
             let actuation: [u16; NUM_KEYS] = core::array::from_fn(|i| self.svc.engine.actuation(i));
@@ -225,7 +271,9 @@ impl Side {
                 }
                 self.svc.sync_keyboard(&mut self.kb);
                 let map = self.svc.keymap_for(boot);
-                self.kb.tick(map, ms);
+                if !pre.ticked {
+                    self.kb.tick(map, ms);
+                }
                 let mut layers = KeymapLayers {
                     kb: &mut self.kb,
                     map,
@@ -273,7 +321,11 @@ impl Side {
             if calibrating {
                 self.fn_light.reset();
             }
-            let layers = self.kb.layers();
+            let layers = if pre.ticked {
+                pre.layers.get()
+            } else {
+                self.kb.layers()
+            };
             self.rescue = !calibrating
                 && self
                     .fn_light
@@ -317,7 +369,8 @@ impl Side {
                 out.events.push(format!("{e:?}"));
             }
             let busy = self.kb.busy();
-            let rebuild = edges || busy || self.was_busy || self.kb.next_deadline().is_some();
+            let stepping = busy || self.was_busy || self.kb.next_deadline().is_some();
+            let rebuild = edges || stepping;
             self.was_busy = busy;
             let reports = rebuild.then(|| self.kb.reports());
             self.pressed = fingers;
@@ -339,16 +392,18 @@ impl Side {
                 self.svc.engine.cycle_wasd();
             }
             let gesture_keys = (physical[steno_common::dry::ESC_KEY], self.kb.fn_held());
-            let calm = !happened
-                && !rebuild
+            let quiet = !happened
+                && !stepping
                 && mouse_input.is_none()
                 && knob == KnobOut::default()
                 && self.knobs.idle()
                 && self.kb.calm()
                 && self.svc.settled()
                 && self.keys.calm();
+            let calm = quiet && !edges && !self.svc.engine.moved();
             self.rest.ran(
                 calm,
+                quiet,
                 probe,
                 Kept {
                     any_down,
@@ -356,6 +411,7 @@ impl Side {
                     fn_held: gesture_keys.1,
                 },
             );
+            self.prev_out = *self.svc.engine.outputs();
             (reports, any_down, gesture_keys)
         };
         out.pad = self.svc.engine.gamepad();
@@ -386,6 +442,23 @@ impl Side {
             }
             r
         };
+        // the report handed over early is the report the pass ends with
+        if let Some(e) = early_report {
+            assert_eq!(
+                e, sent,
+                "the early report of the pass at {ms} ms (quiet {quiet}, knob {knob:?}, reports {reports:?})"
+            );
+        }
+        // (counted outside steno and the boot protocol, where none goes early by design)
+        if sent.keyboard != self.last_sent.keyboard
+            && self.svc.engine.moved()
+            && steno_slot != STENO
+            && !boot
+        {
+            self.changed += 1;
+            self.changed_early += u32::from(early_report.is_some());
+        }
+        self.last_sent = sent;
         out.calibrating = calibrating;
         out.reports = reports;
         out.unsettled = unsettled;
@@ -545,6 +618,13 @@ struct Plan {
     knobs: bool,
     /// The longest a key stays down, passes.
     stay_max: u32,
+    /// The resting board hands a key edge's report over first (`steno_common::early`).
+    early: bool,
+    /// The newest reading decides outside steno (`Frontend::set_lead`), on both boards.
+    lead: bool,
+    /// Home-row mod-taps, tap dances, a one-shot, held, toggled and go-to layers, keymap SOCD, keys with modifiers,
+    /// a command key and depth binds on the keys a session presses, in every profile but steno.
+    rich: bool,
 }
 
 /// What a session saw, to know that it was about what it says.
@@ -555,6 +635,9 @@ struct Seen {
     mouse_passes: u32,
     plover: u32,
     reports: u32,
+    /// Of the resting board: passes whose keyboard report changed, and those of them handed over early.
+    changed: u32,
+    changed_early: u32,
 }
 
 /// Runs the plan; returns (passes the resting board rested, passes).
@@ -567,6 +650,9 @@ fn run_seen(plan: Plan) -> (u32, u32, Seen) {
     let mut seen = Seen::default();
     let mut a = Side::new(false, plan.brain);
     let mut b = Side::new(true, plan.brain);
+    b.early = plan.early;
+    a.lead = plan.lead;
+    b.lead = plan.lead;
     let mut rng = Rng(plan.seed);
     let mut fingers = [Finger::default(); NUM_KEYS];
     let mut feed_brain = plan.brain;
@@ -592,6 +678,90 @@ fn run_seen(plan: Plan) -> (u32, u32, Seen) {
             s.svc.engine.set_stroke(STENO, cfg, false).unwrap();
         }
     });
+    if plan.rich {
+        use steno_common::extras::{DepthBind, bind_flag};
+        use steno_common::keymap::Action as A;
+        use steno_common::keymap::Sub;
+        let base: &[(&str, A)] = &[
+            ("R4C2", A::ModTap(0x04, 0xE0)),
+            ("R4C3", A::ModTap(0x16, 0xE2)),
+            ("R4C4", A::ModTap(0x07, 0xE3)),
+            ("R4C5", A::ModTap(0x09, 0xE1)),
+            ("R4C8", A::ModTap(0x0D, 0xE5)),
+            ("R4C9", A::ModTap(0x0E, 0xE6)),
+            ("R4C10", A::ModTap(0x0F, 0xE7)),
+            ("T4", A::ModTap(0x2C, 0xE1)),
+            ("R3C2", A::TapDance(Sub::Key(0x14), Sub::Key(0x29))),
+            ("R3C3", A::TapDance(Sub::Mo(3), Sub::Tg(3))),
+            ("R3C4", A::OneShot(0xE1)),
+            ("R3C5", A::Mo(3)),
+            ("T2", A::Tg(4)),
+            ("T3", A::TapDance(Sub::OneShot(0xE0), Sub::To(0))),
+            ("R3C8", A::Socd(0x04, 0x07)),
+            ("R3C9", A::Socd(0x07, 0x04)),
+            ("R3C10", A::KeyMods(0x06, 1)),
+            ("R5C2", A::Cmd(7)),
+            ("R2C2", A::To(3)),
+        ];
+        let above: &[(u8, &str, A)] = &[
+            (3, "R4C2", A::Key(0x50)),
+            (3, "R4C3", A::ModTap(0x51, 0xE1)),
+            (3, "R3C8", A::To(0)),
+            (3, "R4C8", A::KeyMods(0x4F, 2)),
+            (4, "R4C2", A::Key(0x04)),
+            (4, "R4C3", A::Key(0x16)),
+            (4, "R4C4", A::Key(0x07)),
+            (4, "R3C4", A::Mo(3)),
+        ];
+        both(&mut a, &mut b, &|s| {
+            for slot in [0u8, 1, 3] {
+                let sets = base
+                    .iter()
+                    .map(|&(k, a)| (0u8, k, a))
+                    .chain(above.iter().copied());
+                for (layer, key, action) in sets {
+                    let mut actions = [A::NoOp; pk::ACTIONS_PER_REPORT];
+                    actions[0] = action;
+                    let r = s.svc.handle_keymap(
+                        &pk::Request::SetKeymap {
+                            slot,
+                            layer,
+                            first: key_index(key).unwrap() as u8,
+                            count: 1,
+                            actions,
+                        },
+                        &s.kb,
+                        0,
+                    );
+                    assert!(format!("{r:?}").contains("Ok"), "{key} {action:?}: {r:?}");
+                }
+                let binds = [
+                    (key_index("R4C4").unwrap(), 800, 0x1D, bind_flag::ENABLED),
+                    (
+                        key_index("R3C10").unwrap(),
+                        600,
+                        0xE1,
+                        bind_flag::ENABLED | bind_flag::HOLD,
+                    ),
+                ];
+                for (n, (key, depth, usage, flags)) in binds.into_iter().enumerate() {
+                    s.svc
+                        .engine
+                        .set_bind(
+                            slot as usize,
+                            n,
+                            DepthBind {
+                                key: key as u8,
+                                depth,
+                                usage,
+                                flags,
+                            },
+                        )
+                        .unwrap();
+                }
+            }
+        });
+    }
     // the keys a session presses: every one now and then, the steno keys, the thumbs, Fn and the corners mostly
     let favourites: Vec<usize> = [
         "R3C2", "R3C3", "R4C3", "R3C4", "R4C4", "R3C5", "R4C5", "T1", "T2", "T3", "T4", "R3C8",
@@ -844,6 +1014,8 @@ fn run_seen(plan: Plan) -> (u32, u32, Seen) {
             same(&a.skipped(whole), &b.skipped(whole), &what);
         }
     }
+    seen.changed = b.changed;
+    seen.changed_early = b.changed_early;
     (rested, plan.passes, seen)
 }
 
@@ -859,7 +1031,153 @@ const BASE: Plan = Plan {
     raw: false,
     knobs: false,
     stay_max: 1500,
+    early: false,
+    lead: false,
+    rich: false,
 };
+
+/// Every session above again with a key edge's report handed over first on the resting board
+/// (`steno_common::early`): against the board that never rests and never does, every output and every state the
+/// same, and (in `Side::pass`) every early report the report its pass ends with.
+#[test]
+fn a_key_edges_report_first_changes_nothing() {
+    let mut plans = Vec::new();
+    for seed in 1..=4 {
+        plans.push(Plan { seed, ..BASE });
+    }
+    for seed in 11..=14 {
+        plans.push(Plan {
+            seed,
+            slot: STENO,
+            ..BASE
+        });
+    }
+    for (seed, slot) in [(21, STENO), (22, 0), (23, 3)] {
+        plans.push(Plan {
+            seed,
+            slot,
+            brain: false,
+            ..BASE
+        });
+    }
+    for seed in 31..=33 {
+        plans.push(Plan {
+            seed,
+            slot: STENO,
+            crack: true,
+            ..BASE
+        });
+    }
+    for (seed, slot) in [(41, STENO), (42, 1), (43, STENO)] {
+        plans.push(Plan {
+            seed,
+            slot,
+            depth_strokes: true,
+            passes: 40_000,
+            ..BASE
+        });
+    }
+    for seed in 61..=62 {
+        plans.push(Plan {
+            seed,
+            raw: true,
+            passes: 400_000,
+            press_one_in: 2_500,
+            outside_one_in: 60_000,
+            ..BASE
+        });
+    }
+    for seed in 71..=74 {
+        plans.push(Plan {
+            seed,
+            knobs: true,
+            press_one_in: 300,
+            outside_one_in: 20_000,
+            ..BASE
+        });
+    }
+    for seed in 51..=56 {
+        plans.push(Plan {
+            seed,
+            slot: (seed % 4) as usize,
+            press_one_in: 150,
+            outside_one_in: 400,
+            passes: 40_000,
+            crack: seed % 2 == 0,
+            ..BASE
+        });
+    }
+    // the owner's kind of keymap on the keys pressed, in typing, gaming and raw, with little and with much done
+    // from outside
+    for (seed, slot, outside_one_in, press_one_in) in [
+        (81, 1, 60_000, 900),
+        (82, 1, 5_000, 300),
+        (83, 0, 60_000, 600),
+        (84, 0, 3_000, 150),
+        (85, 3, 20_000, 400),
+        (86, 1, 400, 150),
+    ] {
+        plans.push(Plan {
+            seed,
+            slot,
+            outside_one_in,
+            press_one_in,
+            rich: true,
+            passes: 150_000,
+            ..BASE
+        });
+    }
+    let (mut changed, mut early) = (0, 0);
+    for plan in plans {
+        // (and on every other session the newest reading decides, on both boards)
+        let (.., seen) = run_seen(Plan {
+            early: true,
+            lead: plan.seed % 2 == 1,
+            ..plan
+        });
+        eprintln!(
+            "seed {} slot {}: {} of {} reports early",
+            plan.seed, plan.slot, seen.changed_early, seen.changed
+        );
+        changed += seen.changed;
+        early += seen.changed_early;
+    }
+    assert!(early > 1000, "{early} of {changed} reports went early");
+}
+
+/// Typing and gaming with nothing done from outside: most key edges' reports go first. The rest are keys that land
+/// within a pass or two of another, keys under Fn, and whatever a mod-tap or a tap dance has on the clock.
+#[test]
+fn most_key_edges_go_first_in_typing_and_gaming() {
+    for (seed, slot, rich, least) in [
+        (91, 1, false, 75),
+        (92, 0, false, 70),
+        (93, 1, true, 45),
+        (94, 0, true, 45),
+    ] {
+        let (.., seen) = run_seen(Plan {
+            seed,
+            slot,
+            rich,
+            early: true,
+            lead: true,
+            outside_one_in: u32::MAX,
+            press_one_in: 1500,
+            passes: 400_000,
+            ..BASE
+        });
+        eprintln!(
+            "slot {slot} rich {rich}: {} of {} early",
+            seen.changed_early, seen.changed
+        );
+        assert!(
+            seen.changed > 300 && seen.changed_early * 100 >= seen.changed * least,
+            "slot {slot} rich {rich}: {} of {} reports went early",
+            seen.changed_early,
+            seen.changed
+        );
+    }
+}
 
 #[test]
 fn typing_rests_between_the_keys_and_nothing_differs() {
