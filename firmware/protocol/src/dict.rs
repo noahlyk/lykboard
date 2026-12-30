@@ -738,6 +738,37 @@ pub mod detail {
         pub const TEXT_VALUES: usize = 21;
     }
 
+    /// Page 3: the solver race with keymux (`tagteam::caps::SOLVER_RACE`).
+    pub mod offload {
+        pub const PAGE: u8 = 3;
+        /// Questions sent to keymux
+        pub const OFFLOADED: usize = 0;
+        /// Of those, answered by keymux first (its reading typed) and by the brain first (its own typed)
+        pub const KEYMUX_FIRST: usize = 1;
+        pub const BRAIN_FIRST: usize = 2;
+        /// keymux readings the brain read again in its idle time and found different: must be 0 (the first turns the
+        /// race off until the brain restarts)
+        pub const MISMATCHES: usize = 3;
+        /// Questions keymux had not answered after `OFFLOAD_WAIT_MS`
+        pub const TIMEOUTS: usize = 4;
+        /// Answers from another solver blob than the brain's (not used), and questions keymux declined
+        pub const REFUSED: usize = 5;
+        pub const DECLINED: usize = 6;
+        /// keymux readings the brain read again and found the same
+        pub const VERIFIED: usize = 7;
+        /// From a question queued to keymux's answer in: mean (tenths of a ms) and longest (ms)
+        pub const RTT: usize = 8;
+        pub const RTT_MAX_MS: usize = 9;
+        /// Questions not sent: the context cut to fit reads differently, or the outline does not fit
+        pub const UNSENT: usize = 10;
+        /// 0 off, 1 racing, 2 racing with the short budgets (keymux answering)
+        pub const RACING: usize = 11;
+        /// 1: a mismatch turned the race off
+        pub const DISTRUSTED: usize = 12;
+        /// keymux readings used again for the same question later (a word struck again)
+        pub const REUSED: usize = 13;
+    }
+
     use super::Detail;
 
     /// A start page as text for a person.
@@ -917,6 +948,39 @@ pub mod detail {
             v(at::READ_AHEAD),
             plus(at::READ_AHEAD),
             v(at::READ_AHEAD_DONE),
+        )
+    }
+
+    /// An offload page as text for a person.
+    pub fn write_offload(d: &Detail, out: &mut impl core::fmt::Write) -> core::fmt::Result {
+        use offload as at;
+        let v = |i: usize| d.get(i);
+        let racing = match v(at::RACING) {
+            0 => "off",
+            1 => "on",
+            _ => "on, keymux answering (short budgets)",
+        };
+        writeln!(
+            out,
+            "solver race with keymux: {racing}{}; {} questions sent, {} answered by keymux first, {} by the brain first,              {} timeouts (no answer in time), {} declined, {} refused (another solver blob), {} not sent (context or              outline does not fit); round trip {} on average, {} ms at most; keymux readings checked again by the              brain: {} the same, {} MISMATCHES; {} used again
+",
+            if v(at::DISTRUSTED) == 1 {
+                " (TURNED OFF BY A MISMATCH)"
+            } else {
+                ""
+            },
+            v(at::OFFLOADED),
+            v(at::KEYMUX_FIRST),
+            v(at::BRAIN_FIRST),
+            v(at::TIMEOUTS),
+            v(at::DECLINED),
+            v(at::REFUSED),
+            v(at::UNSENT),
+            Tenths(v(at::RTT)),
+            v(at::RTT_MAX_MS),
+            v(at::VERIFIED),
+            v(at::MISMATCHES),
+            v(at::REUSED),
         )
     }
 

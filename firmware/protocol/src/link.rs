@@ -26,7 +26,7 @@ pub const MAGIC: u8 = 0xB7;
 /// Version of this frame format and its messages. Both chips refuse frames of another version. 2: [`Message::Host`],
 /// the name-lane flag in [`Message::SolverOffload`]. 3: the repeat kind in [`Message::Stroke`], [`Message::Keys`],
 /// [`Message::KeyUp`] and [`Message::SendEarly`].
-/// New kinds since 3 ([`Message::DictRequest`], [`Message::DictReply`]) are gated by a brain cap, not by the version: a
+/// New kinds since 3 ([`Message::DictRequest`], [`Message::DictReply`], [`Message::RaceAnswer`]) are gated by a brain cap, not by the version: a
 /// version bump would stop the link until both chips are updated, and `brain flash` runs over this link.
 pub const LINK_VERSION: u8 = 3;
 /// Header bytes before the payload.
@@ -92,6 +92,10 @@ pub mod caps {
     /// The brain has a dictionary overlay and answers [`super::Message::DictRequest`] (`docs/board-sync.md`). The F723
     /// sends that kind only to a brain with this bit.
     pub const DICT_OVERLAY: u32 = 1 << 6;
+    /// The brain races keymux on solver questions ([`crate::tagteam::caps::SOLVER_RACE`]): its questions are
+    /// [`Message::SolverOffload`] with a question id, keymux's answers come as [`Message::RaceAnswer`]. The F723
+    /// sends that kind only to a brain with this bit.
+    pub const SOLVER_RACE: u32 = 1 << 7;
 }
 
 /// Bits of the F723's [`Message::Hello`] `caps`.
@@ -247,6 +251,14 @@ pub enum Message<'a> {
     PartAbort { part: Part },
     /// keymux's answer to a [`Message::SolverOffload`], relayed: the text, or empty for none.
     OffloadAnswer { for_seq: u16, text: &'a [u8] },
+    /// keymux's verified answer to a race question ([`Message::SolverOffload`] `stroke_seq` is the question's id),
+    /// relayed: the id of the solver blob keymux read with (0: keymux did not answer, the F723 declines for it), and
+    /// its reading (`None`: the solver has none).
+    RaceAnswer {
+        id: u16,
+        blob_id: u64,
+        reading: Option<&'a [u8]>,
+    },
     /// A dictionary overlay request from the host (`crate::dict`, tag-team 0x88-0x8C), the whole 64-byte report.
     DictRequest { report: &'a [u8] },
 
@@ -314,6 +326,7 @@ mod kind {
     pub const PART_ABORT: u8 = 0x23;
     pub const OFFLOAD_ANSWER: u8 = 0x24;
     pub const DICT_REQUEST: u8 = 0x25;
+    pub const RACE_ANSWER: u8 = 0x26;
     pub const DICT_REPLY: u8 = 0x96;
     pub const HELLO_REPLY: u8 = 0x90;
     pub const OUTPUT: u8 = 0x91;
@@ -451,6 +464,7 @@ impl Message<'_> {
             Self::PartCommit { .. } => kind::PART_COMMIT,
             Self::PartAbort { .. } => kind::PART_ABORT,
             Self::OffloadAnswer { .. } => kind::OFFLOAD_ANSWER,
+            Self::RaceAnswer { .. } => kind::RACE_ANSWER,
             Self::DictRequest { .. } => kind::DICT_REQUEST,
             Self::DictReply { .. } => kind::DICT_REPLY,
             Self::HelloReply { .. } => kind::HELLO_REPLY,
@@ -528,6 +542,16 @@ impl Message<'_> {
             Self::OffloadAnswer { for_seq, text } => {
                 w.u16(for_seq)?;
                 w.put(text)?;
+            }
+            Self::RaceAnswer {
+                id,
+                blob_id,
+                reading,
+            } => {
+                w.u16(id)?;
+                w.u64(blob_id)?;
+                w.u8(u8::from(reading.is_some()))?;
+                w.put(reading.unwrap_or(&[]))?;
             }
             Self::DictRequest { report } | Self::DictReply { report } => {
                 if report.len() != crate::tagteam::REPORT_LEN {
@@ -698,6 +722,20 @@ pub fn decode(frame: &[u8; FRAME_LEN]) -> Result<(Header, Message<'_>), Error> {
             for_seq: r.u16()?,
             text: r.rest(),
         },
+        kind::RACE_ANSWER => {
+            let id = r.u16()?;
+            let blob_id = r.u64()?;
+            let has = r.u8()?;
+            let text = r.rest();
+            if has > 1 || (has == 0 && !text.is_empty()) {
+                return Err(Error::Malformed);
+            }
+            Message::RaceAnswer {
+                id,
+                blob_id,
+                reading: (has == 1).then_some(text),
+            }
+        }
         kind::DICT_REQUEST | kind::DICT_REPLY => {
             let report = r.rest();
             if report.len() != crate::tagteam::REPORT_LEN {
@@ -755,6 +793,10 @@ pub fn decode(frame: &[u8; FRAME_LEN]) -> Result<(Header, Message<'_>), Error> {
         Message::Output { text, .. }
         | Message::Command { text, .. }
         | Message::OffloadAnswer { text, .. }
+        | Message::RaceAnswer {
+            reading: Some(text),
+            ..
+        }
         | Message::Hello { fw: text, .. }
         | Message::HelloReply { fw: text, .. } => core::str::from_utf8(text).is_ok(),
         Message::SolverOffload {

@@ -107,6 +107,21 @@ fn every_message_round_trips() {
             for_seq: 5,
             text: b"computer",
         },
+        Message::RaceAnswer {
+            id: 9,
+            blob_id: 0x28e9_88aa_5b57_e14a,
+            reading: Some("café".as_bytes()),
+        },
+        Message::RaceAnswer {
+            id: 10,
+            blob_id: 7,
+            reading: None,
+        },
+        Message::RaceAnswer {
+            id: 11,
+            blob_id: 7,
+            reading: Some(b""),
+        },
         Message::DictRequest {
             report: &[0x89; tagteam::REPORT_LEN],
         },
@@ -441,6 +456,46 @@ fn tag_team_reports_round_trip() {
     assert!(kept.len() <= tagteam::OFFLOAD_QUESTION - outline.len());
     assert!(context.ends_with(std::str::from_utf8(kept).unwrap()));
     assert!(Offload::question(1, false, &[b'S'; 58], b"").is_err());
+    // A verified answer (the race) carries the blob id, and tells no reading from an empty one
+    for reading in [Some("café".as_bytes()), Some(&b""[..]), None] {
+        let verified = Offload::Verified {
+            id: 0xBEEF,
+            blob_id: 0x28e9_88aa_5b57_e14a,
+            reading,
+        };
+        assert_eq!(
+            Offload::decode(&verified.encode().unwrap()).unwrap(),
+            verified
+        );
+    }
+    let long = [b'a'; tagteam::OFFLOAD_VERIFIED_TEXT + 1];
+    assert!(
+        Offload::Verified {
+            id: 1,
+            blob_id: 1,
+            reading: Some(&long),
+        }
+        .encode()
+        .is_err()
+    );
+    // No reading with text, or a flag other than 0 or 1: malformed
+    let mut bad = Offload::Verified {
+        id: 1,
+        blob_id: 1,
+        reading: None,
+    }
+    .encode()
+    .unwrap();
+    bad[5] = 1;
+    assert!(Offload::decode(&bad).is_err());
+    bad[5] = 0;
+    bad[4] = 2;
+    assert!(Offload::decode(&bad).is_err());
+    // What a question keeps of the context is what `offload_context` says
+    assert_eq!(
+        kept,
+        tagteam::offload_context(outline.len(), context.as_bytes())
+    );
     let reply = UpdateReply {
         status: tagteam::status::BRAIN,
         code: steno_protocol::link::ack::BAD_CRC,

@@ -177,6 +177,11 @@ pub mod caps {
     /// keymux takes the strokes while one of its windows is open ([`super::cmd::CAPTURE`]): the board types nothing
     /// for them.
     pub const STROKE_CAPTURE: u32 = 1 << 15;
+    /// The solver race (0x82, [`super::Offload`]): the brain asks keymux about every solver question it cannot answer
+    /// at once and goes on reading it itself meanwhile; the first answer wins. keymux's answer carries the id of the
+    /// solver blob it read with ([`super::Offload::Verified`]), and the brain takes it only when that is its own blob's.
+    /// Replaces [`SOLVER_OFFLOAD`], whose hold-and-wait answers the brain no longer asks for.
+    pub const SOLVER_RACE: u32 = 1 << 16;
 }
 
 /// The PC's levels (0x91, host to board): `[1]` which are known (bit 0 volume, 1 microphone, 2 display brightness)
@@ -787,6 +792,20 @@ impl<'a> RomReply<'a> {
 
 /// Text bytes in an offload answer.
 pub const OFFLOAD_TEXT: usize = REPORT_LEN - 5;
+/// Text bytes in a verified offload answer ([`Offload::Verified`]).
+pub const OFFLOAD_VERIFIED_TEXT: usize = REPORT_LEN - 14;
+
+/// The end of `context` that fits beside an outline of `outline_len` bytes in a question (cut on a character
+/// boundary): what [`Offload::question`] sends, so the brain can tell whether the solver reads it as it reads the
+/// whole context.
+pub fn offload_context(outline_len: usize, context: &[u8]) -> &[u8] {
+    let room = OFFLOAD_QUESTION.saturating_sub(outline_len);
+    let mut start = context.len().saturating_sub(room);
+    while start < context.len() && (context[start] & 0xC0) == 0x80 {
+        start += 1;
+    }
+    &context[start..]
+}
 /// Outline and context bytes together in an offload question.
 pub const OFFLOAD_QUESTION: usize = REPORT_LEN - 7;
 
@@ -796,6 +815,9 @@ pub const OFFLOAD_QUESTION: usize = REPORT_LEN - 7;
 ///   len [7..] outline, then context`: the run in lyk's notation (`KOPL/+PU/+TER`), the text before it (its end,
 ///   cut to fit). keymux reads it as its lyk plugin would, with that context.
 /// - answer, host to board: `[0] 0x82 [1..3] id [3] 1 [4] len [5..]` UTF-8, empty for "no reading". No reply.
+/// - verified answer, host to board (the race, [`caps::SOLVER_RACE`]): `[0] 0x82 [1..3] id [3] 2 [4] 1 a reading, 0
+///   none [5] len [6..14] solver blob id (FNV-1a of the LYKS blob keymux's plugin reads) [14..]` UTF-8, at most
+///   [`OFFLOAD_VERIFIED_TEXT`] bytes (keymux sends nothing for a longer reading). No reply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Offload<'a> {
     Question {
@@ -808,12 +830,18 @@ pub enum Offload<'a> {
         id: u16,
         text: &'a [u8],
     },
+    Verified {
+        id: u16,
+        blob_id: u64,
+        /// `None`: the solver has no reading
+        reading: Option<&'a [u8]>,
+    },
 }
 
 impl<'a> Offload<'a> {
     pub const fn id(&self) -> u16 {
         match self {
-            Self::Question { id, .. } | Self::Answer { id, .. } => *id,
+            Self::Question { id, .. } | Self::Answer { id, .. } | Self::Verified { id, .. } => *id,
         }
     }
 
@@ -828,16 +856,11 @@ impl<'a> Offload<'a> {
         if outline.len() > OFFLOAD_QUESTION {
             return Err(Error::Malformed);
         }
-        let room = OFFLOAD_QUESTION - outline.len();
-        let mut start = context.len().saturating_sub(room);
-        while start < context.len() && (context[start] & 0xC0) == 0x80 {
-            start += 1;
-        }
         Ok(Self::Question {
             id,
             lane,
             outline,
-            context: &context[start..],
+            context: offload_context(outline.len(), context),
         })
     }
 
@@ -868,6 +891,19 @@ impl<'a> Offload<'a> {
                 r[3] = 1;
                 r[4] = text.len() as u8;
                 r[5..5 + text.len()].copy_from_slice(text);
+            }
+            Self::Verified {
+                blob_id, reading, ..
+            } => {
+                let text = reading.unwrap_or(&[]);
+                if text.len() > OFFLOAD_VERIFIED_TEXT {
+                    return Err(Error::Malformed);
+                }
+                r[3] = 2;
+                r[4] = u8::from(reading.is_some());
+                r[5] = text.len() as u8;
+                r[6..14].copy_from_slice(&blob_id.to_le_bytes());
+                r[14..14 + text.len()].copy_from_slice(text);
             }
         }
         Ok(r)
@@ -904,6 +940,23 @@ impl<'a> Offload<'a> {
                 Ok(Self::Answer {
                     id,
                     text: &r[5..5 + n],
+                })
+            }
+            2 => {
+                let n = r[5] as usize;
+                if r[4] > 1
+                    || n > OFFLOAD_VERIFIED_TEXT
+                    || (r[4] == 0 && n != 0)
+                    || !utf8(&r[14..14 + n])
+                {
+                    return Err(Error::Malformed);
+                }
+                let mut id8 = [0u8; 8];
+                id8.copy_from_slice(&r[6..14]);
+                Ok(Self::Verified {
+                    id,
+                    blob_id: u64::from_le_bytes(id8),
+                    reading: (r[4] == 1).then(|| &r[14..14 + n]),
                 })
             }
             _ => Err(Error::Malformed),
