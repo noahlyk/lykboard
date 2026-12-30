@@ -1,6 +1,6 @@
 # Manufacturing: what to request, from whom, in what order
 
-Scope: the parts the owner cannot buy off the shelf: **PCB** (optionally assembly), **top plate**, **case** (2 halves, lap joint), **upper spacers**, **feet**. Electronics are bought by the owner (docs/shopping-list.md).
+Scope: the parts the owner cannot buy off the shelf: **PCB** (optionally assembly), **top plate**, **case** (2 halves, lap joint), **feet**. Electronics are bought by the owner (docs/shopping-list.md).
 
 **Rule 0: nothing is uploaded, quoted by form, or ordered until the owner has said yes to that exact file and vendor.** No vendor gets the whole repo. `make fabpack` writes `cad/fab/` (git-ignored, about 11 MB); its `MANIFEST.md` lists every file with a SHA-256. Send only the files named per part below, and write the SHA-256 of what was sent into the order notes.
 
@@ -18,7 +18,7 @@ Vendor facts below were looked up on **2026-11-28** (URLs per line). "not found"
 | Case, CNC | `case-left.step`, `case-right.step` (one file per part, one solid each) | STEP | |
 | Case, 3D print | `case-left.stl`, `case-right.stl` | STL, mm | One-piece `cad/stl/case.stl` (259.4 x 137.4 x 11.95) also exists, see 3b. |
 | Dongle shell, 3D print | `dongle-shell-bottom.stl`, `dongle-shell-top.stl` (+ `.step`) | STL, mm | Two halves of the 2.4 GHz receiver shell, 5 sets, see 3b. Written by `make fabpack` from `cad/receiver/` (branch `wireless-receiver`). |
-| Spacers, feet | no file: off-the-shelf or a drawing (below) | | |
+| Feet | no file: off-the-shelf (below) | | |
 
 Format acceptance (looked up):
 
@@ -82,7 +82,7 @@ Check first: **the PCB-vendor routing tolerance (+-0.2 mm, +-0.1 mm high precisi
 | E. FR4 CNC (local) | FR4 1.2 mm | not found | | `plate.dxf` | not found | tighter than PCB routing, local only |
 
 Findings that change the choice:
-- **SendCutSend 6061 stock: 1.02 mm and 1.60 mm, no 1.2 mm; anodising offered from 1.60 mm** (black Type II, 5052 and 6061, 0.063 in and up: https://sendcutsend.com/?p=76051). Both are outside the switch's plate spec (1.20 +0.01 / -0.05), so the latches may not hold. A 1.60 mm plate also needs 0.90 mm upper spacers instead of 1.30 (the plate top stays 2.50 above the PCB; `STANDOFF_HEIGHT`), a CAD/model change. Other vendors' sheet stock at 1.2 mm: not found.
+- **SendCutSend 6061 stock: 1.02 mm and 1.60 mm, no 1.2 mm; anodising offered from 1.60 mm** (black Type II, 5052 and 6061, 0.063 in and up: https://sendcutsend.com/?p=76051). Both are outside the switch's plate spec (1.20 +0.01 / -0.05), so the latches may not hold. A 1.60 mm plate also changes the gap under it (`PLATE_GAP`), a CAD/model change. Other vendors' sheet stock at 1.2 mm: not found.
 - **Anodise growth (not a vendor figure): about 1/3 to 1/2 of the film thickness grows outward** (https://www.anodizing.org/anodized-aluminum-faq/), so a window loses 2 x that on each axis. A 10 to 25 um Type II film can shrink a 14.00 window by roughly 7 to 25 um, which eats the -0.02 side of the tolerance. Ask for the window size **after** finishing, or cut at 14.02 and say so. Black anodise on a 1.2 mm plate also needs a hanging hole (SendCutSend: at least 0.063 in) and may not be offered at all.
 - Recommended order of trial: A (FR4 plate, cheapest, and the PCB is being ordered anyway) as a fit test with real switches; B or D only if A fails the window fit.
 
@@ -240,11 +240,10 @@ Sources: https://jlc3dp.com/help/article/3d-printing-design-guideline, https://w
 
 Orientation (print): case halves floor down; caps face down; dongle halves cavity up; carrier groove up; none needs supports on MJF / SLS.
 
-## 3c. Spacers and feet
+## 3c. Standoffs, screws and feet
 
-- **2026-12-28: the case is now the 6 mm one** (cad/ASSEMBLY.md "Case variants"): 22 x M2 x 6 F-F hex (3.0 to 3.2 AF, in floor sockets, no round one), printed 1.30 spacers, countersunk M2x5 top and M2x4 bottom, hand-countersunk plate. The two lines below are the 8 mm case.
+- **The case is the 6 mm one, stack as built 2026-12-29** (cad/ASSEMBLY.md "Post stack and opening the case"): 22 x M2 x 6 F-F hex (3.0 to 3.2 AF, in floor sockets, no round one), top **M2x8** and bottom M2x4 countersunk, **no upper spacers, no washers, no tape**: the plate sits 3.6 above the PCB on the switches and comes off with the 22 screws. Optional printed 3.6 ring: `cad/stl/spacer-3.60-plate.stl` (an STL, nothing to buy). The line below is the 8 mm case.
 - **Lower standoffs (22)**: M2 female-female hex, **8.0 mm, 4.0 mm across flats** (the stocked standard: Wurth WA-SBRII 970080244; there is no stocked 3.5 AF), 25 with spares. **H22 takes a round M2 F-F standoff OD 3.0 instead** (pad of U303 pin 3 is 1.95 mm from the hole centre, the 4.0 hex reaches 2.0; `STANDOFF_ROUND`, `make cad` checks it). Hardware lines: `docs/order/hardware.csv`.
-- **Upper spacers (22, 1.30 mm)**: no 1.30 mm part exists, so the stack is standard parts: **one 1.0 mm round M2 spacer (bore 2.2, OD 4.0) + one ISO 7092 M2 washer 0.3 mm (2.2 x 4.5)** = 1.30 +-0.08. Trim with one more / one fewer washer after measuring a real switch (ASSEMBLY.md question 2). ISO 7089 washers (OD 5.0) are not used: they leave no clearance to the switch housings.
 - **Feet**: 6 stock self-adhesive pads, **0.6 mm high** (the floor is now 2.0 and the screw heads are flush; the total height with feet is unchanged). Confirm the count after the case is built.
 
 ## 4. Order checklist (in order)
@@ -253,7 +252,7 @@ Orientation (print): case halves floor down; caps face down; dongle halves cavit
 2. Order **PCB** (5 pcs; with JLC assembly: 2 of them assembled, `docs/shopping-list.md` section 6). Owner confirms vendor, options, price and the upload. In parallel, the owner buys the electronics and one real switch sample (measure shoulder-to-case and the 14.00 body, ASSEMBLY.md 2, 4, 6).
 3. Order the **plate**, option A (second PCB-type order with `plate-fr4-gerbers.zip`), ideally in the same order as the PCB so shipping is shared. Do not order a metal plate until the FR4 fit test is done.
 4. Test-fit: PCB with sample switches in the plate and the dummy stack. Then order the **case**: first one cheap fit print of one half (home FDM) to check the 0.3 mm gap, USB-C opening and lap; then the final printed case.
-5. Upper spacers (after measuring), feet and screws: off the shelf.
+5. Feet and screws: off the shelf.
 6. After any change in the model, rerun `make cad` and `make fabpack`; never send a file from an older MANIFEST.
 
 ## 5. On arrival: inspection
@@ -261,15 +260,15 @@ Orientation (print): case halves floor down; caps face down; dongle halves cavit
 - **PCB**: count 5, thickness (calipers, 1.2 +-10 %), outline size 254.8 x 132.8, peg holes 1.70 to 1.80 (a drill gauge or a spare switch peg), standoff hole fit (M2 screw through), USB-C footprint, no mouse bites on the outline. Continuity of the main nets before any soldering.
 - **Plate**: measure **each of the 76 windows** with calipers (jaws on the flats; 14.00 +0.05/-0.02; note min and max); a switch body must drop in with light press, not rock. Measure thickness at 4 points (1.2; PCB-made plate +-10 %). Check flatness on a flat surface (rocking), burrs into windows, hole fit with M2 screws and the 3.5 mm washer, outline vs the case (flush edge).
 - **Case**: both halves measure the 6.95 height and outer size, lap joint closes (dry fit, no glue), PCB fits with about 0.3 mm gap all round, floor flat (no rocking on a table), USB-C opening clears the plug, standoffs seat on the floor and align with the 22 floor holes.
-- **Stack**: standoff + PCB + spacer + plate dry-assembled; plate top at +2.50 above the PCB top.
+- **Stack**: standoff + PCB + plate with switches dry-assembled; plate top above the PCB top: 4.80 as built (2026-12-29), 2.50 by the Gateron drawing (`cad/ASSEMBLY.md` stack-up: look under the board for the peg tips).
 - Keep calipers readings in a table next to the order; send back or reorder within the vendor's claim window (not found: ask when ordering).
 
 ## 6. Risks
 
 - **Printed case warp and shrink**: a 260 mm floor warps (FDM) and MJF/SLS shrinks about +-0.4 % (+-1 mm on 259 mm); the plate edge is meant to be flush with the case wall and the PCB gap is 0.3 mm. Mitigation: fit print, use MJF/SLS for the final, and be ready to change `CASE_GAP` in `cad/src/model.py`.
 - **Anodise tolerance**: film grows into the windows (about 7 to 25 um per window, from the cited rule, not a vendor figure); the window tolerance is only -0.02. Ask for post-finish size or cut oversize; black anodise is not offered on 1.2 mm stock at SendCutSend.
-- **FR4 plate routing +-0.2 mm** against a 14.00 +0.05/-0.02 window; PCB thickness +-10 % changes the plate height (spacer 1.30 assumes 1.2).
-- **Plate thickness vs stack**: 1.6 mm metal needs 0.9 mm upper spacers and is outside the switch's 1.20 +0.01 / -0.05 plate spec.
+- **FR4 plate routing +-0.2 mm** against a 14.00 +0.05/-0.02 window; PCB thickness +-10 % changes the stack under the top screw (6.0 with 1.2 + 3.6 + 1.2).
+- **Plate thickness vs stack**: 1.6 mm metal is outside the switch's 1.20 +0.01 / -0.05 plate spec.
 - **Data oddities**: the STL has a few micro-slivers; the DXF is 76 windows (4 rotated thumb keys); the hole count is 22 everywhere (`plate.kicad_pcb`, the DXF, the case, the PCB); count the holes on the DXF before cutting metal.
 - **Unverified in this repo**: USB-C height 3.31, bottom-part heights, switch dimensions beyond the spec sheet (cad/README.md "Not verified"); the CAD gap and heights stand on those.
 - Vendors change prices and capacity pages; re-check the page date above before relying on it.

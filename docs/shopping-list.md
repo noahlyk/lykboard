@@ -1,6 +1,6 @@
 # Shopping list
 
-> **SUPERSEDED (2026-12-17) by `docs/order/SHOPPING.md`** (the living tracker: phases, quantities, vendors, order sequence). This file is kept for the history of the part choices and the JLC assembly numbers; its prices and the hardware lines (3.0 mm standoffs, M2x5) are stale.
+> **SUPERSEDED (2026-12-17) by `docs/order/SHOPPING.md`** (the living tracker: phases, quantities, vendors, order sequence). This file is kept for the history of the part choices and the JLC assembly numbers; its prices and the hardware lines (3.0 mm standoffs) are stale; top screws are M2x8 and there are no upper spacers since 2026-12-29.
 
 Prices from 2026-11-28/29, USD, not quotes: re-check at the shop. Parts source of truth: `pcb/kicad/bom.csv`.
 Ready-to-import files per shop: `docs/order/`. Nothing is ordered for you.
@@ -98,10 +98,8 @@ Passives (LCSC, quantities rounded up to LCSC minimums; also in `docs/order/lcsc
 | Flat 1u caps, MX stem, ≤ 18.29 mm | 76 | $1.50 each | SP Keyboards F5, or reuse / print (`docs/keycaps.md`) |
 | Case tray (2 halves) | 1 | about $16.50 MJF, or home FDM | `cad/stl/` |
 | M2 female-female hex standoff, 3.0 mm | 22 (+3) | - | any; not priced |
-| Spacer 1.30 mm, M2 | 22 | - | washers or printed |
-| M2x5 button head screws (top) | 22 (+3) | $9.99 kit | any M2 kit |
+| M2x8 screws (top) | 22 (+3) | $9.99 kit | any M2 kit; M2x5 / M2x6 are too short (stack 6.0, `cad/ASSEMBLY.md`) |
 | M2x4 countersunk screws (bottom) | 22 (+3) | - | not in the kit, buy separately |
-| Film tape 0.15 mm (plate edge) | about 0.7 m | - | any |
 | Adhesive feet, 1.0 mm | 6 | - | any |
 
 ## 4. Tools
@@ -120,7 +118,7 @@ paste stencil, multimeter, oscilloscope (VDD/VDDA check), calipers. SWD probe op
 | Spare MCU, STM32F723E-DISCO, Pinecil | - | $82 |
 | **Total** | **about $240** | **about $436** |
 
-Not priced: LCSC / Mouser / Max Gaming shipping, standoffs, spacers, bottom screws, tape, feet. SWD probe optional
+Not priced: LCSC / Mouser / Max Gaming shipping, standoffs, bottom screws, feet. SWD probe optional
 (+$13).
 
 ## 6. JLC assembly (**not planned**: the owner hand-builds)
@@ -193,6 +191,6 @@ Premium of A2 over hand-soldering, 2 boards: **+$82** ($63 fees + $19 for the se
 
 Overage rule is an estimate (min qty and loss count per part from JLC's parts API; JLC's rule page was not found). Joint count: 1168 per board if every part with an LCSC number is placed; 4 through-hole shield stakes of J1 may be billed as manual joints.
 
-**Still the owner's (as in section 3):** switches, caps, standoffs, spacers, screws, plate, case, feet. JLC does not place the switches (not in the BOM). J400 and J2 are not fitted.
+**Still the owner's (as in section 3):** switches, caps, standoffs, screws, plate, case, feet. JLC does not place the switches (not in the BOM). J400 and J2 are not fitted.
 
 **Check before paying:** the rotation of each footprint family in JLC's 3D viewer (`CPL-CHECK.md`: QFN-56, WSON-8, SOT-23 x76, SOT-223, LQFP-100, TSSOP-16, USB-C, crystals). The community rotation tables disagree on QFN-56 and SOT-23; a wrong SOT-23 turn would swap VDD and GND on all 76 sensors.
