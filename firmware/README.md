@@ -789,6 +789,107 @@ in full" near 0 % at rest (22.8 % before); "merged" standing still at rest; the 
 65 us; the histogram's bulk moving from `<600` to `<400`; the new line "of keys ... of keymap ...". If "in full"
 stays high at rest, something else touches the shared state: `usbmon` by command byte finds it, as here.
 
+## Round eight: a key's report first, the newest reading, the host's frames; the floor term by term (2026-12-30; host-tested, never run)
+
+Three of round seven's five are written. None has run on the board; every number marked "expected" is arithmetic
+from round seven's readings and from the host's counts.
+
+- **A key edge's report goes first** (`common/src/early.rs`, `edge_first` in `app/src/main.rs`). Round seven's first
+  row asked for stages that each skip the keys they cannot touch. What is done instead needs no stage rewritten: on a
+  pass that a key made run in full, the part its report depends on (the keyboard's switch and clock, the presses and
+  releases of the keys the engine moved, `Keyboard::reports`, the engine's taps) runs right after the gate and the
+  report is handed to its interrupt executor at once; **the full walk then runs as before on the same pass**, on a
+  keyboard that already has the keys (it is told there was an edge, does not tick the clock twice, reads the layers
+  for the Fn light as they were), builds the same report, and that one is not sent again. The latency loses the two
+  long stages and "out"; the pass costs what it cost.
+  It only happens when no stage before the keymap could change the keys and none after it the report, each an
+  explicit condition: the last pass in full was **quiet** (calm but for its keys: `Rest::quiet_at`, same probe),
+  not calibrating, not the boot protocol, not dry, **not the steno profile** and steno not still running after it
+  (`ScanKeys::passes_keys`), no steno state touched, no stroke asking to leave, the typer with nothing to type
+  (`Typer::rests`), knobs idle, the radio's keys calm, the host not suspended, no measurement mode, Fn up and not
+  just let go, no raw-mode key pressed, and nothing but keyboard usages came of the keys (no event, toggle, mouse
+  or knob key, the consumer usage and the bootloader key as they were). Otherwise the pass is round seven's.
+  `hands/tests/rest.rs`: a board that does this against one that never rests and never does, 37 sessions of the
+  rest tests' random fingers and outside events plus keymaps with home-row mod-taps, tap dances, a one-shot, held,
+  toggled and go-to layers, keymap SOCD, keys with modifiers, a command key and depth binds (5.5 million passes):
+  every output and every state the same pass by pass, and every report that went first is the report its pass ends
+  with. Outside steno and the boot protocol 82 % (typing) and 78 % (gaming) of the key edges' reports go first, 55 %
+  with a mod-tap keymap; the rest are keys landing within a pass or two of another, keys under Fn, and whatever
+  has a mod-tap or tap dance on the clock.
+- **A key moving faster than its noise is read where it is** (`Frontend::set_lead`). The travel is the reading's own
+  when the reading is further from the filtered value than the key's whole noise band (`KeyCal::noise` or
+  `noise_bottom`, peak to peak, 6 to 60 LSB), the filtered one's otherwise. The filtered value holds half the
+  reading, so the two are half the reading's step apart: noise of the calibrated band puts them at most half a band
+  apart, and a still key **is** the filtered key. `common/tests/lead.rs`: 400,000 scans of 76 keys at rest, at the
+  bottom and at every depth in between, at 1 and 1.5 times the worst key's noise (24 LSB peak to peak, the owner's
+  board): not one scan on which a travel or an output differs from the filtered board's, so nothing is added where
+  there is no chatter now. Presses and releases at 3 to 120 LSB a scan: the same edges, never later, 0.95 to 1.0
+  scan earlier once the key moves faster than its band a scan (the noisiest key: its travel in under 8 ms; the
+  quietest, 9 LSB: under 20 ms), nothing below. What the filter alone still does better: one reading that is off
+  lets go of a held key from 55 LSB (gaming's 4 % rapid-trigger step) or 82 (typing) instead of 109 or 163; noise
+  is 24. Off in the steno profile (strokes are judged by depth and speed as tuned). Rest tracking, the learner and
+  the spring timing read the filtered value as before (tested).
+- **The scan can follow the host's frames** (`app/src/sof.rs` `follow`, **off** unless `lykboard-calib diag sof on`).
+  The OTG interrupt stamps each start of frame (8,000 interrupts a second while on), `SofLock` tracks them, the
+  place in the microframe where the host took the last keyboard report is the token's, and the timer period that
+  is running is made up to 1 % shorter or longer (`sampler::set_period`; the next scan's start puts the grid's own
+  back) so that a key's report is in the FIFO 20 us before the token. `common/tests/sof.rs`: steered once a pass,
+  with late passes, 100 ppm between the clocks: within 1 us of its place. Not on by default: the token's place, the
+  stamp's latency and the spread of a key edge's pass are all unread on a board.
+- **The report is built from the usages that are down** (`OutQueue::down`: word by word, set bit by set bit). It
+  walked all 256 usages on every rebuild: 2,400 of the 4,750 instructions of a report that goes first, and as many
+  of every full pass.
+- **Not done: 16,000 scans a second.** Every time constant counted in scans would move, and a second scan a period
+  leaves 33 us of 125 for everything else; worth 31 us on average. **The scan task above the other tasks** (22 us)
+  is not done either.
+
+**The budget of a key press, line by line** (means, us; "round seven" is its expected column; "now" is expected,
+not read; the last column is the page that shows it after one flash):
+
+| Stage | Round seven | Now, expected | On the board |
+|---|---|---|---|
+| Per-key RC | 48 | 48 | - |
+| Wait for the next scan | 62 | 62 | - |
+| Filter lag | 125 | 0 for a key faster than its noise band a scan, 125 below | page 10 "newest reading": visits > 0 while typing, 0 at rest |
+| Scan start to its last key filtered | 55 to 65 | 55 to 65 | key edge "sample" |
+| Engine, gate | 24 | 24 | key edge "engine" |
+| Keys + keymap + out | 230 to 330 | about 35: the keymap's press and the report, 2,310 instructions on the host (`hands/examples/first_cost.rs`, `perf stat`) at the 3.2 cycles an instruction of a cold key edge; 11 if it ran warm | page 10 "after the gate" |
+| **Scan start to the USB FIFO** | **330 to 420** | **125 to 135** | page 10 histogram: the bulk under 130 or 150 |
+| Wait for the host's IN token | 62 to 67 | 62 to 67 (about 24 with `diag sof on`) | latency "taken by the host" less "in the USB FIFO" |
+| **Key at its actuation point to the host** | **630 to 720** | **about 300 to 315 for a fast press (about 260 to 275 with `diag sof on`), 425 to 440 for a slow one** | |
+
+So a press fast enough to lead should be under the 0.4 ms measured for a Wooting 80HE, and a slow one about level
+with it, **if the board shows these numbers**; until page 10 is read this is arithmetic. The reports that do not go
+first (steno, Fn, a mod-tap undecided) are round seven's 630 to 720.
+
+**The floor, term by term** (what no firmware removes on this board without predicting; mean and worst):
+
+| Term | Mean | Worst | Source | Who could remove it |
+|---|---|---|---|---|
+| Sensor (SC4702) | 0.6 us | 0.6 | 250 kHz bandwidth, `pcb/README.md` 5.3 | the part |
+| Per-key RC, 2.2 k x 22 nF | 48 us | 48 (a ramp's lag is tau; a step's 10 to 90 % is 106) | tau = RC = 48.4 us, `pcb/README.md` 5.2 | the board (a smaller C: more noise); firmware only by undoing the filter in arithmetic, at a noise cost |
+| Wait for the next scan | 62 at 8,000 scans/s, 31 at 16,000, 20 at 25,000 | 125 / 62 / 40 | a key crosses its point at any time in the period: T/2, T | firmware picks the rate; the ADC caps it |
+| The scan: 8 select states x (settle + 4 conversions on the longest ADC) | the key's own state to the scan's end: 23 on average, then the last key's filter step | 46 | a conversion is sampling + 12 cycles (RM0431, ADC timing); 15 + 12 cycles at 27 MHz = 1.0 us; fADC 36 MHz max and 108 MHz / 4 = 27 is the divider under it; 15 cycles is the shortest that Equation 1 allows the source (DS11853 Table 67); 10 inputs on 3 ADCs: 4 / 3 / 3 | the ADC; firmware has 1.0 us of settle (floor 0.15) and 0.65 us of interrupt a state: 46 to about 33 |
+| After the scan: engine, the keymap's press, the report, its write | 55 to 75 expected now | about 150 (cold) | round seven's readings, `first_cost` | firmware: about 20 if all of it ran from the ITCM |
+| The host's IN token, bInterval 1 | 62 unlocked; the margin (10 to 20) locked | 125 unlocked; the margin, or margin + 125 for a report that misses | one transaction a 125 us microframe: USB 2.0 5.7.4 (period 2^(bInterval-1) microframes) and 5.9.2 (high bandwidth adds bytes, not earlier ones) | nobody; firmware picks the phase |
+| The IN transaction | 3 us | 3 | token 4 bytes, DATA 32 + 4, handshake 2 at 480 Mbit/s, plus turn-arounds | USB 2.0 |
+| The host: controller interrupt, HID stack | outside the board (xHCI moderation is typically 50 to 250 us) | - | not measured here; it is in every keyboard's figure | the PC |
+
+Sum on this board at 8,000 scans a second with the scan locked: 48 + 62 + 46 + 20 + 15 + 3 = **about 195 us**
+(worst about 330 with the report always in time). At 16,000: about 165. With the shortest settle, 25,000 scans a
+second and everything in the ITCM: about 130 to 140. That is the floor of **real delay**: what is left when
+nothing is guessed. Below it a keyboard has to report a press before it has seen the key at its point
+(prediction), which is a different thing and is kept apart wherever it is counted.
+
+**One flash shows** (`lykboard-calib diag`, typing in the typing or gaming profile): "report first on: N key reports
+... (0 the walk then replaced)", its histogram's bulk under 130 or 150 us, "after the gate" 30 to 40; "newest
+reading on ... K key visits" growing while typing and standing still at rest; the latency line's "taken by the
+host" about 65 us after the FIFO. **If something is wrong:** `diag first off` (every report at its pass's end, as
+round seven), `diag lead off` (the filtered travel alone); both RAM only, back at the next power-up. A "replaced"
+count above 0 names a condition of `early` that is wrong: the board still sends the right report (the walk's), a
+125 us to 400 us glitch of the wrong one before it. Then `diag sof on`, typing: "host's frames on, in lock", the
+three places in the microframe, and "taken by the host" less "in the USB FIFO" near 24.
+
 ## Ceilings: what limits the scan rate and the latency (2026-12-29; arithmetic from the datasheets, not measured)
 
 | Stage | Now | Floor on this board | Whose limit |
@@ -824,6 +925,8 @@ stays high at rest, something else touches the shared state: `usbmon` by command
   pass at 185 to 480 us the report's moment moves by more than a microframe from one press to the next, so there
   is no phase to hold yet; the full pass comes first, and the token's place in the microframe has to be read on the
   board (`diag`'s "taken by the host" minus "in the USB FIFO" is that wait, now measured).
+- **Since round eight** the floor is taken term by term, mean and worst, with what only a board change removes: "Round
+  eight", above.
 - **Press to host, on average, by this arithmetic:** RC 48 + scan wait 62 + filter lag 125 + scan start to report
   about 250 (a key edge) + token wait 62 = about 550 us after the key reaches its actuation point. Physics and USB
   in that: the RC's 48 us and the one report a microframe. The rest is our code and our choices; the largest are
