@@ -2,6 +2,14 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits, from `private/purchased.md` and from re-running the checks on the dates named; current status and open items are in `STATUS.md`. The keyboard PCB and the FR4 plate are ordered and shipped (12-13, 12-16); nothing has been assembled and no firmware has run on a board. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-29 (the game mode indicator)
+
+- **Owner's report:** the game mode key (Fn + top-left) was pink while Fn was held whether game mode was on or off, so the state showed only through the profile colour, which depends on the look and the brightness.
+- **R1C1 is steady pink `ff0096` while game mode is on**, drawn like the Caps Lock indicator (effects level, 200 of 255) over every look: solid, reactive, breathe, dark, the ambient modes, the steno look, the rescue light, a brightness edit and its meter; in the depth view while the key is at rest. Off: nothing. Pink rather than the gaming profile's red-orange, which the whole board shows in gaming. One colour for the key, keymux's game window and its background flag in steno or raw (`ProfileService::game_mode`, `KeyboardState::game`).
+- **Fn held:** the game key is bright pink with game mode on, dim white `5a5a5a` with it off.
+- **Toggling flashes R1C1:** on, two pink pulses (360 ms); off, one white flash (240 ms); any change, not the state at power-up. Calibration, alerts and tests still cover it; the LEDs off or the low-power profile show nothing.
+- Host-tested (`leds/tests/leds.rs`: every look x profile x brightness on and off, Fn held, the other layers and the rescue light, the depth view, the meter, the priorities, both flashes and their timings, no flash at power-up, the low-power profile, the cap with game mode on every key; `common/tests/ledsvc.rs`: R1C1 through the service). **Not run on the board.**
+
 ## 2026-12-29 (the F723's scan loop, round four: the pass in the ITCM)
 
 - **Read on the board first** (`lykboard-calib diag`, `facc84c`, 1564 s of use): 4,156 scans a second, 6.0 million slots missed. A rest pass is 49.5 us of ADC and 71.6 us of the rest (front 11.5, power 9.6, typer 9.2, dry 7.7, gate 6.6, after 6.2, rapid trigger 5.9, prelude 4.6, reports 4.1, stream 3.1, notes 2.3, top 0.8): 121 us in a 125 us slot, so any poll of another task costs a slot. A full pass 201 us of engine (keys 84, keymap 73). The LED task's longest stretch 896 us, in its "read" part.

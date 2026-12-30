@@ -683,13 +683,19 @@ keys of a layer each get a colour of their own**, a little brighter:
 |---|---|
 | Esc (Caps Lock) | amber |
 | top-right (F12) | lime |
-| top-left (game mode) | pink |
+| top-left (game mode) | bright pink: game mode is on; dim white: it is off |
 | volume, brightness, LED brightness, scroll keys (analog knobs) | violet |
 | a key that switches profile | that profile's colour (blue base, green steno) |
 | Space (the raw gesture) | raw's colour, white |
 
 Caps Lock **on** (as the PC reports it) lights the Esc key amber on every layer: the key that toggles it, since the
 top-left key no longer does.
+
+**Game mode on** lights the top-left key (R1C1) steady pink, on every layer, profile and look (steno, `dark`, the
+dimmest brightness and the depth view at rest included); off, the key looks normal. It shows game mode however it came on:
+Fn+top-left, keymux's game window, or keymux's background game mode in steno or raw, all the same pink. Toggling it
+flashes the key: on, two pink pulses; off, one white flash (under 0.4 s). With the LEDs off or in the low-power profile
+nothing shows.
 
 **No calibration yet** (or after `calib reset`): T3 (right inner thumb) blinks amber twice every 2 s, five times, after
 plug-in, then only pulses softly to a dim amber every 4 s until you run `calib calibrate`. The rest of the board looks
