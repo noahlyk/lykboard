@@ -85,6 +85,12 @@ const OFF_FRAC: u32 = 16;
 /// The slow window is the span divided by this (3 % of travel), at least `MIN_WINDOW` LSB.
 const WINDOW_DIV: u16 = 32;
 const MIN_WINDOW: u16 = 3;
+/// The newest reading decides (`Frontend::set_lead`): a reading further from the filtered value than the key's
+/// whole noise band (peak to peak, at rest or held down, whichever is more) is taken as it came. Between these
+/// bounds, LSB; a key without a calibration has `LEAD_DEFAULT`.
+const LEAD_MIN: u16 = 6;
+const LEAD_MAX: u16 = 60;
+const LEAD_DEFAULT: u16 = 16;
 /// The correction is limited to the span divided by this (12.5 % of travel).
 const LIMIT_DIV: u16 = 8;
 /// Uncalibrated: a power-up reading this far from the median is not taken as rest. Below `MIN_SPAN`, so a key held
@@ -167,6 +173,12 @@ struct KeyFront {
     active: bool,
     /// The key's bin in the board's span median (`learn::NO_BIN`: not counted).
     bin: u8,
+    /// A reading further than this from the filtered value is the travel's reading (`Frontend::set_lead`);
+    /// `u16::MAX`: never, the travel is the filtered value's. And what it is when leading is on.
+    lead: u16,
+    lead_cfg: u16,
+    /// A reading led since the key's last visit (`Frontend::lead_visits`).
+    led: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -218,6 +230,25 @@ impl KeyFront {
             act: TRAVEL_FULL,
             active: false,
             bin: NO_BIN,
+            led: false,
+            lead: u16::MAX,
+            lead_cfg: match cal {
+                KeyCalibration::Calibrated(c) | KeyCalibration::NoSwitch(c) => {
+                    let noise = if c.noise > c.noise_bottom {
+                        c.noise
+                    } else {
+                        c.noise_bottom
+                    };
+                    if noise < LEAD_MIN {
+                        LEAD_MIN
+                    } else if noise > LEAD_MAX {
+                        LEAD_MAX
+                    } else {
+                        noise
+                    }
+                }
+                _ => LEAD_DEFAULT,
+            },
         };
         k.set_span(span);
         k
@@ -338,6 +369,10 @@ impl KeyFront {
     }
 
     /// One reading through the filter: the accumulator, the extremes since the last visit, and the travel.
+    ///
+    /// The travel is the filtered value's, unless the reading is further from it than `lead`: then the key is
+    /// moving faster than its noise, and the travel is the reading's own (`Frontend::set_lead`). The filter, the
+    /// extremes and with them rest tracking and the learner see the filtered value either way.
     #[allow(clippy::inline_always)] // one body in the whole scan's loop and in the stepped scan's (the ITCM)
     #[inline(always)]
     fn sample(&mut self, r: u16, shift: u8) -> u16 {
@@ -345,7 +380,9 @@ impl KeyFront {
         let f = self.filtered();
         self.lo = self.lo.min(f);
         self.hi = self.hi.max(f);
-        self.depth(f)
+        let lead = r.abs_diff(f) > self.lead;
+        self.led |= lead;
+        self.depth(if lead { r } else { f })
     }
 
     /// One rest-tracking step from the current filtered reading (none for a key without a switch).
@@ -508,6 +545,10 @@ pub struct Frontend {
     filter_shift: u8,
     slow_shift: u8,
     fast_shift: u8,
+    /// The newest reading decides (`set_lead`).
+    lead_on: bool,
+    /// Visits (one key a scan) that found a key whose reading had led since its last visit.
+    lead_visits: u32,
 }
 
 impl Frontend {
@@ -538,9 +579,50 @@ impl Frontend {
             filter_shift: FILTER_SHIFT,
             slow_shift: DRIFT_SLOW_SHIFT,
             fast_shift: DRIFT_FAST_SHIFT,
+            lead_on: false,
+            lead_visits: 0,
         };
         s.distrust_outliers(cal);
         s
+    }
+
+    /// The newest reading decides, on or off (off until told).
+    ///
+    /// The filter (`FILTER_SHIFT` 1) puts the travel of a moving key exactly one scan behind its reading: 125 us at
+    /// 8,000 scans a second, the largest single piece of a key press's latency that is not physics
+    /// (`firmware/README.md`, round eight). With this on, a reading further from the filtered value than the key's
+    /// own noise band (`KeyCal::noise` or `noise_bottom`, peak to peak, whichever is more; 6 to 60 LSB) gives the
+    /// travel itself, so a key that moves faster than its noise is seen where it is now. A key that is still (at
+    /// rest, held, resting on a finger) never gets there: the filtered value has half the reading in it, so the two
+    /// are apart by half the reading's step, and noise of the calibrated band cannot put them a whole band apart
+    /// (10 sigma of their difference, for Gaussian noise). Its travel is the filtered one's, reading for reading,
+    /// and so is everything the engine makes of it: no chatter is added where there is none now
+    /// (`common/tests/lead.rs`: the same travels at rest, held and in between under 1.5 times the calibrated noise;
+    /// the same presses and releases at every speed, a scan earlier from about 1.2 times the band a scan on).
+    /// What the filter alone still does better: a single reading that is off by more than twice the band and by a
+    /// rapid-trigger step reaches the engine whole (half of it through the filter).
+    ///
+    /// Rest tracking, the learner and the spring timing read the filtered value as before. Changing it moves a
+    /// moving key's travel by at most its lag of one scan, once.
+    pub fn set_lead(&mut self, on: bool) {
+        if on == self.lead_on {
+            return;
+        }
+        self.lead_on = on;
+        for k in &mut self.keys {
+            k.lead = if on { k.lead_cfg } else { u16::MAX };
+        }
+    }
+
+    pub const fn lead(&self) -> bool {
+        self.lead_on
+    }
+
+    /// How often a key's visit (every 76 scans, 9.5 ms) found that one of its readings since the last had led: 0
+    /// for as long as every key is still, a handful a key press. For `diag`: the proof on the board that noise
+    /// alone does not lead.
+    pub const fn lead_visits(&self) -> u32 {
+        self.lead_visits
     }
 
     /// Uncalibrated keys whose rest level cannot be right (see the module comment).
@@ -574,6 +656,9 @@ impl Frontend {
             k.acc = acc;
             k.lo = k.filtered();
             k.hi = k.lo;
+            if self.lead_on {
+                k.lead = k.lead_cfg;
+            }
         }
         self.median = SpanMedian::new();
         self.active = 0;
@@ -604,6 +689,9 @@ impl Frontend {
         k.acc = acc;
         k.lo = k.filtered();
         k.hi = k.lo;
+        if self.lead_on {
+            k.lead = k.lead_cfg;
+        }
         k.program();
         for w in &mut self.watch {
             if w.key as usize == key {
@@ -814,6 +902,10 @@ impl Frontend {
         // One key a scan, round robin
         let c = self.cursor as usize;
         let k = &mut self.keys[c];
+        if k.led {
+            k.led = false;
+            self.lead_visits = self.lead_visits.wrapping_add(1);
+        }
         if k.unsettled.is_some() {
             k.settle();
         } else {

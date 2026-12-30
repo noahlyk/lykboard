@@ -1,0 +1,296 @@
+//! The newest reading decides (`Frontend::set_lead`) against the filtered travel: no key edge from noise, the same
+//! presses and releases, earlier.
+//!
+//! Two front ends get the same readings, one leading, one not, each with its own rapid-trigger engine in the gaming
+//! and the typing profile's default settings (gaming is the tighter one: rapid trigger steps of 4 % of the travel,
+//! 60 LSB on a 1,500 LSB key). The noise is Gaussian; the owner's board reads 9 to 24 LSB peak to peak at rest
+//! (`lykboard-calib status`, 2026-12-30), which is a sigma of 1.5 to 4.
+
+#![allow(clippy::pedantic, clippy::nursery)]
+
+use steno_common::calib::{CalPage, Calibration, KeyCal};
+use steno_common::frontend::Frontend;
+use steno_common::keytable::NUM_KEYS;
+use steno_common::protocol::Request;
+use steno_common::service::ProfileService;
+
+const REST: u16 = 2000;
+const SPAN: u16 = 1500;
+/// The worst key's noise at rest on the owner's board, peak to peak, and what the tests hold the keys against.
+const NOISE_PP: u16 = 24;
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as u32
+    }
+
+    fn unit(&mut self) -> f64 {
+        (f64::from(self.next()) + 1.0) / 2_147_483_649.0
+    }
+
+    /// Gaussian, sigma 1.
+    fn gauss(&mut self) -> f64 {
+        (-2.0 * self.unit().ln()).sqrt() * (core::f64::consts::TAU * self.unit()).cos()
+    }
+}
+
+struct Board {
+    front: Frontend,
+    svc: ProfileService,
+    depth: [u16; NUM_KEYS],
+    out: [bool; NUM_KEYS],
+    edges: [u32; NUM_KEYS],
+}
+
+impl Board {
+    fn new(lead: bool, slot: u8) -> Self {
+        Self::with(lead, slot, NOISE_PP)
+    }
+
+    /// Keys calibrated with a noise band of `noise` LSB peak to peak.
+    fn with(lead: bool, slot: u8, noise: u16) -> Self {
+        let page = CalPage {
+            keys: [KeyCal {
+                rest: REST,
+                bottom: REST + SPAN,
+                noise,
+                noise_bottom: noise,
+            }; NUM_KEYS],
+            radio: false,
+        };
+        let cal = Calibration::from_page(&page);
+        let mut front = Frontend::new(&cal, Some(&[REST; NUM_KEYS]));
+        front.set_lead(lead);
+        let mut svc = ProfileService::from_pages(&[0xFF; 64], &[0xFF; 64]);
+        let _ = svc.handle(&Request::ActivateProfile { slot, focus: true });
+        Self {
+            front,
+            svc,
+            depth: [0; NUM_KEYS],
+            out: [false; NUM_KEYS],
+            edges: [0; NUM_KEYS],
+        }
+    }
+
+    fn scan(&mut self, raw: &[u16; NUM_KEYS]) {
+        self.front.process(raw, &mut self.depth);
+        let out = *self.svc.engine.process(&self.depth);
+        for k in 0..NUM_KEYS {
+            self.edges[k] += u32::from(out[k] != self.out[k]);
+        }
+        self.out = out;
+    }
+}
+
+/// Every key held where `at(key)` says (thousandths of the travel) under noise of `sigma` LSB for `scans` scans:
+/// the edges each board saw, leading and filtered, and the scans on which their travels or outputs differed.
+fn held(slot: u8, sigma: f64, scans: u32, seed: u64, at: impl Fn(usize) -> u32) -> (u32, u32, u32) {
+    let mut rng = Rng(seed);
+    let (mut lead, mut filt) = (Board::new(true, slot), Board::new(false, slot));
+    let mut raw = [REST; NUM_KEYS];
+    let level: Vec<f64> = (0..NUM_KEYS)
+        .map(|k| f64::from(REST) + f64::from(SPAN) * f64::from(at(k)) / 1000.0)
+        .collect();
+    let settle = 64;
+    // the fingers arrive first, without noise, slowly
+    for n in 0..settle {
+        for k in 0..NUM_KEYS {
+            raw[k] = (f64::from(REST)
+                + (level[k] - f64::from(REST)) * f64::from(n + 1) / f64::from(settle))
+                as u16;
+        }
+        lead.scan(&raw);
+        filt.scan(&raw);
+    }
+    lead.edges = [0; NUM_KEYS];
+    filt.edges = [0; NUM_KEYS];
+    let mut differed = 0;
+    for _ in 0..scans {
+        for k in 0..NUM_KEYS {
+            raw[k] = (level[k] + sigma * rng.gauss()).round() as u16;
+        }
+        lead.scan(&raw);
+        filt.scan(&raw);
+        differed += u32::from(lead.depth != filt.depth || lead.out != filt.out);
+    }
+    // A key held within the noise of its actuation point is pressed by the noise once, with any filter: that is not
+    // chatter. A second edge of the same key is.
+    (lead.edges.iter().sum(), filt.edges.iter().sum(), differed)
+}
+
+/// Keys at rest, at the bottom and held everywhere in between (every key at another depth, 0 to 100 % of the travel,
+/// so some sit right on an actuation point) under the noise of the board's worst key, and under one and a half
+/// times that: in 400,000 scans of 76 keys (50 s of the board, 30 million readings) the leading board's travels and
+/// outputs are the filtered board's on every scan. A key that is still does not lead, so whatever noise does to a
+/// key held on a threshold, it does the same to both.
+#[test]
+fn a_still_key_is_the_filtered_key_reading_for_reading() {
+    for slot in [0u8, 1] {
+        for times in [1.0, 1.5] {
+            let sigma = times * f64::from(NOISE_PP) / 6.0;
+            for (name, at) in [
+                ("rest", Box::new(|_| 0u32) as Box<dyn Fn(usize) -> u32>),
+                ("bottom", Box::new(|_| 1000u32)),
+                (
+                    "in between",
+                    Box::new(|k| (k as u32 * 1000) / (NUM_KEYS as u32 - 1)),
+                ),
+            ] {
+                let (lead, filt, differed) = held(slot, sigma, 400_000, 7 + u64::from(slot), at);
+                assert_eq!(
+                    (differed, lead),
+                    (0, filt),
+                    "slot {slot}, {name}, sigma {sigma}: scans that differed, edges leading (filtered: {filt})"
+                );
+            }
+        }
+    }
+}
+
+/// Presses and releases at every speed, 3 to 120 LSB a scan (a key's travel in 60 ms down to 1.5 ms), under the
+/// key's own noise: both boards see exactly one press and one release each time, and the leading one sees them
+/// never later, and close to a whole scan earlier once the key moves faster than its noise band a scan (the
+/// noisiest key's 24 LSB: a travel in under 8 ms; the quietest's 9: in under 20 ms).
+#[test]
+fn the_same_edges_and_earlier() {
+    for (slot, band) in [(0u8, NOISE_PP), (1, NOISE_PP), (0, 9), (1, 9)] {
+        // (the board's noisiest key and its quietest)
+        let sigma = f64::from(band) / 6.0;
+        let mut rng = Rng(5 + u64::from(slot));
+        for speed in [3u32, 6, 10, 15, 25, 40, 80, 120] {
+            let (mut lead, mut filt) = (
+                Board::with(true, slot, band),
+                Board::with(false, slot, band),
+            );
+            let mut raw = [REST; NUM_KEYS];
+            let (mut gain, mut n, mut later) = (0i64, 0i64, 0u32);
+            let key = 10;
+            for press in 0..400 {
+                // down, hold, up, rest: the ramp starts anywhere within a scan
+                let phase = f64::from(rng.next() % 1000) / 1000.0;
+                let total = u32::from(SPAN) / speed + 2;
+                let mut at = [None::<u32>; 4];
+                for (dir, base) in [(1.0, 0.0), (-1.0, f64::from(SPAN))] {
+                    for t in 0..total + 120 {
+                        let moved = (f64::from(t) + phase) * f64::from(speed);
+                        let level = (base + dir * moved).clamp(0.0, f64::from(SPAN));
+                        raw[key] = (f64::from(REST) + level + sigma * rng.gauss()).round() as u16;
+                        let before = (lead.out[key], filt.out[key]);
+                        lead.scan(&raw);
+                        filt.scan(&raw);
+                        let i = usize::from(dir < 0.0) * 2;
+                        if lead.out[key] != before.0 && at[i].is_none() {
+                            at[i] = Some(t);
+                        }
+                        if filt.out[key] != before.1 && at[i + 1].is_none() {
+                            at[i + 1] = Some(t);
+                        }
+                    }
+                }
+                assert_eq!(
+                    (lead.edges[key], filt.edges[key]),
+                    (2 * (press + 1), 2 * (press + 1)),
+                    "slot {slot} speed {speed} press {press}: one press and one release each"
+                );
+                for i in [0, 2] {
+                    let (l, f) = (at[i].unwrap(), at[i + 1].unwrap());
+                    gain += i64::from(f) - i64::from(l);
+                    later += u32::from(l > f);
+                    n += 1;
+                }
+            }
+            let mean = gain as f64 / n as f64;
+            eprintln!(
+                "slot {slot} band {band} speed {speed} LSB/scan: the edge {mean:.2} scans earlier on average, later {later} of {n} times"
+            );
+            assert!(mean >= 0.0, "slot {slot} speed {speed}: {mean}");
+            if speed >= u32::from(band) * 5 / 3 {
+                assert!(
+                    mean >= 0.6,
+                    "slot {slot} speed {speed}: only {mean:.2} scans earlier"
+                );
+                assert_eq!(later, 0, "slot {slot} speed {speed}");
+            }
+        }
+    }
+}
+
+/// What the filter still does better: one reading that is off. The smallest single-reading glitch that lets go of a
+/// key held in mid travel under rapid trigger, for each.
+#[test]
+fn a_single_reading_glitch() {
+    for slot in [0u8, 1] {
+        let smallest = |lead_side: bool| {
+            (1..400u16)
+                .find(|&g| {
+                    let mut b = Board::new(lead_side, slot);
+                    let mut raw = [REST; NUM_KEYS];
+                    let level = REST + SPAN / 2;
+                    for n in 0..200u16 {
+                        raw[10] =
+                            REST + (u32::from(SPAN / 2) * u32::from((n + 1).min(100)) / 100) as u16;
+                        b.scan(&raw);
+                    }
+                    assert!(b.out[10]);
+                    let before = b.edges[10];
+                    raw[10] = level - g;
+                    b.scan(&raw);
+                    raw[10] = level;
+                    for _ in 0..8 {
+                        b.scan(&raw);
+                    }
+                    b.edges[10] != before
+                })
+                .unwrap_or(400)
+        };
+        let (lead, filt) = (smallest(true), smallest(false));
+        eprintln!(
+            "slot {slot}: a glitch lets go of a held key from {lead} LSB leading, {filt} filtered"
+        );
+        // well over the noise (24 LSB peak to peak); the filter's is about twice the leading one's
+        assert!(lead >= 50, "slot {slot}: {lead}");
+        assert!(filt >= lead);
+    }
+}
+
+/// The filter itself, rest tracking and the learner do not see the difference: the filtered readings and the rest
+/// levels of the two front ends stay the same through presses under noise.
+#[test]
+fn the_filter_and_the_rest_levels_are_untouched() {
+    let (mut lead, mut filt) = (Board::new(true, 1), Board::new(false, 1));
+    let mut rng = Rng(3);
+    let mut raw = [REST; NUM_KEYS];
+    let mut differed = 0u32;
+    for n in 0..200_000u32 {
+        for (k, r) in raw.iter_mut().enumerate() {
+            let t = (n + 977 * k as u32) % 6000;
+            let level = match t {
+                0..=29 => t * u32::from(SPAN) / 30,
+                30..=1999 => u32::from(SPAN),
+                2000..=2199 => (2200 - t) * u32::from(SPAN) / 200,
+                _ => 0,
+            };
+            *r = (f64::from(REST) + f64::from(level) + 4.0 * rng.gauss()).round() as u16;
+        }
+        lead.scan(&raw);
+        filt.scan(&raw);
+        differed += u32::from(lead.depth != filt.depth);
+        for k in 0..NUM_KEYS {
+            assert_eq!(
+                lead.front.filtered(k),
+                filt.front.filtered(k),
+                "scan {n} key {k}"
+            );
+            assert_eq!(lead.front.rest(k), filt.front.rest(k), "scan {n} key {k}");
+            assert_eq!(lead.front.drift(k), filt.front.drift(k), "scan {n} key {k}");
+        }
+        assert_eq!(lead.front.keys_in_press(), filt.front.keys_in_press());
+    }
+    assert!(differed > 1000, "the travels did differ: {differed} scans");
+}
