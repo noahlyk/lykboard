@@ -228,6 +228,22 @@ pub fn loop_scan() -> bool {
     BENCH.load(Ordering::Relaxed) & u32::from(bench::LOOP_SCAN) != 0
 }
 
+/// The bench flag `WALK_FIRST`: no key edge's report goes first (`steno_common::early`).
+pub fn walk_first() -> bool {
+    BENCH.load(Ordering::Relaxed) & u32::from(bench::WALK_FIRST) != 0
+}
+
+/// The bench flag `SOF_FOLLOW`: the timer's scan follows the host's start of frame (`crate::sof::follow`).
+#[cfg(feature = "sof_follow")]
+pub fn sof_follow() -> bool {
+    BENCH.load(Ordering::Relaxed) & u32::from(bench::SOF_FOLLOW) != 0
+}
+
+/// The bench flag `NO_LEAD`: the filtered travel alone decides (`Frontend::set_lead`).
+pub fn no_lead() -> bool {
+    BENCH.load(Ordering::Relaxed) & u32::from(bench::NO_LEAD) != 0
+}
+
 /// The bench flag `FULL_PASSES`: the scan runs every pass in full (`steno_common::rest`).
 pub fn full_passes() -> bool {
     BENCH.load(Ordering::Relaxed) & u32::from(bench::FULL_PASSES) != 0
@@ -949,6 +965,8 @@ pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] 
         }
         Some(Request::Bench(flags)) => {
             BENCH.store(u32::from(flags), Ordering::Relaxed);
+            // (the scan's next pass runs in full and takes the switches that are read there)
+            crate::shared_touched();
             WORK.signal(());
             result::OK
         }

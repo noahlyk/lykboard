@@ -41,7 +41,7 @@ steno-protocol = { workspace = true }
 steno-poc = { workspace = true, optional = true }
 
 [features]
-default = ["brain", "wireless", "tasktime"]
+default = ["brain", "wireless", "tasktime", "sof_follow"]
 # Builds `lykboard-poc`, the one-key proof-of-concept image (see above). Not in any default build.
 poc = ["dep:steno-poc", "lykboard-board/wireless", "dep:radio_link"]
 # The ESP32-S3 brain's SPI link task (rev B). The board works without a brain fitted (steno keys are then plain
@@ -59,6 +59,9 @@ tasktime = ["lykboard-board/tasktime"]
 # Lock the scan to the USB start-of-frame (`steno_common::sof`, app/src/sof.rs). Host-simulated only: OFF until the
 # bench shows it helps (`docs/bringup.md` B9a).
 sof_lock = ["lykboard-board/sof"]
+# The timer's scan follows the host's start of frame (app/src/sof.rs `follow`): compiled in, and off until
+# `lykboard-calib diag sof on` (the bench flag `SOF_FOLLOW`, RAM only). Host-simulated only.
+sof_follow = ["lykboard-board/sof"]
 # Option: LED data on PE6 (SPI4) through a wire to R503 pad 1, for a board whose PB5 is lost (board/src/leds.rs).
 led-pe6 = ["lykboard-board/led-pe6"]
 # First board: LED data from TIM1 on the STB pad (PE10) wired to R503 pad 1. One-key image only for now.

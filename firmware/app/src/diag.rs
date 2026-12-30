@@ -8,9 +8,10 @@
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
 use embassy_stm32::pac;
 use steno_common::diag::{
-    self, DiagBus, DiagEdge, DiagFaults, DiagPass, DiagRest, DiagSampler, DiagScan, FIFO_HIST_US,
-    ResetCause, STACK_PAINT, SelfTest, SelfTestInput, StopReason, cpu_flags, edge_split,
-    edge_stage, latency, pass_phase, rest_part, sat16, scan_phase,
+    self, DiagBus, DiagEdge, DiagFaults, DiagFirst, DiagPass, DiagRest, DiagSampler, DiagScan,
+    FIFO_HIST_US, FIRST_HIST_US, ResetCause, STACK_PAINT, SelfTest, SelfTestInput, StopReason,
+    cpu_flags, edge_split, edge_stage, first_flags, latency, pass_phase, rest_part, sat16,
+    scan_phase,
 };
 use steno_common::flash_layout::RESET_CAUSE_ADDR;
 
@@ -511,6 +512,19 @@ static FIFO_HIST: [AtomicU16; FIFO_HIST_US.len() + 1] =
 static SPLIT_MAX: [AtomicU32; edge_split::COUNT] = [const { AtomicU32::new(0) }; edge_split::COUNT];
 static SPLIT_AVG: [AtomicU32; edge_split::COUNT] = [const { AtomicU32::new(0) }; edge_split::COUNT];
 static AGE: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+/// Page 10 (`steno_common::diag::DiagFirst`): the reports that went first (`steno_common::early`): how many, how
+/// many the walk replaced, from the scan's start and from the gate to the hand-over (longest, mean), and their
+/// latency into the FIFO by bucket. `LAT_FIRST`: the report last handed over was one of them.
+static FIRST_N: AtomicU32 = AtomicU32::new(0);
+static FIRST_WRONG: AtomicU32 = AtomicU32::new(0);
+static FIRST_GIVEN: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+static FIRST_OWN: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+static FIRST_HIST: [AtomicU16; FIRST_HIST_US.len() + 1] =
+    [const { AtomicU16::new(0) }; FIRST_HIST_US.len() + 1];
+static LAT_FIRST: AtomicBool = AtomicBool::new(false);
+/// From a scan's start to its report that went first in the FIFO: the recent mean (as `PHASE_AVG`), and whether
+/// one was timed.
+static FIRST_FIFO: AtomicU32 = AtomicU32::new(0);
 static WOKE: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 
 /// A keyboard report is handed to the USB task by the pass of the scan that started at `t0` (cycle counter).
@@ -522,6 +536,7 @@ pub fn report_given(t0: u32, t_adc: u32, marks: &[u32; 5]) {
     let now = cortex_m::peripheral::DWT::cycle_count();
     let keyed = marks[2] != marks[0];
     LAT_KEYED.store(keyed, Relaxed);
+    LAT_FIRST.store(false, Relaxed);
     if !keyed {
         return;
     }
@@ -546,6 +561,40 @@ pub fn report_given(t0: u32, t_adc: u32, marks: &[u32; 5]) {
     }
 }
 
+/// A keyboard report goes first (`steno_common::early`), handed to the USB task now by the pass of the scan that
+/// started at `t0`, before the pass's other stages. `t_adc`: the scan's last key through the filter; `t_gate`: the
+/// gate. Timed like any report of a pass in full (the latency page, the edge page's histogram and its first two
+/// stages), and on its own page.
+pub fn report_first(t0: u32, t_adc: u32, t_gate: u32) {
+    let now = cortex_m::peripheral::DWT::cycle_count();
+    LAT_KEYED.store(true, Relaxed);
+    LAT_FIRST.store(true, Relaxed);
+    LAT_T0.store(t0, Relaxed);
+    LAT_REPORTS.store(LAT_REPORTS.load(Relaxed).wrapping_add(1), Relaxed);
+    FIRST_N.store(FIRST_N.load(Relaxed).wrapping_add(1), Relaxed);
+    report_at(latency::GIVEN, t0, now);
+    for (n, c) in [t_adc.wrapping_sub(t0), t_gate.wrapping_sub(t_adc)]
+        .into_iter()
+        .enumerate()
+    {
+        EDGE_MAX[n].fetch_max(c, Relaxed);
+        average(&EDGE_AVG[n], c);
+    }
+    for (stat, c) in [
+        (&FIRST_GIVEN, now.wrapping_sub(t0)),
+        (&FIRST_OWN, now.wrapping_sub(t_gate)),
+    ] {
+        stat[0].fetch_max(c, Relaxed);
+        average(&stat[1], c);
+    }
+}
+
+/// The walk of a pass built another report than the one that went first: counted, and the pass's end sends the
+/// walk's.
+pub fn first_wrong() {
+    FIRST_WRONG.store(FIRST_WRONG.load(Relaxed).wrapping_add(1), Relaxed);
+}
+
 /// A keyboard report is handed over that no scan's pass made (every key released after scans kept failing): not
 /// timed.
 pub fn report_untimed() {
@@ -564,10 +613,23 @@ pub fn report_at(stretch: usize, t0: u32, now: u32) {
     average(&LAT_AVG[stretch], c);
     if stretch == latency::FIFO {
         let us = c / (lykboard_board::leds::hclk_hz() / 1_000_000).max(1);
-        let bucket = &FIFO_HIST[diag::fifo_bucket(us)];
-        let n = bucket.load(Relaxed);
-        if n != u16::MAX {
-            bucket.store(n + 1, Relaxed);
+        let went_first = LAT_FIRST.load(Relaxed);
+        if went_first {
+            if FIRST_FIFO.load(Relaxed) == 0 {
+                FIRST_FIFO.store(c.saturating_mul(16), Relaxed);
+            }
+            average(&FIRST_FIFO, c);
+            #[cfg(feature = "sof_follow")]
+            crate::sof::follow::first_in_fifo(now);
+        }
+        let first = &FIRST_HIST[diag::first_bucket(us)];
+        for bucket in
+            core::iter::once(&FIFO_HIST[diag::fifo_bucket(us)]).chain(went_first.then_some(first))
+        {
+            let n = bucket.load(Relaxed);
+            if n != u16::MAX {
+                bucket.store(n + 1, Relaxed);
+            }
         }
     }
 }
@@ -598,6 +660,55 @@ pub fn edge() -> DiagEdge {
         wake_mean_q4: sat(WOKE[1].load(Relaxed) / per_us),
         split_max_us: core::array::from_fn(|n| sat(SPLIT_MAX[n].load(Relaxed) / per_us)),
         split_mean_q4: core::array::from_fn(|n| sat(SPLIT_AVG[n].load(Relaxed) / per_us)),
+    }
+}
+
+/// The recent mean of the cycles from a scan's start to its report that went first in the FIFO; `None` before the
+/// first one.
+#[cfg(feature = "sof_follow")]
+pub fn first_fifo_cycles() -> Option<u32> {
+    Some(FIRST_FIFO.load(Relaxed) / 16).filter(|&c| c != 0)
+}
+
+/// The first page: the reports that went first and the newest reading deciding. `lead`: `Frontend::lead` and
+/// `lead_visits`.
+pub fn first(lead: (bool, u32)) -> DiagFirst {
+    let per_us = (lykboard_board::leds::hclk_hz() / 1_000_000).max(1);
+    let sat = |v: u32| v.min(u32::from(u16::MAX)) as u16;
+    let mut flags = 0;
+    if !crate::early_off() {
+        flags |= first_flags::FIRST;
+    }
+    if lead.0 {
+        flags |= first_flags::LEAD;
+    }
+    #[cfg(feature = "sof_follow")]
+    let (at, sof_hz) = {
+        let (on, locked, at, hz) = crate::sof::follow::status();
+        if on {
+            flags |= first_flags::SOF_ON;
+        }
+        if locked {
+            flags |= first_flags::SOF_LOCKED;
+        }
+        (at, hz)
+    };
+    #[cfg(not(feature = "sof_follow"))]
+    let (at, sof_hz) = ([0; 3], 0);
+    DiagFirst {
+        flags,
+        scan_at_us: at[0],
+        fifo_at_us: at[1],
+        taken_at_us: at[2],
+        sof_hz,
+        first: FIRST_N.load(Relaxed),
+        wrong: sat(FIRST_WRONG.load(Relaxed)),
+        given_max_us: sat(FIRST_GIVEN[0].load(Relaxed) / per_us),
+        given_mean_q4: sat(FIRST_GIVEN[1].load(Relaxed) / per_us),
+        own_max_us: sat(FIRST_OWN[0].load(Relaxed) / per_us),
+        own_mean_q4: sat(FIRST_OWN[1].load(Relaxed) / per_us),
+        fifo_hist: core::array::from_fn(|n| FIRST_HIST[n].load(Relaxed)),
+        lead_visits: lead.1,
     }
 }
 

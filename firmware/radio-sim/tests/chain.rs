@@ -433,7 +433,7 @@ fn vendor_commands_travel_the_link_and_take_effect() {
             || Request::decode(&Request::Bench(0x80).encode()) == Some(Request::Bench(0x80))
     );
     let mut b = Request::Bench(0).encode();
-    b[1] = 0x40;
+    b[1] = 0x80;
     assert!(
         Request::decode(&b).is_none(),
         "an unknown bench flag was accepted"

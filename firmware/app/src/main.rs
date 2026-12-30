@@ -94,6 +94,7 @@ use steno_common::calib::{
 use steno_common::crash::HEALTHY_MS;
 use steno_common::debug::DebugState;
 use steno_common::diag::{pass_phase, rest_part, task};
+use steno_common::early::First;
 use steno_common::extras::WasdMode;
 use steno_common::fnlight::{self, FnLight};
 use steno_common::frontend::{Frontend, Stepped};
@@ -335,6 +336,49 @@ fn rest_off() -> bool {
     #[cfg(feature = "wireless")]
     {
         wireless::full_passes()
+    }
+    #[cfg(not(feature = "wireless"))]
+    {
+        false
+    }
+}
+
+/// The bench switch (`radio_link::vendor::bench::WALK_FIRST`): no key edge's report goes first
+/// (`steno_common::early`).
+#[cfg_attr(not(feature = "wireless"), allow(clippy::missing_const_for_fn))]
+fn early_off() -> bool {
+    #[cfg(feature = "wireless")]
+    {
+        wireless::walk_first()
+    }
+    #[cfg(not(feature = "wireless"))]
+    {
+        false
+    }
+}
+
+/// The bench switch (`radio_link::vendor::bench::SOF_FOLLOW`): the timer's scan follows the host's frames
+/// (`sof::follow`).
+#[cfg(feature = "sof_follow")]
+#[cfg_attr(not(feature = "wireless"), allow(clippy::missing_const_for_fn))]
+fn sof_follow() -> bool {
+    #[cfg(feature = "wireless")]
+    {
+        wireless::sof_follow()
+    }
+    #[cfg(not(feature = "wireless"))]
+    {
+        false
+    }
+}
+
+/// The bench switch (`radio_link::vendor::bench::NO_LEAD`): the filtered travel alone decides
+/// (`Frontend::set_lead`).
+#[cfg_attr(not(feature = "wireless"), allow(clippy::missing_const_for_fn))]
+fn lead_off() -> bool {
+    #[cfg(feature = "wireless")]
+    {
+        wireless::no_lead()
     }
     #[cfg(not(feature = "wireless"))]
     {
@@ -1173,6 +1217,8 @@ struct Pass {
     last_buttons: u8,
     /// Which passes may leave out everything after the rapid-trigger engine (`steno_common::rest`)
     rest: Rest,
+    /// The engine's outputs at the last pass that ran in full (`steno_common::early`)
+    prev_out: [bool; NUM_KEYS],
     /// The keys the front end has filtered in the scan under way (`Scanner::scan_stepped`)
     stepped: Stepped,
     fn_light: FnLight,
@@ -1220,6 +1266,7 @@ async fn scan_task(
         knobs: Knobs::new(),
         last_buttons: 0,
         rest: Rest::new(),
+        prev_out: [false; NUM_KEYS],
         stepped: Stepped::new(),
         fn_light: FnLight::new(),
     };
@@ -1234,6 +1281,8 @@ async fn scan_task(
     let mut rig = Rig;
     #[cfg(feature = "sof_lock")]
     let mut sof = sof::Sched::new();
+    #[cfg(feature = "sof_follow")]
+    let mut follow = sof::follow::Follow::new();
     // The timer's scans (`sampler`): where this task is in their stream, and whether the filter has had its first
     // scan (the loop's; the timer is started after it).
     let mut reader = Reader::new(0);
@@ -1525,6 +1574,11 @@ async fn scan_task(
         if let Some(work) = reported {
             sof.work(work);
         }
+        // The timer's scan follows the host's frames when the bench flag asks; the flag's fall puts it back
+        #[cfg(feature = "sof_follow")]
+        if in_steps && timed {
+            follow.step(sof_follow(), t0, diag::first_fifo_cycles());
+        }
         #[cfg(not(feature = "sof_lock"))]
         let _ = reported;
     }
@@ -1559,10 +1613,63 @@ struct FullIn {
     boot: bool,
     steno_slot: usize,
     probe: Probe,
-    /// The cycle counter at the gate (`diag`).
+    /// The keys' report may go first (`steno_common::early`): what `scan_pass` knows of its conditions.
+    first: bool,
+    /// The cycle counter at the scan's start, at its last key filtered and at the gate (`diag`).
+    t0: u32,
+    t_adc: u32,
     t_gate: u32,
     ms: u32,
     us: u32,
+}
+
+/// A key edge's report first (`steno_common::early`): the keymap's part of the pass for the keys the engine moved,
+/// and their report handed to the host now, before the stages that do not make it. `given.first` holds; the
+/// conditions a full pass alone can check are checked here. The walk that follows gets what was done.
+#[cold]
+#[inline(never)]
+#[cfg_attr(not(feature = "wireless"), allow(unused_variables))]
+fn edge_first(
+    s: &mut Shared,
+    rig: &Rig,
+    knobs: &Knobs,
+    held: &Reports,
+    last: &mut Reports,
+    prev_out: &[bool; NUM_KEYS],
+    given: &FullIn,
+) -> First {
+    // not while a bench measures the reports, a suspended host is to be woken by one, or the bench switch says no
+    if !knobs.idle()
+        || early_off()
+        || DEBUG_ON.load(Ordering::Relaxed)
+        || SUSPENDED.load(Ordering::Relaxed)
+    {
+        return First::default();
+    }
+    #[cfg(feature = "wireless")]
+    if !rig.radio_calm(&s.distance) {
+        return First::default();
+    }
+    let Shared { kb, profiles, .. } = s;
+    let pre =
+        steno_common::early::first(profiles, kb, prev_out, steno::text_keys(), given.ms, held);
+    if let Some(mut r) = pre.report {
+        r.keyboard.merge(profiles.engine.taps());
+        if r.keyboard != last.keyboard {
+            #[cfg(feature = "wireless")]
+            wireless::report(radio_link::report::Report::Keyboard(r.keyboard));
+            if REPORTS.signaled() {
+                diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
+            }
+            diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
+            diag::report_first(given.t0, given.t_adc, given.t_gate);
+            // the report's own executor takes it from here, in its interrupt, while this pass goes on
+            REPORTS.signal(r);
+            // the pass's end finds its report sent
+            last.keyboard = r.keyboard;
+        }
+    }
+    pre
 }
 
 /// The stages after the rapid-trigger engine on a pass that does not rest (`steno_common::rest`): the Fn + Space
@@ -1578,10 +1685,24 @@ fn full_stages(
     fn_light: &mut FnLight,
     knobs: &mut Knobs,
     held: &Reports,
+    last: &mut Reports,
+    prev_out: &mut [bool; NUM_KEYS],
     was_busy: &mut bool,
     rest: &mut Rest,
     given: FullIn,
 ) -> FullOut {
+    // The newest reading decides from the next scan on (`Frontend::set_lead`), outside the steno profile: a
+    // stroke's keys are judged by depth and speed as they were tuned, on the filtered travel. (A profile switch and
+    // the bench switch both make a pass run in full, so this is always up to date.)
+    s.front
+        .set_lead(!lead_off() && given.steno_slot != steno::STENO_SLOT);
+    // The keys' report first, when nothing but the keymap makes it; the walk below then runs on a keyboard that
+    // already has the keys
+    let pre = if given.first {
+        edge_first(s, rig, knobs, held, last, prev_out, &given)
+    } else {
+        First::default()
+    };
     let FullIn {
         calibrating,
         boot,
@@ -1590,13 +1711,14 @@ fn full_stages(
         t_gate,
         ms,
         us,
+        ..
     } = given;
     let dwt = cortex_m::peripheral::DWT::cycle_count;
-    let mut edges = false;
+    let mut edges = pre.edges;
     let mut mouse_input = None;
     let mut knob = knob::KnobOut::default();
-    // something happened on this pass: the next one runs in full too
-    let mut happened = calibrating || s.profiles.engine.moved();
+    // something happened on this pass besides its keys: the next one runs in full too, and no report goes first
+    let mut happened = calibrating;
     // Steno with the brain takes its keys out first (`steno.rs`); calibration takes every key. `any_down`
     // is about the fingers, whatever was taken.
     #[cfg_attr(not(feature = "wireless"), allow(unused_mut))]
@@ -1658,7 +1780,9 @@ fn full_stages(
         profiles.set_text_keys(steno::text_keys());
         profiles.sync_keyboard(kb);
         let map = profiles.keymap_for(boot);
-        kb.tick(map, ms);
+        if !pre.ticked {
+            kb.tick(map, ms);
+        }
         let mut layers = KeymapLayers { kb, map, ms };
         let stroke = profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke);
         let plover_mode = stroke.map_or(plover::Mode::Off, |cfg| cfg.plover);
@@ -1708,7 +1832,12 @@ fn full_stages(
     if calibrating {
         fn_light.reset();
     }
-    let layers = kb.layers();
+    // (the layers a key was pressed on: as they were before the keys of a report that went first)
+    let layers = if pre.ticked {
+        pre.layers.get()
+    } else {
+        kb.layers()
+    };
     leds::set_rescue(
         !calibrating && fn_light.scan(&physical, |i| fnlight::is_fn(map, layers, i), ms),
     );
@@ -1756,9 +1885,16 @@ fn full_stages(
         push_event(Event::Profile(e));
     }
     let busy = kb.busy();
-    let rebuild = edges || busy || *was_busy || kb.next_deadline().is_some();
+    let stepping = busy || *was_busy || kb.next_deadline().is_some();
+    let rebuild = edges || stepping;
     *was_busy = busy;
     let reports = rebuild.then(|| kb.reports());
+    // (a report that went first and is not the walk's own: counted, and the pass's end sends the walk's)
+    if let (Some(e), Some(r)) = (pre.report, reports)
+        && e != r
+    {
+        diag::first_wrong();
+    }
     let t_reports = dwt();
     // The key status's "down" is what the fingers hold, so a raw key (test mode: the board sends nothing for it)
     // still shows as pressed to the host.
@@ -1790,10 +1926,11 @@ fn full_stages(
     }
     // for the dry escape gesture: the Esc key and the Fn layer
     let gesture_keys = (physical[steno_common::dry::ESC_KEY], s.kb.fn_held());
-    // Calm: nothing happened on this pass, and no stage would do anything on the same keys at any later
-    // time. Only then may the passes after it rest.
-    let calm = !happened
-        && !rebuild
+    // Quiet: nothing happened on this pass but its keys and their report, and no stage would do anything on the
+    // same keys at any later time: the next key's report may go first (`steno_common::early`). Calm: no key
+    // either. Only then may the passes after it rest.
+    let quiet = !happened
+        && !stepping
         && mouse_input.is_none()
         && knob == knob::KnobOut::default()
         && knobs.idle()
@@ -1801,9 +1938,12 @@ fn full_stages(
         && s.profiles.settled()
         && steno::keys_calm();
     #[cfg(feature = "wireless")]
-    let calm = calm && rig.radio_calm(&s.distance);
+    let quiet = quiet && rig.radio_calm(&s.distance);
+    let calm = quiet && !edges && !s.profiles.engine.moved();
+    *prev_out = *s.profiles.engine.outputs();
     rest.ran(
         calm,
+        quiet,
         probe,
         Kept {
             any_down,
@@ -2007,6 +2147,11 @@ fn scan_pass(
             };
         #[cfg(feature = "wireless")]
         let moved = moved || !rig.radio_calm(&s.distance);
+        // (asked before `rests`, which forgets the pass before when it says no)
+        let first = p.rest.quiet_at(&probe)
+            && before.first
+            && !(calibrating || before.touched || boot || dry)
+            && steno_slot != steno::STENO_SLOT;
         let resting = p.rest.rests(&probe, moved);
         let t_gate = dwt();
         diag::record_part(pass_phase::FRONT, t_front.wrapping_sub(t_in));
@@ -2027,6 +2172,8 @@ fn scan_pass(
                 &mut p.fn_light,
                 &mut p.knobs,
                 &p.held,
+                &mut p.last,
+                &mut p.prev_out,
                 &mut p.was_busy,
                 &mut p.rest,
                 FullIn {
@@ -2034,6 +2181,9 @@ fn scan_pass(
                     boot,
                     steno_slot,
                     probe,
+                    first,
+                    t0,
+                    t_adc,
                     t_gate,
                     ms,
                     us,
@@ -2471,6 +2621,9 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 7 => Response::DiagRest(diag::rest()),
                 8 => Response::DiagSampler(diag::sampler()),
                 9 => Response::DiagEdge(diag::edge()),
+                10 => Response::DiagFirst(diag::first(peek_shared(|s| {
+                    (s.front.lead(), s.front.lead_visits())
+                }))),
                 5 => Response::DiagTasks(lykboard_board::tasktime::snapshot(
                     lykboard_board::leds::hclk_hz(),
                 )),

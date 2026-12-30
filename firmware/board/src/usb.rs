@@ -107,6 +107,15 @@ pub fn arm_sof() {
     }
 }
 
+/// The SOF interrupt off again (the scan no longer follows the host's frames).
+#[cfg(feature = "sof")]
+pub fn disarm_sof() {
+    let r = regs();
+    if r.gintmsk().read().sofm() {
+        critical_section::with(|_| r.gintmsk().modify(|w| w.set_sofm(false)));
+    }
+}
+
 const fn regs() -> Otg {
     // SAFETY: the OTG_HS register block address from the PAC; the Synopsys driver uses the same layout.
     unsafe { Otg::from_ptr(pac::USB_OTG_HS.as_ptr()) }

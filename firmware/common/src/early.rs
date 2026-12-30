@@ -77,13 +77,14 @@ pub struct First {
     pub report: Option<Reports>,
 }
 
-/// The keymap's part of a pass for the keys the engine moved since `before` (the engine's outputs at the last pass
-/// that ran in full), and the reports they make. See the module comment for what the caller has checked.
+/// The keymap's part of a pass for the keys the engine moved, and the reports they make.
 ///
+/// `before`: the engine's outputs at the last pass that ran in full. See the module comment for what the caller has
+/// checked.
 /// `text_keys`: as `ProfileService::set_text_keys` gets it on this pass. `held`: the reports of the last rebuild.
 #[inline(never)]
-pub fn first(
-    svc: &mut ProfileService,
+pub fn first<K: AsRef<[crate::keymaps::Keymap]> + AsMut<[crate::keymaps::Keymap]>>(
+    svc: &mut ProfileService<K>,
     kb: &mut Keyboard,
     before: &[bool; NUM_KEYS],
     text_keys: bool,

@@ -532,6 +532,7 @@ fn the_timer_steered_a_period_at_a_time_holds_its_place() {
     for scan in 0..60_000u32 {
         // the SOFs up to this scan's pass (40 us after its start)
         let pass_at = start as f64 + 40.0 * US;
+        #[allow(clippy::while_float)]
         while next_sof <= pass_at {
             lock.on_sof((next_sof + rng.unit() * 0.2 * US).round() as i64);
             next_sof += host;

@@ -111,6 +111,8 @@ static CHAIN_AVG: AtomicU32 = AtomicU32::new(0);
 static HANDLER_MAX: AtomicU32 = AtomicU32::new(0);
 /// The cycle counter at the last scan's first interrupt, and whether there was one since `start`.
 static LAST_START: AtomicU32 = AtomicU32::new(0);
+/// The period that is running has another length than the grid's (`set_period`): the next scan's start sets it back.
+static TUNED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
 /// The cycle counter at the last scan's last interrupt.
 static LAST_END: AtomicU32 = AtomicU32::new(0);
@@ -198,6 +200,30 @@ fn scan_started(t: u32, row: usize) {
     LAST_START.store(t, Relaxed);
     STARTS[row].store(t, Relaxed);
     IN_FLIGHT.store(true, Relaxed);
+    // a period of another length (`set_period`) was that one period's: the grid's own again from here
+    if TUNED.swap(false, Relaxed) {
+        reg_write(ARR, PERIOD_TICKS - 1);
+    }
+}
+
+/// The period that is running ends after `ticks` timer ticks instead of `PERIOD_TICKS` (within 1 % of it, clamped):
+/// the next scan starts that much earlier or later, and the periods after it are the grid's own again. For the scan
+/// that follows the host's frames (`crate::sof::follow`). `start`: the cycle counter at the start of the scan whose
+/// period is meant; nothing is done when another scan has begun since, or when the period is in its last quarter
+/// (a period is never cut short behind the counter, which would let it run to the timer's 16 bits).
+#[cfg(feature = "sof_follow")]
+pub fn set_period(start: u32, ticks: u32) {
+    let slew = PERIOD_TICKS / 100;
+    let arr = ticks.clamp(PERIOD_TICKS - slew, PERIOD_TICKS + slew) - 1;
+    critical_section::with(|_| {
+        if RUNNING.load(Relaxed)
+            && LAST_START.load(Relaxed) == start
+            && reg_read(CNT) < PERIOD_TICKS / 4 * 3
+        {
+            TUNED.store(true, Relaxed);
+            reg_write(ARR, arr);
+        }
+    });
 }
 
 /// A step never finished on ADC `adc`: the timer off, the scan task takes it from here (`faulted`, `give_up`).

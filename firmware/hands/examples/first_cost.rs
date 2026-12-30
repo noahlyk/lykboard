@@ -8,6 +8,8 @@
 //! F723 runs from flash between the gate and the report's hand-over (about 3.2 cycles an instruction there on a key
 //! edge, by the readings of round seven). `SLOT`: the profile (1 typing, 0 gaming).
 
+#![allow(clippy::cast_possible_truncation, clippy::doc_markdown)]
+
 use std::hint::black_box;
 
 use steno_common::early;

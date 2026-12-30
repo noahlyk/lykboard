@@ -121,6 +121,10 @@ pub struct Before {
     pub touched: bool,
     /// What the filter would read of the depths on this pass (`ScanKeys::depths_read`).
     pub depths: steno_hands::scankeys::DepthsRead,
+    /// The steno side's part in a key edge's report going first (`steno_common::early`): outside the steno profile
+    /// the filter hands the keys on (`ScanKeys::passes_keys`), the typer has nothing to type (`Typer::rests`) and
+    /// no stroke asks to leave steno.
+    pub first: bool,
 }
 
 /// Every scan pass, before [`filter`] and on a pass that rests too: what the typer's decisions are made from, dry
@@ -151,6 +155,7 @@ pub fn before_scan(
             leave: s.tagteam.leave_pending(),
             touched: s.keys.touched(),
             depths: s.keys.depths_read(slot == STENO_SLOT, stroke),
+            first: s.keys.passes_keys() && s.typer.rests() && !s.tagteam.leave_pending(),
         }
     })
 }
