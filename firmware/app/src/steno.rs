@@ -425,11 +425,13 @@ pub fn brain_flashing(now_ms: u32) -> bool {
 
 /// A step that writes the brain's flash is in flight (`TagTeam::flash_busy`): a shutdown or a restart waits for it,
 /// at most `power::DRAIN_MAX_MS`.
+#[cfg(feature = "wireless")]
 pub fn brain_flash_busy() -> bool {
     STENO.lock(|s| s.borrow().tagteam.flash_busy())
 }
 
 /// A shutdown or a restart waits for the brain's flash work: no new work is taken meanwhile (`TagTeam::set_closing`).
+#[cfg(feature = "wireless")]
 pub fn set_closing(on: bool) {
     STENO.lock(|s| s.borrow_mut().tagteam.set_closing(on));
 }

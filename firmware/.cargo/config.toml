@@ -21,8 +21,8 @@ EMBASSY_USB_MAX_HANDLER_COUNT = "10"
 fw-build = "build --release --target thumbv7em-none-eabihf -p lykboard-app -p lykboard-bootloader"
 fw-clippy = "clippy --release --target thumbv7em-none-eabihf -p lykboard-board -p lykboard-app -p lykboard-bootloader -- -D warnings"
 # The app without the `brain` feature (it is on by default): the brain's pins stay undriven.
-fw-build-nobrain = "build --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features --features wireless"
-fw-clippy-nobrain = "clippy --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features --features wireless -- -D warnings"
+fw-build-nobrain = "build --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features --features wireless,tasktime"
+fw-clippy-nobrain = "clippy --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features --features wireless,tasktime -- -D warnings"
 # Build the app and flash it over USB DFU (detach the running app, then download). See tools/flash.sh.
 # One firmware: `wireless` (rev C: radio, battery, power switch) is a default feature, so fw-build / fw-flash are it.
 # The two radio chips: radio-fw/README.md.
