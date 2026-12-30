@@ -8,8 +8,9 @@
 use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
 use embassy_stm32::pac;
 use steno_common::diag::{
-    self, DiagBus, DiagFaults, DiagPass, DiagRest, DiagScan, ResetCause, STACK_PAINT, SelfTest,
-    SelfTestInput, StopReason, cpu_flags, pass_phase, rest_part, sat16, scan_phase,
+    self, DiagBus, DiagFaults, DiagPass, DiagRest, DiagSampler, DiagScan, ResetCause, STACK_PAINT,
+    SelfTest, SelfTestInput, StopReason, cpu_flags, latency, pass_phase, rest_part, sat16,
+    scan_phase,
 };
 use steno_common::flash_layout::RESET_CAUSE_ADDR;
 
@@ -349,7 +350,7 @@ pub fn record_phases(cycles: [u32; scan_phase::COUNT]) {
     }
 }
 
-fn average(avg: &AtomicU32, cycles: u32) {
+pub fn average(avg: &AtomicU32, cycles: u32) {
     // exponential average, 1/64 of the step: x16 so that it keeps a fraction of a cycle's resolution
     let x = cycles.saturating_mul(16);
     let a = avg.load(Relaxed);
@@ -478,12 +479,54 @@ pub fn scan() -> DiagScan {
     DiagScan {
         scans: SCANS.load(Relaxed),
         uptime_ms: crate::now_ms(),
-        missed_slots: MISSED_SLOTS.load(Relaxed),
+        // the loop's skipped slots, and the periods in which the timer took no scan (`crate::sampler`)
+        missed_slots: MISSED_SLOTS
+            .load(Relaxed)
+            .wrapping_add(crate::sampler::missed()),
         late_starts: LATE_SCANS.load(Relaxed),
         period_us: sat(PERIOD_US.load(Relaxed)),
         max_late_us: sat(MAX_LATE_US.load(Relaxed)),
         max_us: core::array::from_fn(|n| sat(PHASE_MAX[n].load(Relaxed) / per_us)),
         mean_q4: core::array::from_fn(|n| sat(PHASE_AVG[n].load(Relaxed) / per_us)),
+    }
+}
+
+/// The keyboard report's latency (`steno_common::diag::latency`): reports timed, the scan start (cycle counter) of the
+/// last report handed over, and per stretch the longest and the recent mean (as `PHASE_MAX` and `PHASE_AVG`).
+static LAT_REPORTS: AtomicU32 = AtomicU32::new(0);
+static LAT_T0: AtomicU32 = AtomicU32::new(0);
+static LAT_MAX: [AtomicU32; latency::COUNT] = [const { AtomicU32::new(0) }; latency::COUNT];
+static LAT_AVG: [AtomicU32; latency::COUNT] = [const { AtomicU32::new(0) }; latency::COUNT];
+
+/// A keyboard report is handed to the USB task by the pass of the scan that started at `t0` (cycle counter).
+#[inline(never)]
+pub fn report_given(t0: u32) {
+    LAT_T0.store(t0, Relaxed);
+    LAT_REPORTS.store(LAT_REPORTS.load(Relaxed).wrapping_add(1), Relaxed);
+    report_at(latency::GIVEN, t0, cortex_m::peripheral::DWT::cycle_count());
+}
+
+/// The scan start of the report last handed over (the USB task reads it as it takes the report).
+pub fn report_t0() -> u32 {
+    LAT_T0.load(Relaxed)
+}
+
+/// The report of the scan that started at `t0` reached `stretch`'s end at `now` (both the cycle counter).
+pub fn report_at(stretch: usize, t0: u32, now: u32) {
+    let c = now.wrapping_sub(t0);
+    LAT_MAX[stretch].fetch_max(c, Relaxed);
+    average(&LAT_AVG[stretch], c);
+}
+
+/// The sampler page: the timer-driven scan's counters and the report latency.
+pub fn sampler() -> DiagSampler {
+    let per_us = (lykboard_board::leds::hclk_hz() / 1_000_000).max(1);
+    let sat = |v: u32| v.min(u32::from(u16::MAX)) as u16;
+    DiagSampler {
+        lat_reports: LAT_REPORTS.load(Relaxed),
+        lat_max_us: core::array::from_fn(|n| sat(LAT_MAX[n].load(Relaxed) / per_us)),
+        lat_mean_q4: core::array::from_fn(|n| sat(LAT_AVG[n].load(Relaxed) / per_us)),
+        ..crate::sampler::diag(crate::now_ms(), crate::loop_scan())
     }
 }
 

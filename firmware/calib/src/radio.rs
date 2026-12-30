@@ -404,6 +404,35 @@ pub fn run(
     }
 }
 
+/// `diag sampler [timer|loop]`: who takes the scan's samples, the timer (`steno_common::sampler`, the default) or the
+/// scan task's loop as before it, through the keyboard's bench flags (`vendor::bench::LOOP_SCAN`; RAM only, the other
+/// flags stay as they are). No argument prints it.
+pub fn loop_scan(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
+    use radio_link::vendor::bench;
+    let status = k.exchange(&Request::Status.encode())?;
+    let mut flags = status[17];
+    if let Some(looped) = set {
+        flags = if looped {
+            flags | bench::LOOP_SCAN
+        } else {
+            flags & !bench::LOOP_SCAN
+        };
+        let a = k.exchange(&Request::Bench(flags).encode())?;
+        if (a[1] != result::OK && a[1] != result::NO_RADIO) || a[17] != flags {
+            return Err(
+                "the keyboard did not take the flag: its firmware is from before the scan's timer; flash the current one"
+                    .into(),
+            );
+        }
+    }
+    Ok(if flags & bench::LOOP_SCAN != 0 {
+        "The scan task's loop takes the samples (until the next power-up, or `diag sampler timer`).\n"
+    } else {
+        "The timer takes the samples when it can (the default; `lykboard-calib diag` says whether it runs).\n"
+    }
+    .into())
+}
+
 /// `diag passes [full|rest]`: the scan's rest passes (`steno_common::rest`) off or on, through the keyboard's bench
 /// flags (`vendor::bench::FULL_PASSES`; RAM only, the other flags stay as they are). No argument prints it.
 pub fn full_passes(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
@@ -552,6 +581,17 @@ mod tests {
             }
         }
         assert!(full_passes(&Old, Some(true)).is_err());
+    }
+
+    #[test]
+    fn loop_scan_is_one_bench_flag_and_leaves_the_others() {
+        use radio_link::vendor::bench;
+        let k = Flags(Cell::new(bench::FULL_PASSES));
+        assert!(loop_scan(&k, None).unwrap().contains("timer takes"));
+        assert!(loop_scan(&k, Some(true)).unwrap().contains("loop takes"));
+        assert_eq!(k.0.get(), bench::FULL_PASSES | bench::LOOP_SCAN);
+        assert!(loop_scan(&k, Some(false)).unwrap().contains("timer takes"));
+        assert_eq!(k.0.get(), bench::FULL_PASSES);
     }
 
     #[test]

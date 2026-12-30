@@ -719,6 +719,82 @@ pub struct DiagRest {
     pub stepped: u32,
 }
 
+/// [`DiagSampler::flags`].
+pub mod sampler_flags {
+    /// The timer takes the samples now (else the scan task's loop does).
+    pub const RUNNING: u8 = 1 << 0;
+    /// Switched to the loop by the bench flag (`lykboard-calib diag sampler loop`).
+    pub const SWITCHED_OFF: u8 = 1 << 1;
+    /// A step of a timer scan never finished: the loop took over until the next power-up.
+    pub const FAULT: u8 = 1 << 2;
+    /// No sample came for 2 ms with the timer on: the loop took over until the next power-up.
+    pub const SILENT: u8 = 1 << 3;
+    /// This power-up followed a watchdog reset or a crash: the timer was left off.
+    pub const AFTER_RESET: u8 = 1 << 4;
+}
+
+/// The stretches of [`DiagSampler::lat_max_us`], from the start of the scan whose pass made a keyboard report.
+pub mod latency {
+    pub const COUNT: usize = 3;
+    /// To the report handed to the USB task.
+    pub const GIVEN: usize = 0;
+    /// To the report written into the endpoint's FIFO.
+    pub const FIFO: usize = 1;
+    /// To the host having taken it (the endpoint's transfer-complete interrupt).
+    pub const HOST: usize = 2;
+    pub const NAMES: [&str; COUNT] = ["pass done", "in the USB FIFO", "taken by the host"];
+}
+
+/// Page 8: the timer-driven scan (`steno_common::sampler`, `app/src/sampler.rs`) and the keyboard report's latency.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiagSampler {
+    /// [`sampler_flags`].
+    pub flags: u8,
+    /// The ADC (0-2) of the last fault.
+    pub fault_adc: u8,
+    /// Scans the timer took, whole, since it was last started (wrapping), over `since_ms` milliseconds.
+    pub samples: u32,
+    pub since_ms: u32,
+    /// Scan periods in which the running timer took no scan (its interrupt held off for a period, or a scan that
+    /// ran into the next one), since power-up. 0 on a healthy board: this is what "missed" means now.
+    pub missed: u32,
+    /// Scans overwritten in the ring before the scan task read them (it was more than 30 scans behind), since
+    /// power-up.
+    pub lost: u32,
+    /// Scans that went through the filter and the learner only, because a newer one was waiting too
+    /// (`steno_common::sampler`): the pass ran on the newer one. Since power-up.
+    pub merged: u32,
+    /// The most scans found waiting at once, since power-up.
+    pub backlog_max: u16,
+    /// The furthest a scan's start was from the period's grid, 1/16 microseconds.
+    pub jitter_max_q4: u16,
+    /// A scan from its first interrupt to its last: the longest, microseconds, and the recent mean, 1/16 us.
+    pub chain_max_us: u16,
+    pub chain_mean_q4: u16,
+    /// One interrupt of the chain: the longest, 1/16 microseconds.
+    pub handler_max_q4: u16,
+    /// Times the timer was started, faults (a step that never finished) and silences (no sample for 2 ms).
+    pub starts: u16,
+    pub faults: u16,
+    pub silences: u16,
+    /// Keyboard reports timed ([`latency`]), and per stretch the longest, microseconds, and the recent mean, 1/16
+    /// us. Measured in either mode (the loop's scan start is its first select write too).
+    pub lat_reports: u32,
+    pub lat_max_us: [u16; latency::COUNT],
+    pub lat_mean_q4: [u16; latency::COUNT],
+}
+
+impl DiagSampler {
+    /// Scans a second the timer took (0 in the first second).
+    pub fn rate(&self) -> u32 {
+        if self.since_ms < 1000 {
+            0
+        } else {
+            (u64::from(self.samples) * 1000 / u64::from(self.since_ms)) as u32
+        }
+    }
+}
+
 /// A cache's size in KB from its CCSIDR (ARMv7-M: line size, associativity and sets), rounded down; 0 for none.
 pub const fn cache_kb(ccsidr: u32) -> u8 {
     let line = 1u32 << ((ccsidr & 7) + 4);

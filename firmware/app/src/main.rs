@@ -50,6 +50,7 @@ mod diag;
 mod hot;
 mod itcm;
 mod leds;
+mod sampler;
 mod scan;
 mod sof;
 mod sram;
@@ -126,6 +127,7 @@ use steno_common::protocol_knob as knobp;
 use steno_common::protocol_led as ledp;
 use steno_common::recovery::Detector;
 use steno_common::rest::{Kept, Probe, Rest};
+use steno_common::sampler::{Newest, Plan, Reader};
 use steno_common::scan::{Grid, keys_from_grid, step_keys_of};
 use steno_common::service::{Handled, ProfileService};
 use steno_common::settings::{BOOT_REST_SAMPLES, CAL_REST_SAMPLES, CROSSTALK_K_Q16};
@@ -139,6 +141,11 @@ use steno_leds::engine::Alert;
 
 bind_interrupts!(struct Irqs {
     OTG_HS => InterruptHandler;
+});
+
+// The scan's timer (`sampler`): TIM8's compare interrupt, above every other.
+bind_interrupts!(struct SamplerIrqs {
+    TIM8_CC => sampler::InterruptHandler;
 });
 
 // The brown-out guard (`lykboard_board::pvd`, `steno_common::pvd`).
@@ -325,6 +332,19 @@ fn rest_off() -> bool {
     #[cfg(feature = "wireless")]
     {
         wireless::full_passes()
+    }
+    #[cfg(not(feature = "wireless"))]
+    {
+        false
+    }
+}
+
+/// The bench switch (`radio_link::vendor::bench::LOOP_SCAN`): the scan task's loop takes the samples, not the timer.
+#[cfg_attr(not(feature = "wireless"), allow(clippy::missing_const_for_fn))]
+fn loop_scan() -> bool {
+    #[cfg(feature = "wireless")]
+    {
+        wireless::loop_scan()
     }
     #[cfg(not(feature = "wireless"))]
     {
@@ -527,6 +547,18 @@ async fn main(spawner: Spawner) {
         )
         .expect("UART8 at 1 Mbaud");
         spawn_named(spawner, task::RADIO, wireless::radio_task(uart).unwrap());
+    }
+    // The scan's timer, off for this power-up after a watchdog reset or a crash (it may have been the cause)
+    {
+        use steno_common::diag::StopReason;
+        let stop = diag::boot_stop().0;
+        sampler::init(
+            p.TIM8,
+            SamplerIrqs,
+            diag::boot_reset().unexpected()
+                || stop == StopReason::PANIC
+                || stop == StopReason::FAULT,
+        );
     }
     #[cfg(feature = "wireless")]
     spawn_named(
@@ -901,9 +933,21 @@ async fn usb_task(mut usb: UsbDevice<'static, UsbDriver>) -> ! {
 
 #[embassy_executor::task]
 async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
+    use steno_common::diag::latency;
+    // the scan start of the report last written and the host's count of reports taken before it
+    let mut timed = None;
     loop {
         kb.ready().await;
         let r = REPORTS.wait().await;
+        // The report before this one: when the host took it (`lykboard_board::usb::keyboard_sent`). Not timed when it
+        // is still in the endpoint (this report came within the same microframe).
+        if let Some((t0, sent)) = timed.take() {
+            let (n, at) = lykboard_board::usb::keyboard_sent();
+            if n.wrapping_sub(sent) == 1 {
+                diag::report_at(latency::HOST, t0, at);
+            }
+        }
+        let t0 = diag::report_t0();
         if r.bootloader {
             // Let the host see every key released before the device disappears, but never wait for a host that
             // is not polling (suspended, or a BIOS that stopped reading): the reboot must happen.
@@ -918,6 +962,7 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
             Timer::after_millis(if leds::lit() { 45 } else { 5 }).await;
             reboot_into_bootloader(steno_common::diag::StopReason::BOOT_KEY);
         }
+        let sent_before = lykboard_board::usb::keyboard_sent().0;
         let wrote = if BOOT_PROTOCOL.load(Ordering::Relaxed) {
             kb.write(&r.keyboard.to_boot().0).await
         } else {
@@ -925,6 +970,8 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
         };
         // Every report taken is counted on its way out: one that is in no counter never left the board
         if wrote.is_ok() {
+            diag::report_at(latency::FIFO, t0, cortex_m::peripheral::DWT::cycle_count());
+            timed = Some((t0, sent_before));
             diag::REPORTS_SENT.fetch_add(1, Ordering::Relaxed);
         } else {
             diag::REPORT_WRITE_ERRORS.fetch_add(1, Ordering::Relaxed);
@@ -1085,6 +1132,9 @@ fn pass_time(clock: &mut MsClock, micros: u64) -> (u32, u32) {
     (ms, us)
 }
 
+/// The timer's scans stop coming for this long: the loop takes over (`sampler::give_up`).
+const SAMPLER_SILENT_MS: u64 = 2;
+
 #[embassy_executor::task]
 async fn scan_task(
     mut scanner: scan::Scanner,
@@ -1115,20 +1165,78 @@ async fn scan_task(
     let mut rig = Rig;
     #[cfg(feature = "sof_lock")]
     let mut sof = sof::Sched::new();
+    // The timer's scans (`sampler`): where this task is in their stream, and whether the filter has had its first
+    // scan (the loop's; the timer is started after it).
+    let mut reader = Reader::new(0);
+    let mut primed = false;
+    let mut passes = 0u32;
     loop {
         #[cfg(feature = "wireless")]
         let period = rig.period_us();
-        let prev = deadline;
-        deadline = health.next_deadline(deadline, Instant::now().as_micros(), period);
-        // the slots of the grid the last pass ran past (its work, or another task holding the executor)
-        let missed = health.missed_slots(prev, deadline, period);
-        if missed != 0 {
-            diag::MISSED_SLOTS.fetch_add(missed as u32, Ordering::Relaxed);
+        // The timer takes the samples (`sampler`, `steno_common::sampler`) at the full rate with the sensors on
+        // throughout and the core at its full clock; this task's loop does otherwise (the first scan, the cell's
+        // tiers, the bench flag, crosstalk correction, `sof_lock`, and for good once the timer has failed).
+        #[cfg(feature = "wireless")]
+        let board_ready = rig.ungated() && rig.full_clock();
+        #[cfg(not(feature = "wireless"))]
+        let board_ready = true;
+        let timed = cfg!(not(feature = "sof_lock"))
+            && CROSSTALK_K_Q16 == 0
+            && primed
+            && board_ready
+            && period == u64::from(REPORT_PERIOD_NS / 1000)
+            && sampler::allowed()
+            && !loop_scan();
+        if timed != sampler::running() {
+            if timed {
+                sampler::start(&mut scanner, now_ms());
+                reader = Reader::new(0);
+            } else {
+                sampler::stop(&mut scanner);
+                deadline = Instant::now().as_micros();
+            }
         }
+        // In timer mode: wait for a scan, or for enough of one to start on. No word from the timer for 2 ms, or a
+        // step that never finished: the loop takes over until the next power-up.
+        let plan = if timed {
+            let plan = loop {
+                let (done, steps) = sampler::progress();
+                let plan = reader.plan(done, steps);
+                if plan.newest.is_some() {
+                    break Some(plan);
+                }
+                if sampler::faulted() {
+                    break None;
+                }
+                let woken = select(sampler::wait(), Timer::after_millis(SAMPLER_SILENT_MS)).await;
+                if matches!(woken, Either::Second(())) {
+                    break None;
+                }
+            };
+            if plan.is_none() {
+                SCAN_ERRORS.fetch_add(1, Ordering::Relaxed);
+                sampler::give_up(&mut scanner, !sampler::faulted());
+                deadline = Instant::now().as_micros();
+                p.rest.clear();
+                continue;
+            }
+            plan
+        } else {
+            None
+        };
         diag::PERIOD_US.store(period as u32, Ordering::Relaxed);
         let erases = diag::ERASES.load(Ordering::Relaxed);
+        if plan.is_none() {
+            let prev = deadline;
+            deadline = health.next_deadline(deadline, Instant::now().as_micros(), period);
+            // the slots of the grid the last pass ran past (its work, or another task holding the executor)
+            let missed = health.missed_slots(prev, deadline, period);
+            if missed != 0 {
+                diag::MISSED_SLOTS.fetch_add(missed as u32, Ordering::Relaxed);
+            }
+        }
         #[cfg(not(feature = "wireless"))]
-        {
+        if plan.is_none() {
             // `sof_lock` (off by default): the scan time comes from the SOF phase controller, unless scans keep failing
             #[cfg(feature = "sof_lock")]
             if health.faulty() {
@@ -1141,7 +1249,7 @@ async fn scan_task(
             Timer::at(Instant::from_micros(deadline)).await;
         }
         #[cfg(feature = "wireless")]
-        {
+        if plan.is_none() {
             #[cfg(feature = "sof_lock")]
             if rig.ungated() && period == 125 && !health.faulty() {
                 sof.wait().await;
@@ -1159,7 +1267,7 @@ async fn scan_task(
         let woke = Instant::now().as_micros();
         // a scan that begins more than half a period late (a long flash erase, a stalled task)
         #[cfg(not(feature = "sof_lock"))]
-        {
+        if plan.is_none() {
             let late = woke.saturating_sub(deadline);
             if late > period / 2 {
                 diag::LATE_SCANS.fetch_add(1, Ordering::Relaxed);
@@ -1172,21 +1280,60 @@ async fn scan_task(
         }
         #[cfg(feature = "sof_lock")]
         let _ = erases;
-        diag::SCANS.fetch_add(1, Ordering::Relaxed);
+        // every scan that goes through the filter counts: the merged ones too
+        diag::SCANS.fetch_add(plan.map_or(1, |n| n.merge + 1), Ordering::Relaxed);
+        passes = passes.wrapping_add(1);
         watchdog::pet();
         if !healthy && pass_time(&mut clock, woke).0 >= HEALTHY_MS {
             healthy = true;
             watchdog::healthy();
         }
-        let t0 = cortex_m::peripheral::DWT::cycle_count();
-        diag::clock_sample(diag::SCANS.load(Ordering::Relaxed), t0, woke as u32);
+        let mut t0 = cortex_m::peripheral::DWT::cycle_count();
+        diag::clock_sample(passes, t0, woke as u32);
         // Without crosstalk correction the readings come straight out of the DMA buffers, one lookup per key; and at
         // the full rate with the sensors on throughout, a mux state at a time while the next one converts, each
         // key's filter and depth done in that wait (`Scanner::scan_stepped`, `Frontend::step`: the same scan,
         // `common/tests/frontend_step.rs`). Not the first scan (it primes the filter), and not the gated scans on
         // the cell, whose readings `Rig::after_scan` corrects before the filter.
         let mut in_steps = false;
-        let scanned = if CROSSTALK_K_Q16 == 0 {
+        let scanned = if let Some(Plan {
+            lost,
+            first,
+            merge,
+            newest: Some(Newest { seq, in_flight }),
+        }) = plan
+        {
+            // The timer's scans. The pass's times count from its scan's first interrupt.
+            t0 = sampler::started(seq);
+            let mut overrun = 0;
+            let whole = scan_shared(|s| {
+                let Shared {
+                    front,
+                    distance,
+                    profiles,
+                    ..
+                } = s;
+                // Older scans waiting with it: the filter, the depth and the learner, and the learner's note as a
+                // rest pass leaves it; the engine and what follows it run once, on the newest
+                for q in (0..merge).map(|i| first.wrapping_add(i)) {
+                    sampler::filter_scan(front, q, false, &mut p.keys, distance, &mut p.stepped);
+                    front.finish(p.stepped.deepest());
+                    let engine = &profiles.engine;
+                    front.note_visited(|i| (engine.actuated(i), engine.actuation(i)));
+                    if !steno_common::sampler::intact(q, sampler::progress().0) {
+                        overrun += 1;
+                    }
+                }
+                sampler::filter_scan(front, seq, in_flight, &mut p.keys, distance, &mut p.stepped)
+            });
+            sampler::consumed(lost + overrun, merge, lost + merge + 1);
+            if whole {
+                in_steps = true;
+                Ok(())
+            } else {
+                Err(scan::ScanTimeout { adc: 0 })
+            }
+        } else if CROSSTALK_K_Q16 == 0 {
             #[cfg(feature = "wireless")]
             let whole = rig.gated();
             #[cfg(not(feature = "wireless"))]
@@ -1226,8 +1373,14 @@ async fn scan_task(
         leds::scan_finished();
         if let Err(e) = scanned {
             SCAN_ERRORS.fetch_add(1, Ordering::Relaxed);
-            diag::ADC_TIMEOUTS[e.adc.min(2)].fetch_add(1, Ordering::Relaxed);
-            scanner.recover();
+            if timed {
+                // a step of the timer's scan never came: the loop from here on
+                sampler::give_up(&mut scanner, false);
+                deadline = Instant::now().as_micros();
+            } else {
+                diag::ADC_TIMEOUTS[e.adc.min(2)].fetch_add(1, Ordering::Relaxed);
+                scanner.recover();
+            }
         }
         match health.on_scan(scanned.is_ok()) {
             ScanStep::Use => {}
@@ -1259,7 +1412,8 @@ async fn scan_task(
         #[cfg_attr(not(feature = "wireless"), allow(unused_mut))]
         let (mut ms, mut us) = pass_time(&mut clock, Instant::now().as_micros());
         #[cfg(feature = "wireless")]
-        if scanned.is_ok() && rig.after_scan_due(ms) {
+        // (with the timer running: only in the quiet part of a period, the injected conversion shares ADC1)
+        if scanned.is_ok() && rig.after_scan_due(ms) && sampler::quiet() {
             rig.after_scan(&mut scanner, &mut p.keys, ms).await;
             (ms, us) = pass_time(&mut clock, Instant::now().as_micros());
         }
@@ -1267,12 +1421,14 @@ async fn scan_task(
         SCAN_CYCLES.store(cycles, Ordering::Relaxed);
         diag::MAX_SCAN_CYCLES.fetch_max(cycles, Ordering::Relaxed);
         let stamps = Stamps {
-            wake: t_wake,
+            // a timer scan began before this task woke: no stretch between the wake and the scan
+            wake: if timed { t0 } else { t_wake },
             start: t0,
             adc: t_adc,
         };
         // Everything after the scan, from the ITCM
         let reported = scan_pass(&mut p, &mut rig, in_steps, stamps, ms, us);
+        primed = true;
         #[cfg(feature = "sof_lock")]
         if let Some(work) = reported {
             sof.work(work);
@@ -1905,6 +2061,7 @@ fn scan_pass(
         }
         reported = Some(cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0));
         diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
+        diag::report_given(t0);
         REPORTS.signal(r);
     }
     if (wake || r != p.last)
@@ -2182,6 +2339,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 #[cfg(feature = "tasktime")]
                 6 => Response::DiagPass(diag::pass()),
                 7 => Response::DiagRest(diag::rest()),
+                8 => Response::DiagSampler(diag::sampler()),
                 5 => Response::DiagTasks(lykboard_board::tasktime::snapshot(
                     lykboard_board::leds::hclk_hz(),
                 )),

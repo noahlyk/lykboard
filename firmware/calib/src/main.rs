@@ -95,6 +95,7 @@ commands:
   status       per key: raw, rest, bottom, span, rest noise, held-down noise, clipping margin; then the board's faults (as `diag`)
   diag         faults and counters: ADC timeouts, DMA restarts, late scans, report drops, boot self-test, reset cause,
                stack, USB core and PHY, SOF lock, suspend, save stall, the scan loop's times and its rest passes;
+               `diag sampler [timer|loop]`: the timer or the scan task's loop takes the samples (RAM only);
                `diag suspend [keep|gate]`; `diag passes [full|rest]`: every scan pass in full, to compare (RAM only)
   dry on|off|status   dry mode (RAM only): the board keeps working (layers, depth, LEDs) but sends nothing to the host;
                `dry on [--seconds N]` keeps it on while it runs (the board ends dry 2 s after the last beat, and at
@@ -152,6 +153,9 @@ enum Command {
     Suspend(Option<steno_common::suspend::Policy>),
     /// Read (`None`) or set whether every scan pass runs in full (RAM only; `radio::full_passes`).
     Passes(Option<bool>),
+    /// Read (`None`) or set whether the scan task's loop takes the samples instead of the timer (RAM only;
+    /// `radio::loop_scan`).
+    Sampler(Option<bool>),
     /// Dry mode (RAM only): `on` beats until the end of `seconds` (or until the tool is stopped), `off`, `status`.
     Dry {
         mode: u8,
@@ -375,6 +379,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         ["info"] => Ok(Command::Info),
         ["status"] => Ok(Command::Status),
         ["diag"] => Ok(Command::Diag),
+        ["diag", "sampler"] => Ok(Command::Sampler(None)),
+        ["diag", "sampler", "loop"] => Ok(Command::Sampler(Some(true))),
+        ["diag", "sampler", "timer"] => Ok(Command::Sampler(Some(false))),
         ["diag", "passes"] => Ok(Command::Passes(None)),
         ["diag", "passes", "full"] => Ok(Command::Passes(Some(true))),
         ["diag", "passes", "rest"] => Ok(Command::Passes(Some(false))),
@@ -856,6 +863,14 @@ impl Board {
         }
     }
 
+    /// The scan's timer and the report latency; `None` from a firmware without the page.
+    fn diag_sampler(&self) -> Option<steno_common::diag::DiagSampler> {
+        match self.call(Request::Diag { page: 8 }) {
+            Ok(Response::DiagSampler(p)) => Some(p),
+            _ => None,
+        }
+    }
+
     /// A rest pass part by part; `None` from a firmware without the page.
     fn diag_rest(&self) -> Option<steno_common::diag::DiagRest> {
         match self.call(Request::Diag { page: 7 }) {
@@ -1107,6 +1122,103 @@ fn format_diag_scan(d: &steno_common::diag::DiagScan) -> String {
         s,
         "              per pass, longest / mean us: {}",
         phases.join("  ")
+    );
+    s
+}
+
+/// The sampler page as text: the timer-driven scan (rate, periods without a sample, the ring) and the keyboard
+/// report's latency. `pass`: the pass page, for what a full pass costs.
+fn format_diag_sampler(
+    d: &steno_common::diag::DiagSampler,
+    pass: Option<&steno_common::diag::DiagPass>,
+) -> String {
+    use steno_common::diag::{latency, pass_phase, sampler_flags as f};
+    let mut s = String::new();
+    let q4 = |v: u16| f64::from(v) / 16.0;
+    if d.flags & f::RUNNING != 0 {
+        let _ = writeln!(
+            s,
+            "sampler       timer: {} samples/s over {} s  periods without a sample {}  samples lost {}   (8000, 0 and 0 when right)",
+            d.rate(),
+            d.since_ms / 1000,
+            d.missed,
+            d.lost
+        );
+    } else {
+        let why = [
+            (
+                f::SWITCHED_OFF,
+                "switched to the loop (diag sampler timer brings it back)",
+            ),
+            (f::FAULT, "a step of a timer scan never finished"),
+            (f::SILENT, "the timer went silent for 2 ms"),
+            (
+                f::AFTER_RESET,
+                "this power-up followed a watchdog reset or a crash",
+            ),
+        ]
+        .iter()
+        .filter(|(bit, _)| d.flags & bit != 0)
+        .map(|(_, why)| *why)
+        .collect::<Vec<_>>();
+        let _ = writeln!(
+            s,
+            "sampler       LOOP: the scan task takes the samples ({}); the scan loop line above has the rate",
+            if why.is_empty() {
+                "the timer runs at the full rate on the cable only, after the first scan"
+                    .to_string()
+            } else {
+                why.join("; ")
+            }
+        );
+    }
+    let _ = writeln!(
+        s,
+        "              merged {} (filtered only: a newer sample was waiting)  most waiting at once {}  timer started {}x  faults {} (ADC{})  silences {}",
+        d.merged,
+        d.backlog_max,
+        d.starts,
+        d.faults,
+        d.fault_adc + 1,
+        d.silences
+    );
+    let _ = writeln!(
+        s,
+        "              a scan, first interrupt to last, longest / mean us: {} / {:.1}  longest interrupt {:.1} us  start off the grid by at most {:.1} us",
+        d.chain_max_us,
+        q4(d.chain_mean_q4),
+        q4(d.handler_max_q4),
+        q4(d.jitter_max_q4)
+    );
+    if let Some(p) = pass {
+        let _ = writeln!(
+            s,
+            "              a pass after the filter, longest / mean us: rest {} / {:.1}  full {} / {:.1}",
+            p.max_us[pass_phase::REST],
+            q4(p.mean_q4[pass_phase::REST]),
+            p.max_us[pass_phase::FULL],
+            q4(p.mean_q4[pass_phase::FULL])
+        );
+    }
+    let lat: Vec<String> = (0..latency::COUNT)
+        .map(|n| {
+            format!(
+                "{} {} / {:.1}",
+                latency::NAMES[n],
+                d.lat_max_us[n],
+                q4(d.lat_mean_q4[n])
+            )
+        })
+        .collect();
+    let _ = writeln!(
+        s,
+        "latency       {} keyboard reports, from the start of the scan that saw the key to, longest / mean us: {}",
+        d.lat_reports,
+        lat.join("  ")
+    );
+    let _ = writeln!(
+        s,
+        "              (the finger is 0 to 125 us before that scan, 62 on average; the host asks once every 125 us)"
     );
     s
 }
@@ -2072,7 +2184,11 @@ fn run(cmd_: Command) -> Result<(), String> {
                 if let Some(s) = scan {
                     print!("{}", format_diag_scan(&s));
                 }
-                if let Some(p) = b.diag_pass() {
+                let pass = b.diag_pass();
+                if let Some(d) = b.diag_sampler() {
+                    print!("{}", format_diag_sampler(&d, pass.as_ref()));
+                }
+                if let Some(p) = pass {
                     print!("{}", format_diag_pass(&p));
                 }
                 if let Some(r) = b.diag_rest() {
@@ -2143,6 +2259,7 @@ fn run(cmd_: Command) -> Result<(), String> {
             }
         }
         Command::Passes(set) => print!("{}", radio::full_passes(&b, set)?),
+        Command::Sampler(set) => print!("{}", radio::loop_scan(&b, set)?),
         Command::Suspend(policy) => match b.call(Request::SuspendPolicy { policy })? {
             Response::Ack {
                 status: Status::Ok,
@@ -3185,6 +3302,59 @@ mod tests {
             ps.contains("216 MHz by the PLL, 216010 cycles/ms counted  flash 7 wait states  icache on (8 KB)  dcache OFF (8 KB)"),
             "{ps}"
         );
+        {
+            use steno_common::diag::{DiagPass, DiagSampler, pass_phase, sampler_flags};
+            let mut d = DiagSampler {
+                flags: sampler_flags::RUNNING,
+                samples: 8_000 * 60,
+                since_ms: 60_000,
+                merged: 420,
+                backlog_max: 3,
+                jitter_max_q4: 24,
+                chain_max_us: 52,
+                chain_mean_q4: 16 * 47,
+                handler_max_q4: 28,
+                starts: 1,
+                lat_reports: 1234,
+                lat_max_us: [310, 318, 440],
+                lat_mean_q4: [16 * 230, 16 * 236, 16 * 300],
+                ..Default::default()
+            };
+            let mut pass = DiagPass::default();
+            pass.max_us[pass_phase::FULL] = 482;
+            pass.mean_q4[pass_phase::FULL] = 16 * 182;
+            pass.max_us[pass_phase::REST] = 49;
+            pass.mean_q4[pass_phase::REST] = 16 * 28;
+            let ss = format_diag_sampler(&d, Some(&pass));
+            assert!(
+                ss.contains("sampler       timer: 8000 samples/s over 60 s  periods without a sample 0  samples lost 0"),
+                "{ss}"
+            );
+            assert!(
+                ss.contains("merged 420") && ss.contains("most waiting at once 3"),
+                "{ss}"
+            );
+            assert!(ss.contains("longest / mean us: 52 / 47.0  longest interrupt 1.8 us  start off the grid by at most 1.5 us"), "{ss}");
+            assert!(ss.contains("rest 49 / 28.0  full 482 / 182.0"), "{ss}");
+            assert!(
+                ss.contains("pass done 310 / 230.0  in the USB FIFO 318 / 236.0  taken by the host 440 / 300.0"),
+                "{ss}"
+            );
+            d.flags = sampler_flags::FAULT | sampler_flags::SWITCHED_OFF;
+            d.faults = 1;
+            d.fault_adc = 2;
+            let off = format_diag_sampler(&d, None);
+            assert!(off.contains("sampler       LOOP"), "{off}");
+            assert!(
+                off.contains("switched to the loop") && off.contains("never finished"),
+                "{off}"
+            );
+            assert!(off.contains("faults 1 (ADC3)"), "{off}");
+            assert!(
+                format_diag_sampler(&DiagSampler::default(), None)
+                    .contains("on the cable only, after the first scan")
+            );
+        }
         let mut rest = steno_common::diag::DiagRest {
             itcm_bytes: 4316,
             stepped: 123_456,
@@ -3276,6 +3446,19 @@ mod tests {
             Ok(Command::Passes(Some(false)))
         );
         assert!(parse_args(&args("diag passes maybe")).is_err());
+        assert_eq!(
+            parse_args(&args("diag sampler")),
+            Ok(Command::Sampler(None))
+        );
+        assert_eq!(
+            parse_args(&args("diag sampler loop")),
+            Ok(Command::Sampler(Some(true)))
+        );
+        assert_eq!(
+            parse_args(&args("diag sampler timer")),
+            Ok(Command::Sampler(Some(false)))
+        );
+        assert!(parse_args(&args("diag sampler off")).is_err());
         assert_eq!(
             parse_args(&args("diag suspend gate")),
             Ok(Command::Suspend(Some(

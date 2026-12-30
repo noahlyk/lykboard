@@ -78,7 +78,12 @@ pub mod bench {
     /// The scan runs every pass in full: no rest passes (`steno_common::rest`). To compare the two on one board
     /// (`lykboard-calib diag`, the passes line); the keys behave the same either way.
     pub const FULL_PASSES: u8 = 4;
-    pub const ALL: u8 = RADIO_WHILE_WIRED | BLANKING | FULL_PASSES;
+    /// The scan task's loop takes the samples instead of the timer (`steno_common::sampler`).
+    ///
+    /// The scan as it was before the timer, to compare the two on one board or to fall back (`lykboard-calib diag
+    /// sampler loop`).
+    pub const LOOP_SCAN: u8 = 8;
+    pub const ALL: u8 = RADIO_WHILE_WIRED | BLANKING | FULL_PASSES | LOOP_SCAN;
 }
 
 pub mod result {

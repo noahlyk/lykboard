@@ -9,8 +9,8 @@ use crate::debug::{
     STAMPS_PER_DRAIN, Sample, Select, Stamp,
 };
 use crate::diag::{
-    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, DiagPass, DiagPower, DiagRest, DiagScan,
-    DiagTasks, ResetCause, SelfTest, StopReason, TASK_SLOTS, pass_phase, rest_part,
+    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, DiagPass, DiagPower, DiagRest, DiagSampler,
+    DiagScan, DiagTasks, ResetCause, SelfTest, StopReason, TASK_SLOTS, pass_phase, rest_part,
 };
 use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMode};
 use crate::keytable::NUM_KEYS;
@@ -827,7 +827,7 @@ impl Request {
             }
             cmd::DEBUG_STATUS => Self::DebugStatus,
             cmd::DIAG => match at(1)? {
-                page @ 0..=7 => Self::Diag { page },
+                page @ 0..=8 => Self::Diag { page },
                 _ => return Err(Status::BadArgument),
             },
             cmd::SUSPEND_POLICY => Self::SuspendPolicy {
@@ -1087,6 +1087,7 @@ pub enum Response {
     DiagTasks(DiagTasks),
     DiagPass(DiagPass),
     DiagRest(DiagRest),
+    DiagSampler(DiagSampler),
     DebugSamples {
         count: u8,
         items: [Sample; SAMPLES_PER_DRAIN],
@@ -1422,6 +1423,39 @@ impl Response {
                 put16(&mut b, at, d.itcm_bytes);
                 put32(&mut b, at + 2, d.stepped);
             }
+            Self::DiagSampler(d) => {
+                b[0] = cmd::DIAG;
+                b[1] = Status::Ok as u8;
+                b[2] = DIAG_VERSION;
+                b[3] = 8;
+                b[4] = d.flags;
+                b[5] = d.fault_adc;
+                put32(&mut b, 6, d.samples);
+                put32(&mut b, 10, d.since_ms);
+                put32(&mut b, 14, d.missed);
+                put32(&mut b, 18, d.lost);
+                put32(&mut b, 22, d.merged);
+                for (n, v) in [
+                    d.backlog_max,
+                    d.jitter_max_q4,
+                    d.chain_max_us,
+                    d.chain_mean_q4,
+                    d.handler_max_q4,
+                    d.starts,
+                    d.faults,
+                    d.silences,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    put16(&mut b, 26 + 2 * n, v);
+                }
+                put32(&mut b, 42, d.lat_reports);
+                for (n, (m, a)) in d.lat_max_us.iter().zip(&d.lat_mean_q4).enumerate() {
+                    put16(&mut b, 46 + 4 * n, *m);
+                    put16(&mut b, 48 + 4 * n, *a);
+                }
+            }
             Self::DiagPass(d) => {
                 b[0] = cmd::DIAG;
                 b[1] = Status::Ok as u8;
@@ -1742,6 +1776,26 @@ impl Response {
                         code: core::array::from_fn(|n| b[4 + n]),
                         max_us: core::array::from_fn(|n| get16(b, 4 + TASK_SLOTS + 4 * n)),
                         long: core::array::from_fn(|n| get16(b, 6 + TASK_SLOTS + 4 * n)),
+                    }),
+                    8 => Self::DiagSampler(DiagSampler {
+                        flags: b[4],
+                        fault_adc: b[5],
+                        samples: get32(b, 6),
+                        since_ms: get32(b, 10),
+                        missed: get32(b, 14),
+                        lost: get32(b, 18),
+                        merged: get32(b, 22),
+                        backlog_max: get16(b, 26),
+                        jitter_max_q4: get16(b, 28),
+                        chain_max_us: get16(b, 30),
+                        chain_mean_q4: get16(b, 32),
+                        handler_max_q4: get16(b, 34),
+                        starts: get16(b, 36),
+                        faults: get16(b, 38),
+                        silences: get16(b, 40),
+                        lat_reports: get32(b, 42),
+                        lat_max_us: core::array::from_fn(|n| get16(b, 46 + 4 * n)),
+                        lat_mean_q4: core::array::from_fn(|n| get16(b, 48 + 4 * n)),
                     }),
                     7 => {
                         let at = 4 + 4 * rest_part::COUNT;

@@ -74,6 +74,7 @@ pub mod refs;
 pub mod rest;
 pub mod rt;
 pub mod rtauto;
+pub mod sampler;
 pub mod scan;
 pub mod service;
 pub mod settings;

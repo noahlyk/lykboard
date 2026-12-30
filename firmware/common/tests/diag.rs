@@ -126,6 +126,50 @@ const fn pass() -> DiagPass {
     }
 }
 
+/// Page 8: the scan's timer and the report latency.
+#[test]
+fn the_sampler_page_round_trips_and_fits() {
+    use steno_common::diag::{DiagSampler, latency, sampler_flags};
+    let d = DiagSampler {
+        flags: sampler_flags::RUNNING | sampler_flags::SWITCHED_OFF,
+        fault_adc: 2,
+        samples: 0x0102_0304,
+        since_ms: 126_000,
+        missed: 5,
+        lost: 6,
+        merged: 0x0A0B_0C0D,
+        backlog_max: 17,
+        jitter_max_q4: 40,
+        chain_max_us: 61,
+        chain_mean_q4: 870,
+        handler_max_q4: 31,
+        starts: 3,
+        faults: 1,
+        silences: 2,
+        lat_reports: 99_000,
+        lat_max_us: [400, 410, 530],
+        lat_mean_q4: [1600, 1650, 2700],
+    };
+    let p = Response::DiagSampler(d);
+    let b = p.encode();
+    assert_eq!(b[3], 8);
+    assert_eq!(Response::decode(cmd::DIAG, &b), Some(p));
+    // the last field ends inside the report
+    assert_eq!(&b[56..58], 2700u16.to_le_bytes());
+    assert!(b[58..].iter().all(|&x| x == 0));
+    assert_eq!(latency::NAMES.len(), latency::COUNT);
+    assert_eq!(
+        d.rate(),
+        0x0102_0304u64.wrapping_mul(1000).wrapping_div(126_000) as u32
+    );
+    assert_eq!(DiagSampler { since_ms: 999, ..d }.rate(), 0);
+    assert_eq!(
+        Request::decode(&Request::Diag { page: 8 }.encode()),
+        Some(Request::Diag { page: 8 })
+    );
+    assert!(Request::decode(&[cmd::DIAG, 9]).is_none());
+}
+
 /// Page 7: a rest pass part by part, the ITCM, the scans filtered in steps.
 #[test]
 fn the_rest_page_round_trips_and_fits() {
@@ -168,7 +212,7 @@ fn the_pass_page_round_trips_and_fits() {
         Some(Request::Diag { page: 6 })
     );
     let mut b = Request::Diag { page: 6 }.encode();
-    b[1] = 8;
+    b[1] = 9;
     assert_eq!(Request::decode(&b), None);
 }
 
@@ -239,6 +283,7 @@ fn diag_requests_round_trip() {
         Request::Diag { page: 5 },
         Request::Diag { page: 6 },
         Request::Diag { page: 7 },
+        Request::Diag { page: 8 },
         Request::SuspendPolicy { policy: None },
         Request::SuspendPolicy {
             policy: Some(Policy::KeepSensors),
@@ -251,7 +296,7 @@ fn diag_requests_round_trip() {
     }
     assert_eq!(Request::Diag { page: 0 }.encode()[0], cmd::DIAG);
     let mut b = Request::Diag { page: 0 }.encode();
-    b[1] = 8;
+    b[1] = 9;
     assert_eq!(Request::decode_checked(&b), Err(Status::BadArgument));
     let mut b = Request::SuspendPolicy { policy: None }.encode();
     b[1] = 7;

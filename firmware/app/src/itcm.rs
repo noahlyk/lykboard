@@ -5,7 +5,8 @@
 //! runs on every pass, whoever ran before it, sits in section `.itcm` instead (`memory.x`): linked for the ITCM,
 //! stored in flash after `.rodata`, copied by [`load`] at boot. In it: the stepped ADC scan with the filter of each
 //! step's keys (`scan::Scanner::scan_stepped` and its callback), the rapid-trigger engine (`crate::hot`) and
-//! everything a pass does after its scan (`crate::scan_pass`) except the stages of a pass that does not rest and a
+//! everything a pass does after its scan (`crate::scan_pass`), the scan timer's interrupt and the filter of its scans
+//! (`crate::sampler`), except the stages of a pass that does not rest and a
 //! few rare branches, which are functions of their own in flash so that the rest fits (`firmware/README.md`, round
 //! four). The linker makes the long calls between the two (veneers).
 //!

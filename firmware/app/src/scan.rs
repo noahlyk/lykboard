@@ -105,6 +105,96 @@ pub struct Scanner {
     select_set: [u32; SCAN_STEPS],
 }
 
+/// BSRR word per select step: set the bits that are 1, reset the ones that are 0.
+const SELECT_SET: [u32; SCAN_STEPS] = {
+    let mut set = [0u32; SCAN_STEPS];
+    let mut step = 0;
+    while step < SCAN_STEPS {
+        let mut bit = 0;
+        while bit < SELECT_PINS.len() {
+            let pin = SELECT_PINS[bit].pin as u32;
+            set[step] |= if step & (1 << bit) != 0 {
+                1 << pin
+            } else {
+                1 << (pin + 16)
+            };
+            bit += 1;
+        }
+        step += 1;
+    }
+    set
+};
+
+#[cfg(not(feature = "poc"))]
+/// A step of a timer-driven scan is waited for this many polls at most (the loop's `STEP_TIMEOUT_SPINS` would hold an
+/// interrupt for milliseconds): about ten times a step.
+const CHAIN_STEP_SPINS: u32 = 2_000;
+
+/// The scan's hardware as the timer's chain uses it (`steno_common::sampler::Chain`, `crate::sampler`): the same
+/// register writes in the same order as [`Scanner::scan_stepped`], one step an interrupt. Only the chain's handler
+/// makes one, and only while the scan task leaves the [`Scanner`] alone (`crate::sampler::start` takes it `&mut`).
+#[cfg(not(feature = "poc"))]
+pub struct ChainHw(());
+
+#[cfg(not(feature = "poc"))]
+impl ChainHw {
+    /// # Safety
+    /// The caller is the timer chain's interrupt handler, started through `crate::sampler::start`.
+    pub const unsafe fn new() -> Self {
+        Self(())
+    }
+}
+
+#[cfg(not(feature = "poc"))]
+#[allow(clippy::inline_always)] // compiled into the chain's handler, which is linked into the ITCM
+impl steno_common::sampler::Hw for ChainHw {
+    #[inline(always)]
+    fn begin(&mut self) {
+        if STROBE {
+            gpio(STROBE_PORT)
+                .bsrr()
+                .write(|w| w.set_bs(STROBE_PIN as usize, true));
+        }
+    }
+
+    #[inline(always)]
+    fn wait_step(&mut self, step: usize) -> Result<(), usize> {
+        wait_step_for(step, CHAIN_STEP_SPINS).map_err(|e| e.adc)
+    }
+
+    #[inline(always)]
+    fn convert(&mut self, step: usize) {
+        gpio(SELECT_PINS[0].port)
+            .bsrr()
+            .write_value(pac::gpio::regs::Bsrr(SELECT_SET[step % SCAN_STEPS]));
+        cortex_m::asm::delay(SETTLE_CYCLES);
+        for (n, &len) in ADC_SEQ_LEN.iter().enumerate() {
+            if len != 0 {
+                adc(n).cr2().modify(|w| w.set_swstart(true));
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn reading(&self, key: usize) -> u16 {
+        Readings(()).key(key)
+    }
+
+    #[inline(always)]
+    fn end(&mut self) {
+        for (n, &len) in ADC_SEQ_LEN.iter().enumerate() {
+            if len != 0 {
+                clear_flags(DMA_MAP[n].0);
+            }
+        }
+        if STROBE {
+            gpio(STROBE_PORT)
+                .bsrr()
+                .write(|w| w.set_br(STROBE_PIN as usize, true));
+        }
+    }
+}
+
 impl Scanner {
     /// Takes the peripherals it drives so nothing else can claim them.
     pub fn new(
@@ -113,17 +203,7 @@ impl Scanner {
         _adc3: embassy_stm32::Peri<'static, embassy_stm32::peripherals::ADC3>,
         _dma2: embassy_stm32::Peri<'static, embassy_stm32::peripherals::DMA2>,
     ) -> Self {
-        // BSRR word per step: set the bits that are 1, reset the ones that are 0.
-        let mut select_set = [0u32; SCAN_STEPS];
-        for (step, w) in select_set.iter_mut().enumerate() {
-            for (bit, p) in SELECT_PINS.iter().enumerate() {
-                *w |= if step & (1 << bit) != 0 {
-                    1 << p.pin
-                } else {
-                    1 << (p.pin + 16)
-                };
-            }
-        }
+        let select_set = SELECT_SET;
         // SAFETY: nothing else touches DMA_BUF yet and no DMA is running; all-zero is a valid [[u16; N]; 3].
         unsafe {
             addr_of_mut!(DMA_BUF)
@@ -267,6 +347,14 @@ impl Scanner {
         self.init_dma();
     }
 
+    /// Every ADC's DMA stream stands at the start of a scan (no scan half done): a timer-driven scan may start.
+    #[cfg(not(feature = "poc"))]
+    pub fn aligned(&self) -> bool {
+        ADC_SEQ_LEN.iter().enumerate().all(|(n, &len)| {
+            len == 0 || pac::DMA2.st(DMA_MAP[n].0).ndtr().read().ndt() == (len * SCAN_STEPS) as u16
+        })
+    }
+
     /// Between gated scans (wireless): the ADCs off, the mux selects low (the sensor rail and the muxes are about
     /// to lose their supply and must not be driven).
     #[cfg(feature = "wireless")]
@@ -408,6 +496,12 @@ impl Scanner {
 /// Waits until every ADC's DMA stream has moved this step's conversions.
 #[cfg_attr(not(feature = "poc"), unsafe(link_section = ".itcm.scan"))]
 fn wait_step(step: usize) -> Result<(), ScanTimeout> {
+    wait_step_for(step, STEP_TIMEOUT_SPINS)
+}
+
+/// [`wait_step`] giving up after `limit` polls of a stream.
+#[cfg_attr(not(feature = "poc"), unsafe(link_section = ".itcm.scan"))]
+fn wait_step_for(step: usize, limit: u32) -> Result<(), ScanTimeout> {
     let dma = pac::DMA2;
     for (n, &len) in ADC_SEQ_LEN.iter().enumerate() {
         if len == 0 {
@@ -427,7 +521,7 @@ fn wait_step(step: usize) -> Result<(), ScanTimeout> {
                 break;
             }
             spins += 1;
-            if spins > STEP_TIMEOUT_SPINS {
+            if spins > limit {
                 return Err(ScanTimeout { adc: n });
             }
         }
@@ -435,14 +529,17 @@ fn wait_step(step: usize) -> Result<(), ScanTimeout> {
     Ok(())
 }
 
-#[cfg_attr(not(feature = "poc"), unsafe(link_section = ".itcm.scan"))]
+/// The five flags of a DMA stream in its half of the clear register (RM0431 DMA_LIFCR / DMA_HIFCR: FEIF, DMEIF, TEIF,
+/// HTIF, TCIF; bit 1 of each group is reserved).
+const fn stream_flags(stream: usize) -> u32 {
+    0x3D << [0, 6, 16, 22][stream % 4]
+}
+
+/// Clears a stream's flags: one write.
+#[allow(clippy::inline_always)] // a load and a store, compiled into the scans in the ITCM
+#[inline(always)]
 fn clear_flags(stream: usize) {
-    pac::DMA2.ifcr(stream / 4).write(|w| {
-        let i = stream % 4;
-        w.set_tcif(i, true);
-        w.set_htif(i, true);
-        w.set_teif(i, true);
-        w.set_dmeif(i, true);
-        w.set_feif(i, true);
-    });
+    pac::DMA2
+        .ifcr(stream / 4)
+        .write(|w| w.0 = stream_flags(stream));
 }

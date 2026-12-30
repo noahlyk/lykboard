@@ -223,6 +223,11 @@ pub fn calibration_changed() {
     CAL_CHANGED.store(true, Ordering::Relaxed);
 }
 
+/// The bench flag `LOOP_SCAN`: the scan task's loop takes the samples, not the timer (`crate::sampler`).
+pub fn loop_scan() -> bool {
+    BENCH.load(Ordering::Relaxed) & u32::from(bench::LOOP_SCAN) != 0
+}
+
 /// The bench flag `FULL_PASSES`: the scan runs every pass in full (`steno_common::rest`).
 pub fn full_passes() -> bool {
     BENCH.load(Ordering::Relaxed) & u32::from(bench::FULL_PASSES) != 0
@@ -554,11 +559,15 @@ impl Rig {
         if d > 255 { 255 } else { d as u8 }
     }
 
-    /// The sensors are on and the scan runs at the full rate with nothing to wake: a scan locked to the USB frame
-    /// (`sof_lock`) may time itself.
-    #[cfg(feature = "sof_lock")]
+    /// The sensors are on and the scan runs at the full rate with nothing to wake: the scan's timer (`sampler`), or
+    /// a scan locked to the USB frame (`sof_lock`), may time it.
     pub const fn ungated(&self) -> bool {
         !self.plan.gate_sensors && !self.asleep
+    }
+
+    /// The core runs at its full clock (the scan's timer counts it).
+    pub const fn full_clock(&self) -> bool {
+        !self.stages.low_clock
     }
 
     /// Waits for the next scan's time, with the sensors off meanwhile. Returns the deadline used.
