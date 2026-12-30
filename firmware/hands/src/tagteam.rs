@@ -37,8 +37,9 @@ pub const FLASH_QUIET_MS: u32 = 10_000;
 /// stalls) fit with room. Time this
 /// side could not clock the brain (`steno_hands::link::STALL_MS`) does not count ([`TagTeam::on_event`]).
 pub const STEP_MS: u32 = 10_000;
-/// An update belongs to the program that began it for this long after its last step: another begin is told to wait
-/// (`BUSY`). A tool sends its next step within milliseconds; one that is gone gives way after this.
+/// An update is its tool's for this long after its last step: another begin waits (`BUSY`).
+///
+/// A tool sends its next step within milliseconds; one that is gone gives way after this.
 pub const UPDATE_OWNED_MS: u32 = 5_000;
 /// An update nobody has driven for this long (no step waiting for the brain, none asked) is dropped on both chips.
 pub const UPDATE_IDLE_MS: u32 = 30_000;

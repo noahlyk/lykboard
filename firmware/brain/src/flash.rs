@@ -38,7 +38,6 @@ use steno_brain_core::partitions::{
     fitted, overlay_free,
 };
 use steno_brain_core::store::Activate;
-use steno_brain_core::update::Flash as _;
 use steno_pages::{Mapper, PAGE, Window};
 use steno_protocol::link::Part;
 
@@ -292,8 +291,19 @@ impl Store {
                 "none on this chip"
             }
         );
+        let mut data = Data::new(parts, chip);
+        // The lexicon's two banks: the newest complete one this firmware's solver reads (`partitions::Home`)
+        let lexicon = data.select_lexicon(&|head| steno_solver::header_reads(head).is_ok());
+        log::info!(
+            "lexicon: {:?}, {} KB, generation {}, flags {:#04x} (4: a push cut off, 8: unreadable format, 16: the \
+             older one in use, 32: a spare in the other bank)",
+            lexicon.home,
+            lexicon.len >> 10,
+            lexicon.generation,
+            lexicon.flags
+        );
         Self {
-            data: Data::new(parts, chip),
+            data,
             next_vaddr: WINDOW_START,
             cache_four_byte: None,
         }
@@ -304,6 +314,11 @@ impl Store {
         self.data.parts.slot
     }
 
+    /// What the start found in the lexicon's banks, for the status (`steno_protocol::dict::solver_flags`).
+    pub const fn lexicon_flags(&self) -> u8 {
+        self.data.parts.lexicon_open.flags
+    }
+
     /// Reads and writes at and above 16 MB work (the lexicon can be pushed).
     pub fn four_byte(&self) -> bool {
         self.data.four_byte()
@@ -312,9 +327,9 @@ impl Store {
     /// The length of the image in a data partition, from its header (`SDCT` total at byte 64, `LYKF` at byte 56),
     /// `None` when the partition is empty or holds something else.
     fn image_len(&self, part: Part) -> Option<u32> {
-        let r = self.data.parts.region(part)?;
+        let r = self.data.parts.open_region(part)?;
         let mut head = [0u8; 72];
-        self.data.read(part, 0, &mut head).ok()?;
+        self.data.read_open(part, 0, &mut head).ok()?;
         let word = |i: usize| {
             u32::from_le_bytes([
                 head[i * 4],
@@ -386,7 +401,7 @@ impl Store {
     /// through a window of `slots` pages. `None` when it is absent, empty, the window is used up, or it lies above
     /// 16 MB and the cache cannot read there.
     pub fn open(&mut self, part: Part, slots: usize) -> Option<Source> {
-        let r = self.data.parts.region(part)?;
+        let r = self.data.parts.open_region(part)?;
         let len = self.image_len(part)?;
         let vaddr = self.next_vaddr;
         if vaddr + slots as u32 * PAGE > WINDOW_END {
@@ -439,7 +454,7 @@ impl Store {
     /// Map `len` bytes at offset `off` of a data partition whole (the hot sections of the lexicon,
     /// `steno_solver::pin_plan`), into the next free pages of the virtual range; `None` when they do not fit.
     pub fn map_range(&mut self, part: Part, off: u32, len: u32) -> Option<&'static [u8]> {
-        let r = self.data.parts.region(part)?;
+        let r = self.data.parts.open_region(part)?;
         if off.checked_add(len)? > r.size {
             return None;
         }

@@ -356,12 +356,43 @@ fn solver_text(w: &dyn Wire) -> String {
         } else {
             "mapped flash"
         },
-        if t.flags & solver_flags::LEXICON == 0 {
-            "; NO LEXICON: the solver reads nothing (`lexicon push`)"
-        } else {
-            ""
-        }
+        lexicon_note(t.flags)
     )
+}
+
+/// What the brain's start found in the lexicon's two banks (`steno_brain_core::partitions::Home`), when there is
+/// something to say: why there is no lexicon, or that the one in use is not the last one pushed.
+fn lexicon_note(flags: u8) -> String {
+    use steno_protocol::dict::solver_flags;
+    let has = |bit: u8| flags & bit != 0;
+    let mut note = String::new();
+    if !has(solver_flags::LEXICON) {
+        note.push_str("; NO LEXICON: the solver reads nothing. ");
+        note.push_str(if has(solver_flags::LEXICON_CUT) {
+            "The partition holds the start of one with no magic: a `lexicon push` that did not finish (cut off, \
+             or ended by another update) on a brain that had no other to fall back on. Push it again"
+        } else if has(solver_flags::LEXICON_UNREADABLE) {
+            "A complete one is there in a format this brain firmware does not read: push one packed for this \
+             firmware, or flash the firmware it was packed for"
+        } else {
+            "None has been pushed (`lexicon push`)"
+        });
+        return note;
+    }
+    if has(solver_flags::LEXICON_OLDER) {
+        note.push_str(
+            "; THE LEXICON IN USE IS THE OLDER ONE: the last one pushed is complete but in a format this brain \
+             firmware does not read",
+        );
+    }
+    if has(solver_flags::LEXICON_SPARE) {
+        note.push_str(if has(solver_flags::LEXICON_BANK1) {
+            "; lexicon in bank 1, the one before it in bank 0 (the next push writes over that one)"
+        } else {
+            "; lexicon in bank 0, the one before it in bank 1 (the next push writes over that one)"
+        });
+    }
+    note
 }
 
 /// The brain's own account of where a solver stroke's time goes, and of its link and memory (the pages of
@@ -510,7 +541,13 @@ fn push_once(
                     );
                 }
                 status::BUSY if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(1));
+                    // Asked again at once for a step of this push; four times a second while another's runs
+                    // (its steps go through the same vendor task)
+                    std::thread::sleep(Duration::from_millis(if waits_for_other {
+                        250
+                    } else {
+                        1
+                    }));
                 }
                 status::BUSY if waits_for_other => {
                     return Err((
@@ -2449,6 +2486,29 @@ mod tests {
         sim.flash.borrow_mut().lexicon_writable = false;
         let e = push(&sim, Part::Lexicon, &[1; 100], 1, &mut |_| {}).unwrap_err();
         assert!(e.contains("not supported"), "{e}");
+    }
+
+    #[test]
+    fn the_status_says_why_there_is_no_lexicon_or_which_one_is_in_use() {
+        use steno_protocol::dict::solver_flags as f;
+        assert!(lexicon_note(0).contains("None has been pushed"));
+        let cut = lexicon_note(f::LEXICON_CUT);
+        assert!(
+            cut.contains("NO LEXICON") && cut.contains("did not finish"),
+            "{cut}"
+        );
+        let other = lexicon_note(f::LEXICON_UNREADABLE);
+        assert!(
+            other.contains("NO LEXICON") && other.contains("format"),
+            "{other}"
+        );
+        assert_eq!(lexicon_note(f::LEXICON | f::TRIE_IN_RAM), "");
+        let older = lexicon_note(f::LEXICON | f::LEXICON_OLDER | f::LEXICON_SPARE);
+        assert!(
+            older.contains("OLDER") && older.contains("bank 0"),
+            "{older}"
+        );
+        assert!(lexicon_note(f::LEXICON | f::LEXICON_SPARE | f::LEXICON_BANK1).contains("bank 1"));
     }
 
     #[test]

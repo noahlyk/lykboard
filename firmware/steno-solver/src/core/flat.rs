@@ -127,6 +127,25 @@ pub const HOT_SECTIONS: [usize; sec::COUNT] = [
     sec::NAMES,
 ];
 
+/// Whether this decoder reads the flat image that begins with `head` (its first 12 bytes at least): the magic, the
+/// flat format's version and the LYKS version it was built from, as [`Model::open_pages`] checks them first. For
+/// choosing between two images without opening either (the brain's two lexicon banks).
+pub fn header_reads(head: &[u8]) -> Result<(), FlatError> {
+    if head.len() < 12 {
+        return Err(FlatError::Truncated);
+    }
+    if &head[..4] != FLAT_MAGIC {
+        return Err(FlatError::Magic);
+    }
+    if u32_at(head, 4) != FLAT_VERSION {
+        return Err(FlatError::Version(u32_at(head, 4)));
+    }
+    if u32_at(head, 8) != VERSION {
+        return Err(FlatError::LyksVersion(u32_at(head, 8)));
+    }
+    Ok(())
+}
+
 /// Which sections of the image in `pages` to map whole within `budget` bytes of address space (64 KB pages each
 /// section's span takes), hottest first, as (offset, length) in the partition. A section that does not fit is
 /// skipped and smaller ones after it may still fit.

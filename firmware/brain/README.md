@@ -80,6 +80,15 @@ espflash write-bin 0x520000 dict.bin
 espflash write-bin 0x3000000 lexicon.bin    # 0x1000000 on the 64 MB table
 ```
 
+The lexicon partition is two banks (`steno_brain_core::partitions::Home`): half the partition each (40 MB at 0x3000000
+and 0x5800000; 24 MB at 0x1000000 and 0x2800000 on the 64 MB table), the last 4 KB of a bank its generation. `lexicon
+push` writes the bank not in use and the start opens the complete bank with the higher generation that this
+firmware's solver reads, so a push cut off leaves the old lexicon in use. `espflash write-bin` at the partition's
+start writes bank 0 and no generation: it is opened only while bank 1 holds no complete lexicon with a generation
+(`brain bootlog`: `lexicon: Some(Bank(1))`); then erase bank 1's first sector too
+(`espflash erase-region 0x5800000 0x1000`), or use `lexicon push`. An image longer than a bank goes from the
+partition's start, in place.
+
 ## Sizes (release, 2026-12-07, `size -A`)
 
 | What | Size | Limit |

@@ -3,7 +3,8 @@
 //! only then makes it live (an image: the next boot slot; the dictionary or lexicon: reopened). A write cut off
 //! half way leaves the old data in use (an image) or no data at all (the dictionary and lexicon are erased in place:
 //! their first 4 bytes, the magic, are held back and programmed last, so a cut push opens as nothing, never as a
-//! half image), and the next begin starts over.
+//! half image), and the next begin starts over. The lexicon has two banks (`crate::partitions::Home`): a push that
+//! fits one goes to the bank not in use ([`Flash::prepare`]), so a cut one leaves the old lexicon whole and in use.
 //!
 //! One job at a time, and a job never outlives what it needs: a chunk that fails (flash error, out of order)
 //! drops it, so does a begin that does not fit, an abort, a new hello from the F723 ([`Updater::reset`]) and a link
@@ -43,6 +44,20 @@ pub trait Flash {
     fn read(&self, part: Part, offset: u32, out: &mut [u8]) -> Result<(), ()>;
     /// Make a checked partition live: an image becomes the next boot slot, data is reopened.
     fn activate(&mut self, part: Part, version: u32) -> Result<(), ()>;
+    /// An update of `size` bytes of `part` begins: where it goes is decided now (the lexicon: the bank not in use
+    /// when it fits one, `crate::partitions::Home`); [`Flash::capacity`] and the offsets are of that place.
+    fn prepare(&self, _part: Part, _size: u32) {}
+    /// Whether the update of `part` in progress writes over what the brain is reading (the dictionary, a lexicon
+    /// too long for a bank): what was there is gone from its first erase on. False: the old stays whole and in
+    /// use until the new one is checked and the brain restarts into it.
+    fn in_place(&self, _part: Part) -> bool {
+        true
+    }
+    /// The written partition is checked and its magic comes next: whatever marks it the newest (a lexicon bank's
+    /// generation) is written now.
+    fn seal(&mut self, _part: Part) -> Result<(), ()> {
+        Ok(())
+    }
     /// The dictionary overlay's region (`crate::overlay`), offsets within it: its length (0: none) ...
     fn overlay_len(&self) -> u32 {
         0
@@ -144,6 +159,7 @@ impl Updater {
         if !flash.writable(part) {
             return ack::UNSUPPORTED;
         }
+        flash.prepare(part, size);
         if size > flash.capacity(part) {
             return ack::TOO_BIG;
         }
@@ -263,7 +279,7 @@ impl Updater {
         if crc.finish() != job.crc {
             return Verify::Done(ack::BAD_CRC);
         }
-        if held_magic(job.part) && !program_magic(flash, &job) {
+        if held_magic(job.part) && (flash.seal(job.part).is_err() || !program_magic(flash, &job)) {
             return Verify::Done(ack::FLASH_ERROR);
         }
         if flash.activate(job.part, job.version).is_err() {

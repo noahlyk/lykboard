@@ -350,8 +350,14 @@ async fn main(_spawner: Spawner) {
             [lexicon.0, lexicon.1, dict.0, dict.1]
         }));
     brain.io = Some(io);
+    // What the start found in the lexicon's banks (a push cut off, a format this firmware cannot read, the older
+    // lexicon in use), so the status says why there is no lexicon, or which one it is
+    probe.2 |= store.lexicon_flags();
     if have_solver {
         probe.2 |= steno_protocol::dict::solver_flags::LEXICON;
+    } else if lexicon_src.is_some() {
+        // Complete and of this format by its header, and the solver still did not open it
+        probe.2 |= steno_protocol::dict::solver_flags::LEXICON_UNREADABLE;
     }
     brain.probe = probe;
     brain.start_page = crash::page(reset_reason, last_panic.as_ref()).values;

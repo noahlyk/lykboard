@@ -6,8 +6,10 @@
 //! waits), then [`Session::on_frame`] with what came in, and a restart when [`Session::reboot_due`].
 //!
 //! - **Strokes are never dropped while an update runs.** An image update does not touch what the engine reads: strokes
-//!   are answered as ever. A lexicon update pauses the solver (the dictionary still answers), and once its first
-//!   chunk is in, until the restart: an update cut off half way leaves an erased lexicon under the mapping. A dictionary update
+//!   are answered as ever. A lexicon update pauses the solver (the dictionary still answers) while it runs. It
+//!   writes the bank not in use (`crate::partitions::Home`): cut off half way, the old lexicon is whole and the solver
+//!   reads it again. Only one too long for a bank is written in place, and then the solver stays paused from its
+//!   first chunk until the restart (an erased lexicon lies under the mapping). A dictionary update
 //!   leaves nothing to translate with: the stroke is typed as its keys, like a brain without a dictionary.
 //! - **An update never outlives its use**: a failed chunk, an abort, a new hello and a F723 that went silent
 //!   ([`LINK_SILENT_MS`]) all end it.
@@ -64,8 +66,9 @@ pub struct Session {
     commit_seq: Option<u16>,
     /// A commit went through: restart once its ack is out (since when)
     reboot_since: Option<u32>,
-    /// A lexicon update wrote (or erased) its partition: the solver stays paused until the restart opens what is
-    /// there, even when the update failed or was given up
+    /// A lexicon update wrote (or erased) the lexicon in use (in place: `Flash::in_place`): the solver stays paused
+    /// until the restart opens what is there, even when the update failed or was given up. One that goes to the
+    /// other bank pauses the solver only while it runs
     lexicon_rewritten: bool,
     /// The longest the glue's loop was held up since the start, in ms (the status's `detail`)
     longest_ms: u32,
@@ -395,7 +398,12 @@ impl Session {
                 offset,
                 data,
             } => {
-                if part == Part::Lexicon && self.updater.part() == Some(Part::Lexicon) {
+                // Written over the lexicon in use (one too long for a bank): gone from the first erase on. In
+                // the other bank, the one in use stays whole whatever becomes of the update
+                if part == Part::Lexicon
+                    && self.updater.part() == Some(Part::Lexicon)
+                    && flash.in_place(Part::Lexicon)
+                {
                     self.lexicon_rewritten = true;
                 }
                 let code = self.updater.chunk(flash, part, offset, data);

@@ -441,6 +441,16 @@ pub mod solver_flags {
     pub const TRIE_IN_RAM: u8 = 1 << 0;
     /// The solver has a lexicon.
     pub const LEXICON: u8 = 1 << 1;
+    /// No lexicon, and the partition holds the start of one without its magic: a push that did not finish.
+    pub const LEXICON_CUT: u8 = 1 << 2;
+    /// A complete lexicon is there and this firmware cannot read it (another format).
+    pub const LEXICON_UNREADABLE: u8 = 1 << 3;
+    /// The lexicon in use is the older one: the newer one, in the other bank, is one this firmware cannot read.
+    pub const LEXICON_OLDER: u8 = 1 << 4;
+    /// The other bank holds a complete lexicon too (the one before: a push writes over it, never over the one in use).
+    pub const LEXICON_SPARE: u8 = 1 << 5;
+    /// The lexicon in use is in the second bank.
+    pub const LEXICON_BANK1: u8 = 1 << 6;
 }
 
 impl SolverStats {

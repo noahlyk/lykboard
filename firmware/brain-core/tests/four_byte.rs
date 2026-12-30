@@ -407,9 +407,10 @@ fn a_lexicon_push_lands_at_its_partition_above_16_mb_on_both_tables() {
         let blocks = chip.nor.erases4.iter().filter(|e| e.1 == BLOCK).count();
         let sectors = chip.nor.erases4.iter().filter(|e| e.1 == SECTOR).count();
         assert_eq!(blocks, 1_310_000 / BLOCK as usize);
+        // ... and one more: the bank's last sector, for its generation (`partitions::Home`)
         assert_eq!(
             sectors,
-            (1_310_000 % BLOCK as usize).div_ceil(SECTOR as usize)
+            (1_310_000 % BLOCK as usize).div_ceil(SECTOR as usize) + 1
         );
         assert_eq!(chip.nor.erases4[0], (at, BLOCK));
     }
@@ -721,4 +722,258 @@ fn a_lexicon_push_given_up_half_way_keeps_the_solver_paused_until_the_restart() 
     // The first block is erased: what the solver had mapped is gone
     assert!(b.session.lexicon_rewritten());
     assert_eq!(b.reboots, 0);
+}
+
+// ---- The lexicon's two banks: a push never writes over the lexicon in use ----
+
+/// A lexicon image as the solver's flat format begins: the magic, a format word, the length at byte 56.
+fn lexicon(n: usize, seed: u32, format: u32) -> Vec<u8> {
+    let mut v = image(n, seed);
+    v[..4].copy_from_slice(b"LYKF");
+    v[4..8].copy_from_slice(&format.to_le_bytes());
+    v[56..60].copy_from_slice(&(n as u32).to_le_bytes());
+    v
+}
+
+/// The format this "firmware" reads (what `steno_solver::header_reads` is on the brain).
+fn reads(head: &[u8; 64]) -> bool {
+    head[4..8] == 3u32.to_le_bytes()
+}
+
+/// The brain restarts: the same chip, the lexicon chosen anew. What it opens, read back whole.
+fn restart(s: Store<SimNor>) -> (Store<SimNor>, Option<Vec<u8>>) {
+    let parts = Parts {
+        lexicon_open: steno_brain_core::partitions::LexiconOpen::default(),
+        lexicon_target: std::cell::Cell::default(),
+        ..s.parts.clone()
+    };
+    let mut s = Store::new(parts, s.chip.into_inner());
+    let open = s.select_lexicon(&reads);
+    let image = open.home.map(|_| {
+        let mut out = vec![0u8; open.len as usize];
+        for (i, piece) in out.chunks_mut(64).enumerate() {
+            s.read_open(Part::Lexicon, i as u32 * 64, piece).unwrap();
+        }
+        out
+    });
+    (s, image)
+}
+
+/// A push that stops after `stop` bytes: its tool killed, another update's begin, the power.
+fn cut_push(s: &mut Store<SimNor>, data: &[u8], stop: usize) {
+    let mut u = Updater::new();
+    let crc = steno_protocol::crc::crc32(data);
+    assert_eq!(
+        u.begin(s, Part::Lexicon, data.len() as u32, crc, 1),
+        ack::OK
+    );
+    let mut at = 0;
+    for c in data[..stop].chunks(224) {
+        assert_eq!(u.chunk(s, Part::Lexicon, at, c), ack::OK);
+        at += c.len() as u32;
+    }
+}
+
+#[test]
+fn a_lexicon_push_cut_off_leaves_the_lexicon_in_use_whole() {
+    use steno_protocol::dict::solver_flags as f;
+    for (table, size) in [(FLASH_128MB, 128 * MB), (FLASH_64MB, 64 * MB)] {
+        // Yesterday's lexicon, pushed by a firmware from before the banks: at the partition's start
+        let s = store(table, size);
+        let old = lexicon(400_000, 1, 3);
+        let at = s.parts.lexicon.unwrap().offset;
+        s.chip.borrow_mut().nor.raw_write(at, &old);
+        let (mut s, open) = restart(s);
+        assert_eq!(open.as_deref(), Some(&old[..]));
+        // 2026-12-30: the next push got 10 % in, and another update ended it
+        let new = lexicon(500_000, 2, 3);
+        cut_push(&mut s, &new, 50_000);
+        assert!(!s.in_place(Part::Lexicon), "it writes the other bank");
+        let (mut s, open) = restart(s);
+        assert_eq!(open.as_deref(), Some(&old[..]), "the old lexicon is gone");
+        assert_eq!(s.parts.lexicon_open.flags & f::LEXICON_CUT, 0);
+        // Cut again, further on, and again from the first byte
+        cut_push(&mut s, &new, 499_000);
+        let (mut s, open) = restart(s);
+        assert_eq!(open.as_deref(), Some(&old[..]));
+        cut_push(&mut s, &new, 0);
+        let (mut s, open) = restart(s);
+        assert_eq!(open.as_deref(), Some(&old[..]));
+        // Pushed to its end: the new one is opened, the old one stays where it was, as the spare
+        assert_eq!(push(&mut s, Part::Lexicon, &new, 2), ack::OK);
+        let (mut s, open) = restart(s);
+        assert_eq!(open.as_deref(), Some(&new[..]));
+        let flags = s.parts.lexicon_open.flags;
+        assert_eq!(
+            flags & (f::LEXICON_SPARE | f::LEXICON_BANK1),
+            f::LEXICON_SPARE | f::LEXICON_BANK1
+        );
+        // The one after goes over the spare (the first bank again), never over the one in use
+        let third = lexicon(300_000, 3, 3);
+        cut_push(&mut s, &third, 100_000);
+        let (mut s, open) = restart(s);
+        assert_eq!(open.as_deref(), Some(&new[..]));
+        assert_eq!(push(&mut s, Part::Lexicon, &third, 3), ack::OK);
+        let (s, open) = restart(s);
+        assert_eq!(open.as_deref(), Some(&third[..]));
+        assert_eq!(s.parts.lexicon_open.flags & f::LEXICON_BANK1, 0);
+        assert_eq!(s.parts.lexicon_open.generation, 2);
+    }
+}
+
+#[test]
+fn a_cut_push_with_no_lexicon_to_fall_back_on_says_so() {
+    use steno_protocol::dict::solver_flags as f;
+    // An empty partition: nothing, and nothing to say
+    let (mut s, open) = restart(store(FLASH_128MB, 128 * MB));
+    assert_eq!((open, s.parts.lexicon_open.flags), (None, 0));
+    // The first push ever, cut: the status can tell it from "never pushed"
+    cut_push(&mut s, &lexicon(400_000, 1, 3), 100_000);
+    let (s, open) = restart(s);
+    assert_eq!(open, None);
+    assert_eq!(s.parts.lexicon_open.flags, f::LEXICON_CUT);
+}
+
+#[test]
+fn a_lexicon_this_firmware_cannot_read_leaves_the_one_before_it_in_use() {
+    use steno_protocol::dict::solver_flags as f;
+    let (mut s, _) = restart(store(FLASH_128MB, 128 * MB));
+    let old = lexicon(400_000, 1, 3);
+    assert_eq!(push(&mut s, Part::Lexicon, &old, 1), ack::OK);
+    let (mut s, _) = restart(s);
+    // Packed for a newer firmware (format 4): complete and checked, and not for this solver
+    let newer = lexicon(450_000, 2, 4);
+    assert_eq!(push(&mut s, Part::Lexicon, &newer, 2), ack::OK);
+    let (mut s, open) = restart(s);
+    assert_eq!(
+        open.as_deref(),
+        Some(&old[..]),
+        "the one it reads stays in use"
+    );
+    let flags = s.parts.lexicon_open.flags;
+    assert_eq!(flags & f::LEXICON_OLDER, f::LEXICON_OLDER);
+    assert_eq!(flags & f::LEXICON_UNREADABLE, 0);
+    // The next push replaces the one it cannot read, not the one in use
+    let right = lexicon(420_000, 3, 3);
+    cut_push(&mut s, &right, 200_000);
+    let (mut s, open) = restart(s);
+    assert_eq!(open.as_deref(), Some(&old[..]));
+    assert_eq!(push(&mut s, Part::Lexicon, &right, 3), ack::OK);
+    let (s, open) = restart(s);
+    assert_eq!(open.as_deref(), Some(&right[..]));
+    assert_eq!(s.parts.lexicon_open.flags & f::LEXICON_OLDER, 0);
+    // Alone and unreadable: opened as it is (the solver's own check refuses it), and the status says why
+    let (mut s, _) = restart(store(FLASH_128MB, 128 * MB));
+    assert_eq!(push(&mut s, Part::Lexicon, &newer, 2), ack::OK);
+    let (s, open) = restart(s);
+    assert_eq!(open.as_deref(), Some(&newer[..]));
+    assert_eq!(s.parts.lexicon_open.flags, f::LEXICON_UNREADABLE);
+}
+
+#[test]
+fn a_lexicon_too_long_for_a_bank_is_written_in_place_as_before() {
+    use steno_brain_core::partitions::Home;
+    // The 64 MB table's lexicon partition is 48 MB: 24 MB banks. A small partition here: 2 MB, 1 MB banks
+    let mut parts = parts(FLASH_128MB, 128 * MB);
+    let entry = parts.lexicon.unwrap();
+    let small = Region::new(entry.offset, 2 * MB);
+    parts.table.retain(|r| *r != entry);
+    parts.table.push(small);
+    parts.lexicon = Some(small);
+    let mut chip = Chip::new(SimNor::new(128 * MB));
+    assert!(chip.check_four_byte(0x8000));
+    let (mut s, _) = restart(Store::new(parts, chip));
+    assert_eq!(s.parts.lexicon_bank_capacity(), MB - SECTOR);
+    let short = lexicon(300_000, 1, 3);
+    assert_eq!(push(&mut s, Part::Lexicon, &short, 1), ack::OK);
+    let (mut s, open) = restart(s);
+    assert_eq!(open.as_deref(), Some(&short[..]));
+    // 1.5 MB: over both banks, from the partition's start; the solver is paused for good from its first chunk
+    let long = lexicon(1_500_000, 2, 3);
+    cut_push(&mut s, &long, 0);
+    assert!(s.in_place(Part::Lexicon));
+    assert_eq!(push(&mut s, Part::Lexicon, &long, 2), ack::OK);
+    let (mut s, open) = restart(s);
+    assert_eq!(open.as_deref(), Some(&long[..]));
+    assert_eq!(s.parts.lexicon_open.home, Some(Home::Whole));
+    // A short one after it: over the long one's start first (its magic), so the long one never opens half
+    cut_push(&mut s, &short, 100_000);
+    assert!(s.in_place(Part::Lexicon));
+    let (mut s, open) = restart(s);
+    assert_eq!(open, None);
+    assert_eq!(push(&mut s, Part::Lexicon, &short, 3), ack::OK);
+    let (mut s, open) = restart(s);
+    assert_eq!(open.as_deref(), Some(&short[..]));
+    // Longer than the partition: refused before anything is erased
+    assert_eq!(
+        push(
+            &mut s,
+            Part::Lexicon,
+            &lexicon(2 * MB as usize + 1, 4, 3),
+            4
+        ),
+        ack::TOO_BIG
+    );
+    let (_, open) = restart(s);
+    assert_eq!(open.as_deref(), Some(&short[..]));
+}
+
+#[test]
+fn a_bank_never_reaches_into_the_other_or_past_the_partition() {
+    let (s, _) = restart(store(FLASH_128MB, 128 * MB));
+    let bank = s.parts.lexicon_bank_size();
+    assert_eq!(bank, 0x280_0000);
+    s.parts.aim_lexicon(1000);
+    assert_eq!(s.parts.place(Part::Lexicon, 0, 4096), Some(0x300_0000));
+    assert_eq!(
+        s.parts.place(Part::Lexicon, bank - 4096, 4096),
+        Some(0x57F_F000)
+    );
+    assert_eq!(s.parts.place(Part::Lexicon, bank - 4095, 4096), None);
+    // An image may not reach the generation's sector
+    assert_eq!(s.capacity(Part::Lexicon), bank - SECTOR);
+    // The power went between the generation and the magic: the bank is not complete, the other one is used
+    let mut s = s;
+    let old = lexicon(200_000, 1, 3);
+    assert_eq!(push(&mut s, Part::Lexicon, &old, 1), ack::OK);
+    let (mut s, _) = restart(s);
+    let new = lexicon(200_000, 2, 3);
+    cut_push(&mut s, &new, new.len());
+    s.seal(Part::Lexicon).unwrap();
+    let (s, open) = restart(s);
+    assert_eq!(open.as_deref(), Some(&old[..]));
+    // Bank 1 begins where bank 0 ends
+    s.parts.aim_lexicon(1000);
+    assert_eq!(
+        s.parts.place(Part::Lexicon, 0, 4096),
+        Some(0x300_0000 + bank)
+    );
+    assert_eq!(s.parts.place(Part::Lexicon, bank - 4095, 4096), None);
+}
+
+#[test]
+fn a_lexicon_push_given_up_half_way_into_the_other_bank_leaves_the_solver_its_lexicon() {
+    // The whole way: host reports, the F723, the link, the brain's session, the chip
+    let mut s = store(FLASH_128MB, 128 * MB);
+    let old = lexicon(200_000, 1, 3);
+    assert_eq!(push(&mut s, Part::Lexicon, &old, 1), ack::OK);
+    let mut b = Board::with(restart(s).0);
+    let data = lexicon(20_000, 12, 3);
+    let mut head = [0u8; 8];
+    head[..4].copy_from_slice(&steno_protocol::crc::crc32(&data).to_le_bytes());
+    let r = b.request(Part::Lexicon, UpdateOp::Begin, data.len() as u32, &head);
+    assert_eq!(r.status, status::OK);
+    for (i, c) in data[..5_600].chunks(UPDATE_DATA).enumerate() {
+        let r = b.request(Part::Lexicon, UpdateOp::Chunk, (i * UPDATE_DATA) as u32, c);
+        assert_eq!(r.status, status::OK);
+    }
+    let r = b.request(Part::Lexicon, UpdateOp::Abort, 0, &[]);
+    assert_eq!(r.status, status::OK);
+    for _ in 0..500 {
+        b.step();
+    }
+    assert!(!b.session.updater.busy());
+    // Nothing the solver had mapped was touched: it reads on, and the next start opens the same lexicon
+    assert!(!b.session.lexicon_rewritten());
+    assert_eq!(restart(b.store).1.as_deref(), Some(&old[..]));
 }

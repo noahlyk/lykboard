@@ -3890,7 +3890,7 @@ mod flat;
 pub(crate) mod pack;
 mod scratch;
 
-pub use flat::{FLAT_MAGIC, FLAT_VERSION, FlatError, HOT_SECTIONS, pin_plan};
+pub use flat::{FLAT_MAGIC, FLAT_VERSION, FlatError, HOT_SECTIONS, header_reads, pin_plan};
 pub use scratch::Deadline;
 pub(crate) use scratch::SlotMap;
 
