@@ -17,6 +17,14 @@
 //! in the front end. So a pass that took three periods no longer means two periods without a reading; it means two
 //! readings that went through the filter and one pass. Nothing is skipped unless the consumer is more than
 //! [`MAX_BACKLOG`] scans behind (4 ms; counted, `lost`).
+//!
+//! **The consumer gives the executor up after every pass** ([`Reader::must_wait`]). The loop did so by waiting for a
+//! slot still ahead (`health::ScanHealth::next_deadline`: "the scan task yields every time"); a consumer that takes the
+//! next scan whenever one is in the ring never does while its passes are longer than a period, and a full pass is
+//! (about 190 us). The USB task then does not run from the first pass of a key edge to the first rest pass after it,
+//! and the keyboard report it would have sent (one slot, the latest wins) is replaced by the next: a tap the keymap
+//! makes up (a mod-tap's letter: down, and up eight passes later) never reaches the host, and a modifier and its key
+//! a pass apart arrive as one report or as the later one alone (`hands/tests/rest.rs`, `timed`).
 
 use crate::clocks::{APB2_DIV, PCLK2_HZ};
 use crate::keytable::{NUM_KEYS, SCAN_STEPS};
@@ -202,12 +210,27 @@ pub struct Newest {
 #[derive(Clone, Copy, Debug)]
 pub struct Reader {
     next: u32,
+    /// A plan with a pass in it was handed out and the consumer has not waited since ([`Self::must_wait`]).
+    passed: bool,
 }
 
 impl Reader {
     /// Starts at scan `next` (the chain's count of whole scans when the consumer joins).
     pub const fn new(next: u32) -> Self {
-        Self { next }
+        Self {
+            next,
+            passed: false,
+        }
+    }
+
+    /// Before the consumer looks for scans again: true once after every plan that had a pass in it. The consumer then
+    /// waits for the timer's next word (a scan far enough or whole: at most a period away), out of the executor's run
+    /// queue, whatever is in the ring already: every other task gets a turn between two passes, as the loop gave them
+    /// one. What waited meanwhile is merged.
+    pub const fn must_wait(&mut self) -> bool {
+        let passed = self.passed;
+        self.passed = false;
+        passed
     }
 
     /// `done`: whole scans so far; `steps`: steps of scan `done` in the ring. Read together (`done` the same before
@@ -229,6 +252,7 @@ impl Reader {
         let first = self.next;
         if steps >= WAKE_STEPS {
             self.next = done.wrapping_add(1);
+            self.passed = true;
             return Plan {
                 lost,
                 first,
@@ -248,6 +272,7 @@ impl Reader {
             };
         }
         self.next = done;
+        self.passed = true;
         Plan {
             lost,
             first,

@@ -1199,6 +1199,12 @@ async fn scan_task(
         // In timer mode: wait for a scan, or for enough of one to start on. No word from the timer for 2 ms, or a
         // step that never finished: the loop takes over until the next power-up.
         let plan = if timed {
+            // After a pass the other tasks get their turn first, whatever waits in the ring (`Reader::must_wait`:
+            // without it the USB task never ran between a tap's press and its release, and the host saw neither).
+            // No word for 2 ms: the loop below finds out why.
+            if reader.must_wait() {
+                select(sampler::next_word(), Timer::after_millis(SAMPLER_SILENT_MS)).await;
+            }
             let plan = loop {
                 let (done, steps) = sampler::progress();
                 let plan = reader.plan(done, steps);

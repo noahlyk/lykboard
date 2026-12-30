@@ -10,6 +10,8 @@
 
 #![allow(clippy::pedantic, clippy::nursery)]
 
+#[path = "util/timed.rs"]
+mod timed;
 mod util;
 
 use steno_common::calib::{CalPage, Calibration, KeyCal};

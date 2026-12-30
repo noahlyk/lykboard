@@ -388,3 +388,24 @@ fn timer_arithmetic() {
     assert_eq!(slot_of(u32::MAX), RING - 1);
     assert_eq!(slot_of(u32::MAX.wrapping_add(1)), 0);
 }
+
+/// The consumer owes the other tasks a wait after every pass, and only then (`hands/tests/rest.rs`, `timed`: what
+/// happens to the keyboard reports without it).
+#[test]
+fn a_wait_is_owed_after_every_pass_and_only_then() {
+    let mut reader = Reader::new(0);
+    assert!(!reader.must_wait(), "nothing has run yet");
+    assert_eq!(reader.plan(0, 0).newest, None);
+    assert!(!reader.must_wait(), "no pass, no wait owed");
+    // a scan in flight gets the pass
+    assert!(reader.plan(0, WAKE_STEPS).newest.is_some());
+    assert!(reader.must_wait());
+    assert!(!reader.must_wait(), "owed once");
+    // so does a whole one, with others waiting or not
+    assert!(reader.plan(3, 0).newest.is_some());
+    assert!(reader.plan(5, 0).newest.is_some());
+    assert!(reader.must_wait());
+    // nothing new after it: nothing owed
+    assert_eq!(reader.plan(5, 0).newest, None);
+    assert!(!reader.must_wait());
+}

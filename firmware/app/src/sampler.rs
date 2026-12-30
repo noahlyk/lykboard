@@ -359,6 +359,30 @@ pub async fn wait() {
     WAKE.wait().await;
 }
 
+/// After a pass (`steno_common::sampler::Reader::must_wait`): the handler's next word, and never back before the
+/// executor has had the task out of its run queue. A word that came during the pass is dropped (the consumer reads
+/// the counters, not the words), and one that comes between that and the first poll only moves the wait to the word
+/// after it (two a period): the task is woken by the interrupt, so every task that is ready is polled before it.
+/// Not `yield_now`: the run queue is a stack, and a task that wakes itself is polled before the USB task it has
+/// just woken with a report.
+pub async fn next_word() {
+    use core::future::Future;
+    use core::task::Poll;
+    WAKE.reset();
+    let mut left = false;
+    core::future::poll_fn(|cx| {
+        let word = core::pin::pin!(WAKE.wait()).poll(cx).is_ready();
+        if word && left {
+            return Poll::Ready(());
+        }
+        // taken before the task ever left: wait on (this registers the waker; words are microseconds apart)
+        while word && core::pin::pin!(WAKE.wait()).poll(cx).is_ready() {}
+        left = true;
+        Poll::Pending
+    })
+    .await;
+}
+
 /// The cycle counter at scan `seq`'s first interrupt.
 pub fn started(seq: u32) -> u32 {
     STARTS[slot_of(seq)].load(Relaxed)
