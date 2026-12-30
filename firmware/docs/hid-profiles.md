@@ -103,8 +103,8 @@ All SOCD pairs off (the gaming keymap does SOCD itself, `socd:` actions). These 
 | 0x45 | SetSocd | `[1] slot, [2] pair, [3] key A, [4] key B, [5] mode, [6..7] hysteresis` | ack |
 | 0x46 | SaveProfile | `[1] slot` | ack (after the flash write: one 16 KB erase, the board stalls a few hundred ms, not measured) |
 | 0x47 | LoadDefaults | `[1] slot` | ack |
-| 0x48 | GetExtras | `[1] slot` | `[2] slot, [3] WASD mode (0 digital, 1 analog), [4..7] W A S D key indices, [8..9] tap length in scans, [10] bind count (12)` |
-| 0x49 | SetExtras | `[1] slot, [2] mode, [3..6] W A S D keys, [7..8] tap length` | ack |
+| 0x48 | GetExtras | `[1] slot` | `[2] slot, [3] WASD mode (0 digital, 1 analog), [4..7] W A S D key indices, [8..9] tap length in scans, [10] bind count (12), [11] WASD map (`extras::WasdMap`)` |
+| 0x49 | SetExtras | `[1] slot, [2] mode, [3..6] W A S D keys, [7..8] tap length, [9] WASD map (0 = stick)` | ack |
 | 0x4A | GetBind | `[1] slot, [2] index (0..11)` | `[2] slot, [3] index, [4] key, [5..6] depth, [7] usage, [8] flags` |
 | 0x4B | SetBind | `[1] slot, [2] index, [3] key, [4..5] depth, [6] usage, [7] flags` | ack |
 | 0x4C | ToggleWasd | none | ack, detail = the new mode of the active slot |
@@ -266,7 +266,8 @@ Written and tested on the host (`common/tests/extras.rs`, `common/src/extras.rs`
 
 ### Analog WASD
 
-The board always shows three more things to the host: a **gamepad** (USB interface 4, 10-byte reports, X/Y = left stick)
+The board always shows three more things to the host: a **gamepad** (USB interface 4, 14-byte reports: 16 buttons,
+X/Y = left stick, Rx/Ry = right stick, then Z = left trigger and Rz = right trigger, 0..32767; 10 bytes before 2026-12-30)
 and the **depth stream** (interface 5, below); interfaces 0 to 3 are unchanged. Each slot has a WASD mode:
 
 - `digital` (default in every slot): W A S D are ordinary keys; the pad stays at zero.
@@ -275,6 +276,16 @@ and the **depth stream** (interface 5, below); interfaces 0 to 3 are unchanged. 
   circle, so W + D at full depth is 0.71 / 0.71, not a corner. Opposite keys subtract, so SOCD has nothing to decide in
   this mode (the SOCD pairs of the slot are not used for the stick).
 - Which four keys: `SetExtras` (default: the QWERTY W A S D). Any four different keys work, e.g. the arrows.
+- Where they go (analog): the slot's **WASD map** (`extras::WasdMap`), 2 bits a key (W bits 0-1, A 2-3, S 4-5, D 6-7):
+  0 its own stick direction, 1 right trigger, 2 left trigger, 3 nothing. Presets `stick` (0x00) and `racing` (0x21:
+  W right trigger, S left trigger, A/D the stick's X). Two keys on one trigger give the deeper; a trigger is the depth on
+  the same line as the stick (`gamepad::trigger`). Wire: `SetExtras` byte 9, the `GetExtras` answer's byte 11 (0 from
+  a tool or a board before the map: `stick`). Page: byte 7 of the slot's extras (reserved and 0 before, so no page
+  version change; a firmware from before the map refuses a page with a non-`stick` map and boots the defaults).
+- How hosts see the triggers: Linux `hid-generic` makes Z/Rz `ABS_Z`/`ABS_RZ`; SDL's automatic mapping of an unknown
+  pad (`BTN_SOUTH` present from the Game Pad buttons, `ABS_RX`/`ABS_RY` taken as the right stick) takes `ABS_Z`/`ABS_RZ`
+  as `lefttrigger`/`righttrigger` (SDL2 `LINUX_JoystickGetGamepadMapping`); Steam and Proton use SDL. Windows
+  DirectInput: Z axis and Z rotation; no automatic SDL mapping there (Steam asks for a one-time setup).
 - **Switching**: `Fn + G` (a latched Fn-layer action, it fires at key-down and types nothing), or `ToggleWasd` over HID,
   flips the mode of the active slot in RAM; `profile save` keeps it. The change is applied between scans. Going analog
   drops the key output at once; going digital keeps a key that is still held silent until it is released, so the switch

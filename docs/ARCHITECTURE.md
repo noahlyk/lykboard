@@ -64,7 +64,7 @@ mux select (BSRR) → 1 µs settle → ADC1/2/3 scan + DMA → frontend: filter,
 | Per-key modes normal / stream / raw (raw falls back on heartbeat loss) | `modes.rs` | exists, host-tested only |
 | Recovery combo R2C1 + R2C13 at plug-in: profiles and keymaps to defaults | `recovery.rs` | exists, host-tested only |
 | Mouse layer on held Tab: H J K L pointer, Y U I O wheel/pan, F D S buttons, A G back/forward, depth sets speed | `mouse.rs` | exists |
-| Analog WASD → gamepad left stick (Fn+G) | `extras.rs`, `gamepad.rs` | exists |
+| Analog WASD → gamepad left stick or triggers, per-slot map (Fn+G) | `extras.rs`, `gamepad.rs` | exists |
 | Depth binds (down / up / held, multi-point, mute) | `extras.rs` | exists |
 | Rest-drift tracking (about 5 s slow, 0.15 s fast, limited to span/8) | `frontend.rs` | exists |
 | Depth stream (all 76 depths per frame, up to 8 kHz; activity filter with deadband, 100 ms heartbeat, us timestamps) | `stream.rs` | exists (filter host-tested only) |

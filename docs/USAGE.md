@@ -317,11 +317,42 @@ With keymux, which turns game mode on while a game window is in front:
 
 ## Analog WASD
 
-W A S D become a gamepad left stick and send no letters. Fn+G toggles it on the active slot (RAM).
+W A S D become a gamepad and send no letters; how deep a key is pressed is how far the axis goes. Fn+G toggles it on
+the active slot (RAM). The pad has two sticks and two analog triggers, like an Xbox pad; the slot's **map** says where
+each key goes:
+
+| map | W | A | S | D | for |
+|---|---|---|---|---|---|
+| `stick` (default) | left stick up | left stick left | left stick down | left stick right | games that walk with the left stick |
+| `racing` | right trigger (throttle) | left stick left | left trigger (brake / reverse) | left stick right | driving games, **Rocket League** |
+| your own | `--map W=RT,S=LT,A=LX-,D=LX+`: each key its own stick direction (`LY-` `LX-` `LY+` `LX+`), `RT`, `LT` or `none`; keys not listed stay on the stick | | | | |
 
 ```
-calib wasd set gaming analog && calib profile save gaming
+calib wasd set gaming analog --map racing && calib profile save gaming
+calib wasd get gaming            # mode, keys, map: "map racing (W=RT A=LX- S=LT D=LX+)"
 ```
+
+**Rocket League:** use `racing`. On a controller the game drives with the triggers (RT throttle, LT brake and
+reverse); the left stick's up and down only pitch the car in the air. With `stick`, A and D steer but W and S do
+nothing on the ground. `racing` leaves the stick's up/down empty (no air pitch from W/S). Linux: Steam and Proton see
+the board as a gamepad with the triggers in place (SDL maps it by itself); Windows: Steam Input with "Generic Gamepad
+Configuration Support" on, then map the pad once in Steam's controller setup (Rocket League does not read a plain
+DirectInput pad itself).
+
+**Test the pad** (board in analog mode):
+
+- Browser: https://gamepad-tester.com (or https://hardwaretester.com/gamepad), press a key. Axes 0/1 are the left
+  stick (A/D on 0, W/S on 1 with `stick`). With `racing` W and S are two more axes (on Linux usually axis 5 = right
+  trigger, axis 2 = left trigger); a trigger at rest reads -1 there and 1 fully pressed, not 0.
+- Linux: `evtest` (pick "lykboard ... gamepad" from the list; may need `sudo` or the `input` group). `ABS_X`/`ABS_Y`
+  = left stick (-32767 ... 32767), `ABS_Z` = left trigger, `ABS_RZ` = right trigger (0 ... 32767). Or
+  `jstest-gtk`, or Steam > Settings > Controller > the pad's "Test Device Inputs".
+- Windows: `joy.cpl` (Game Controllers > Properties): X/Y axis = left stick, Z axis = left trigger, Z rotation =
+  right trigger.
+- Nothing moves at all: the slot is digital (`calib wasd get <slot>`, Fn+G) or another slot is active.
+
+The keys keep rapid trigger and SOCD for typing; in analog mode they send no keyboard output, so neither changes the
+pad (W and S both held is throttle and brake at once: the game decides). The BIOS / boot keyboard path is unchanged.
 
 ## Steno
 

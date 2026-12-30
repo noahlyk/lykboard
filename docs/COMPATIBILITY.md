@@ -36,7 +36,8 @@ port:
 | 7 | HID | Plover HID | 16 | 1 |
 
 All seven report descriptors read live match `common/src/hid.rs`, `gamepad.rs`, `stream.rs`, `mouse.rs`,
-`plover.rs` byte for byte (the same bytes `tests/winusb.rs` asserts).
+`plover.rs` byte for byte (the same bytes `tests/winusb.rs` asserts). Since 2026-12-30 the gamepad's descriptor has two
+triggers (Z, Rz) after the sticks and a 14-byte report; that one has not been read live yet.
 
 ## Findings
 
