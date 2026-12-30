@@ -107,7 +107,7 @@ All SOCD pairs off (the gaming keymap does SOCD itself, `socd:` actions). These 
 | 0x49 | SetExtras | `[1] slot, [2] mode, [3..6] W A S D keys, [7..8] tap length, [9] WASD map (0 = stick)` | ack |
 | 0x4A | GetBind | `[1] slot, [2] index (0..11)` | `[2] slot, [3] index, [4] key, [5..6] depth, [7] usage, [8] flags` |
 | 0x4B | SetBind | `[1] slot, [2] index, [3] key, [4..5] depth, [6] usage, [7] flags` | ack |
-| 0x4C | ToggleWasd | none | the active slot's WASD one Fn+G step on (digital -> analog -> rocket -> digital); ack, detail = the new state (0 digital, 1 analog, 2 rocket: `extras::WasdState`) |
+| 0x4C | ToggleWasd | none | the gaming slot's WASD one Fn+G step on, from any active slot (digital -> analog -> rocket -> digital); ack, detail = the new state (0 digital, 1 analog, 2 rocket: `extras::WasdState`) |
 | 0x4D | GetStroke | `[1] slot` | `[2] slot, [3..18] the 16 parameter bytes` (below) |
 | 0x4E | SetStroke | `[1] slot, [2..17] the 16 parameter bytes, [18] 1 = forget what was learned` | ack (the reach is never touched; RAM only) |
 | 0x4F | GetReach | `[1] slot, [2] first key` | `[2] slot, [3] first, [4] count (up to 40), [5..44] reach in percent of travel` |
@@ -268,7 +268,9 @@ Written and tested on the host (`common/tests/extras.rs`, `common/src/extras.rs`
 
 The board always shows three more things to the host: a **gamepad** (USB interface 4, 14-byte reports: 16 buttons,
 X/Y = left stick, Rx/Ry = right stick, then Z = left trigger and Rz = right trigger, 0..32767; 10 bytes before 2026-12-30)
-and the **depth stream** (interface 5, below); interfaces 0 to 3 are unchanged. Each slot has a WASD mode:
+and the **depth stream** (interface 5, below); interfaces 0 to 3 are unchanged. Each slot stores a WASD mode, but **only the gaming slot's runs**
+(`profile::GAMING_SLOT`, `Engine::wasd_runs`): while typing, steno or raw is active the engine compiles digital, so W A S D
+type whatever their slot has stored (kept for the page and the host; `calib wasd get` warns):
 
 - `digital` (default in every slot): W A S D are ordinary keys; the pad stays at zero.
 - `analog`: the four keys send **no keyboard usage**; the scaled depth of each (after the dead zones, 0..1000) becomes the
@@ -288,10 +290,10 @@ and the **depth stream** (interface 5, below); interfaces 0 to 3 are unchanged. 
   as `lefttrigger`/`righttrigger` (SDL2 `LINUX_JoystickGetGamepadMapping`); Steam and Proton use SDL. Windows
   DirectInput: Z axis and Z rotation; no automatic SDL mapping there (Steam asks for a one-time setup).
 - **Switching**: `Fn + G` (a latched Fn-layer action, it fires at key-down and types nothing), or `ToggleWasd` over HID,
-  steps the active slot in RAM: digital -> analog (the slot's map) -> Rocket League (analog, map `rocket`) -> digital; `profile save` keeps it. The change is applied between scans. Going analog
+  steps the gaming slot in RAM from any active slot: digital -> analog (the slot's map) -> Rocket League (analog, map `rocket`) -> digital; `profile save` keeps it. The change is applied between scans. Going analog
   drops the key output at once; going digital keeps a key that is still held silent until it is released, so the switch
-  itself never types a stray press. Changing profile changes the mode with it (a stick held at the moment of the switch
-  returns to neutral). The board has no LEDs: `lykboard-calib wasd get <slot>` or the stream's `analog` flag shows the mode.
+  itself never types a stray press. Switching into or out of gaming turns the gamepad on or off with it (a stick held at
+  the moment of the switch returns to neutral). The board has no LEDs: `lykboard-calib wasd get <slot>` or the stream's `analog` flag shows the mode.
 
 ### Depth binds
 
@@ -496,7 +498,7 @@ report the old decoder does not know is tried here. Slots 0-3, layers 0-5 (base,
 | 0x6C | KeymapDefaults | `[1]` slot | ack (RAM only) |
 | 0x6D | Dry | `[1]` 0 off, 1 on (refused for 5 s after the escape gesture), 2 only ask, 3 beat (keeps it on, never turns it on), 4 on after the user typed (ends the refusal); other values `BadArgument` | ack, detail bit 0 dry is on afterwards, bit 1 it was left by the escape gesture |
 | 0x6E | GameMode | `[1]` 0 off, 1 on, 2 only ask; other values `BadArgument` | ack, detail = the game mode flag afterwards. Never picks a profile: in steno and raw only the flag changes (also under an on-board override); typing and gaming are one profile with the flag off / on, so there the board moves between them, override unchanged. Older firmware answers `UnknownCommand` |
-| 0x6F | HostWasd | `[1]` 0 clear, 1 set, 2 only ask; a set: `[2]` slot, `[3]` WASD mode (0 digital, 1 analog), `[4]` WASD map (`GetExtras`' byte 11 encoding); bad slot `BadSlot`, other values `BadArgument` | `[2]` 1 while one is set, `[3]` its slot, `[4]` mode, `[5]` map. keymux's WASD for the game in front: while that slot is active its WASD keys run with this mode and map instead of the slot's own, switching like Fn+G (keys handed over silent). RAM only and never part of the slot: `GetExtras` and `SaveProfile` see the slot's own. A set counts as a heartbeat; it ends on a clear, 3 s without a heartbeat (`modes::HEARTBEAT_TIMEOUT_MS`), Fn+G on that slot (which flips from the host's mode), the recovery combo or a restart. Older firmware answers `UnknownCommand` |
+| 0x6F | HostWasd | `[1]` 0 clear, 1 set, 2 only ask; a set: `[2]` slot, `[3]` WASD mode (0 digital, 1 analog), `[4]` WASD map (`GetExtras`' byte 11 encoding); bad slot `BadSlot`, other values `BadArgument` | `[2]` 1 while one is set, `[3]` its slot, `[4]` mode, `[5]` map. keymux's WASD for the game in front: while that slot is active its WASD keys run with this mode and map instead of the slot's own (only the gaming slot's WASD runs, so a set on another slot is kept and answered but changes nothing), switching like Fn+G (keys handed over silent). RAM only and never part of the slot: `GetExtras` and `SaveProfile` see the slot's own. A set counts as a heartbeat; it ends on a clear, 3 s without a heartbeat (`modes::HEARTBEAT_TIMEOUT_MS`), Fn+G on that slot (which flips from the host's mode), the recovery combo or a restart. Older firmware answers `UnknownCommand` |
 
 Everything is RAM only until `SaveProfile`. A keymap edit applies to keys pressed afterwards (held keys keep what
 they latched).

@@ -167,7 +167,7 @@ Keys not listed do what they do without Fn. A key keeps the action it had when i
 | [ ] | Zoom out, in |
 | A S D F | Super, Alt, Ctrl, Shift (plain modifiers) |
 | ; | right Super |
-| G | the WASD mode of the active profile, one step a press: off (digital) -> analog stick -> Rocket League -> off (G dim white while off, gold on the stick, purple in Rocket League mode) |
+| G | the gaming profile's WASD mode, from any profile, one step a press: off (digital) -> analog stick -> Rocket League -> off (G dim white while off, gold on the stick, purple in Rocket League mode). It runs only in gaming: in typing, steno and raw W A S D always type |
 | H J K L | Left, Down, Up, Right |
 | \ | Lock screen |
 | Z X C V | Mail, Files, Calculator, Task manager |
@@ -317,8 +317,9 @@ With keymux, which turns game mode on while a game window is in front:
 
 ## Analog WASD
 
-W A S D become a gamepad and send no letters; how deep a key is pressed is how far the axis goes. Fn+G steps the
-active slot through off, analog and Rocket League mode (below; RAM). The pad has two sticks and two analog triggers, like an Xbox pad; the slot's **map** says where
+W A S D become a gamepad and send no letters; how deep a key is pressed is how far the axis goes. **Only in the gaming
+profile**: Fn+G steps the gaming profile through off, analog and Rocket League mode (below; RAM) from whichever profile
+you are in, and the gamepad takes over W A S D only while gaming is the profile the keys use. The pad has two sticks and two analog triggers, like an Xbox pad; the slot's **map** says where
 each key goes:
 
 | map | W | A | S | D | for |
@@ -333,19 +334,27 @@ calib wasd set gaming analog --map racing && calib profile save gaming
 calib wasd get gaming            # mode, keys, map: "map racing (W=RT A=LX- S=LT D=LX+)"
 ```
 
-- **Per profile.** Each profile (gaming, typing, steno, raw) has its own setting; it follows the active profile.
-- **Fn+G** steps the active profile through **off -> analog -> Rocket League -> off**, one step a press, at once (no
-  counting, no waiting), in RAM: a replug or power cycle brings back what is saved. `calib wasd toggle` is one step.
-- **To make it stick**, save that profile: `calib profile save gaming` (or `calib wasd set gaming analog && calib
-  profile save gaming` without switching to it).
+- **Gaming only.** The gamepad runs while the gaming profile is active: the game mode key (Fn+top-left), keymux's game
+  mode (a game window in front, its game mode flag). In typing, steno (also with the game mode on in the background)
+  and raw, W A S D always type. Another profile's stored mode (`calib wasd set typing analog`, an older save) is kept
+  but never runs; `calib wasd get <profile>` warns about it (`"runs":false` with `--json`).
+- **Fn+G** steps the gaming profile through **off -> analog -> Rocket League -> off** from any profile, one step a
+  press, at once (no counting, no waiting), in RAM: a replug or power cycle brings back what is saved. `calib wasd
+  toggle` is one step (`gaming WASD is now analog`).
+- **To make it stick**, save the gaming profile: `calib profile save gaming` (or `calib wasd set gaming analog && calib
+  profile save gaming`), from any profile.
 - **How you see it:**
-  - on: the keys on the pad steady gold (`ffc800`; all four with `stick` and `racing`) in every look, also held Fn
-    and in the depth view at rest; off (WASD digital): nothing extra. Rocket League mode: A and D purple instead.
-  - held Fn: G bright gold when on (purple in Rocket League mode), dim white when off.
+  - in gaming, on: the keys on the pad steady gold (`ffc800`; all four with `stick` and `racing`) in every look, also
+    held Fn and in the depth view at rest; off (WASD digital): nothing extra. Rocket League mode: A and D purple
+    instead. In typing, steno and raw the keys never show it, until you hold Fn.
+  - held Fn, in any profile: G bright gold when gaming's is on (purple in Rocket League mode), dim white when off, and
+    the keys on the pad in the mode's colour (gold W A S D, or purple A D): a preview of what gaming will do.
   - each Fn+G: to analog the four keys pulse gold twice, to Rocket League A and D pulse purple twice, to off one
-    white flash, under 0.4 s.
-  - `calib heartbeat` says `analog WASD on` / `off` for the active profile (`"analog_wasd"` with `--json`);
-    `calib wasd get <profile>` for any profile; the WebHID page's settings list it for the active profile.
+    white flash, under 0.4 s; on the Fn layer in any profile (Fn held), and in gaming also without Fn (`wasd toggle`).
+  - `calib heartbeat` says gaming's `analog WASD on` / `off`, and in another profile `W A S D type (the gaming
+    profile's analog WASD on ..., in gaming only)` (`"analog_wasd"` is whether the keys are the pad now,
+    `"wasd_mode"` gaming's mode, with `--json`); `calib wasd get <profile>` for any profile; the WebHID page lists
+    the gaming profile's.
 - The LEDs off, the low-power profile or an unconfigured USB show nothing, as for every indicator.
 
 ### Stick SOCD (fast switch)
@@ -393,7 +402,8 @@ Rocket League reads the keyboard and a controller at the same time, so the board
 pressed is how hard you steer). That is the map `rocket` in analog mode.
 
 - **On:** **Fn+G** steps off -> analog -> **Rocket League** -> off: from off, press it twice (Fn held, G G); from the
-  plain analog stick, once. Each press acts at once. Only the active profile changes, in RAM.
+  plain analog stick, once. Each press acts at once, from any profile. Only the gaming profile changes, in RAM, and
+  it steers only while gaming is active.
 - **Off:** the next **Fn+G** goes to plain digital WASD and puts back the map the profile had before (`stick` if it was
   saved in rocket mode); the press after that is analog with that map, as always.
 - **Keep it:** `calib profile save gaming` (or set it from the host: `calib wasd set gaming rocket`).
@@ -423,7 +433,8 @@ DirectInput pad itself).
   `jstest-gtk`, or Steam > Settings > Controller > the pad's "Test Device Inputs".
 - Windows: `joy.cpl` (Game Controllers > Properties): X/Y axis = left stick, Z axis = left trigger, Z rotation =
   right trigger.
-- Nothing moves at all: the slot is digital (`calib wasd get <slot>`, Fn+G) or another slot is active.
+- Nothing moves at all: gaming is digital (`calib wasd get gaming`, Fn+G) or another profile is active (only the
+  gaming profile drives the pad: Fn+top-left, or keymux's game mode).
 
 The keys keep rapid trigger and SOCD for typing; in analog mode the keys on the pad send no keyboard output. On the stick
 rapid trigger and the SOCD rule pick which way each axis points ([Stick SOCD](#stick-socd-fast-switch)); the triggers
@@ -444,7 +455,8 @@ game_mode: ( apps: { "steam_app_252950": (board_wasd: Rocket) } ),   // Rocket L
   keymux's heartbeat stopping (a crash, an unplug, the PC asleep) and on a restart; keymux sets it again when the
   board reconnects. **Fn+G** ends it too, for that time in front, and steps on from what the keys did (keymux's
   Rocket League: to off; keymux's plain stick: to Rocket League, the profile's own in RAM).
-- The keys show it as they show the profile's own (A and D purple for `Rocket`, gold W A S D for the plain pad);
+- The keys show it as they show the profile's own (A and D purple for `Rocket`, gold W A S D for the plain pad, in
+  gaming or with Fn held); keymux's WASD for another profile is kept and answered but does nothing;
   `calib heartbeat` adds `(keymux's for the game in front, RAM only)` (`"host_wasd":true` with `--json`);
   `keymux board` says `game WASD: ...`.
 

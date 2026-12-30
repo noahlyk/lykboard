@@ -91,7 +91,7 @@ is a keymux field, below).
   (`400`, 0-1000; older files). Both mean the same: `1.40` = `400`. A dump writes thousandths (exact) with the same
   values in mm in a comment at the end of each key's line (`// mm: 1.40 1.26 ...`, in field order);
   `reach` is a percent of travel (30-100).
-- SOCD `mode`: `Off`, `Neutral`, `LastInputWins`, `FirstInputWins`, `DepthWins`. WASD `mode`: `Digital`, `Analog`. WASD `map` (optional, `"stick"` when left out): `"stick"`, `"racing"`, `"rocket"` (Rocket League mode with `Analog`: A/D on the stick, W/S type) or `"W=RT,A=LX-,S=LT,D=LX+"` (each key its own stick direction, `RT`, `LT` or `none`: not on the pad, the key types).
+- SOCD `mode`: `Off`, `Neutral`, `LastInputWins`, `FirstInputWins`, `DepthWins`. WASD `mode`: `Digital`, `Analog` (only the gaming slot's runs; another slot's is applied and kept but its W A S D type). WASD `map` (optional, `"stick"` when left out): `"stick"`, `"racing"`, `"rocket"` (Rocket League mode with `Analog`: A/D on the stick, W/S type) or `"W=RT,A=LX-,S=LT,D=LX+"` (each key its own stick direction, `RT`, `LT` or `none`: not on the pad, the key types).
   Bind `when`: `Down`, `Up`, `Held`. Key mode: `Normal`, `Stream`, `Raw`. LED `mode`: `Solid`, `Reactive`, `Breathe`,
   `Dark`; `sync`: `Gapped`, `Free`; `base_curve` / `effect_curve`: `"AT:LEVEL"` in percent (`../docs/leds.md` "Brightness curves"); `brightness` 24-192 and `cap_ma` at most 120 (a file with more, up to 255 / 250, or a brightness under 24, still applies: the values are clamped; off is `enabled: false`); colours are `"rrggbb"`.
 
