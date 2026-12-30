@@ -1289,6 +1289,14 @@ impl<'a> Brain<'a> {
         self.prompt.as_ref().map(|p| (p.kind(), p.stage()))
     }
 
+    /// The board's own window takes typed text: the lookup's word, the add window's translation. The F723 makes the
+    /// steno keys plain QWERTY keys meanwhile (`link::flags::TEXT_ENTRY`) and keeps Esc and Enter for it.
+    pub fn text_entry(&self) -> bool {
+        self.prompt
+            .as_ref()
+            .is_some_and(|p| p.stage() == Stage::Text)
+    }
+
     /// The entry the add window finished, once: written with [`Self::board_put`].
     pub const fn take_save(&mut self) -> Option<(Vec<u32>, String)> {
         self.save.take()
@@ -1299,8 +1307,16 @@ impl<'a> Brain<'a> {
         Self::queue_ops(link, 0, alloc::vec![OutputOp::Text("add failed ".into())]);
     }
 
-    /// Typed by hand while a prompt is up: whether the prompt took it.
+    /// Typed by hand while a prompt is up: whether the prompt took it. Enter the board kept (`keys::CONFIRM`) is
+    /// always taken: it never reached the screen.
     fn prompt_key(&mut self, link: &mut BrainLink, c: char) -> bool {
+        if c == keys::CONFIRM {
+            if let Some(mut p) = self.prompt.take() {
+                let next = p.enter();
+                let _ = self.prompt_next(link, 0, p, next);
+            }
+            return true;
+        }
         let Some(p) = &mut self.prompt else {
             return false;
         };
@@ -1400,7 +1416,13 @@ impl<'a> Brain<'a> {
             self.prompt = Some(p);
             return Prompted::Cut;
         };
-        let ops = match p.stroke(bits, struck) {
+        let next = p.stroke(bits, struck);
+        self.prompt_next(link, seq, p, next)
+    }
+
+    /// What the prompt `p` does next (`next`, for frame `seq`): it stays up, closes, saves or searches.
+    fn prompt_next(&mut self, link: &mut BrainLink, seq: u16, p: Prompt, next: Next) -> Prompted {
+        let ops = match next {
             Next::Again(ops) => return Prompted::Usual(ops),
             Next::Stay(ops) => {
                 self.prompt = Some(p);

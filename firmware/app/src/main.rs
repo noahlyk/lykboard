@@ -1642,7 +1642,9 @@ fn full_stages(
         let Shared {
             kb, profiles, refs, ..
         } = &mut *s;
-        // The layers the steno capture sits under, as they are this scan: a switch and the time first
+        // The layers the steno capture sits under, as they are this scan: a switch and the time first. A window that
+        // takes typed text has the steno profile's keys go through the typing profile's keymap
+        profiles.set_text_keys(steno::text_keys());
         profiles.sync_keyboard(kb);
         let map = profiles.keymap_for(boot);
         kb.tick(map, ms);

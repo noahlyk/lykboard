@@ -143,6 +143,9 @@ pub fn before_scan(
         pace_strokes(s);
         // keymux's overlay asks for the steno keys as they change: Plover HID mirrors them
         s.keys.set_keys_mirror(s.tagteam.keys_mirror(ms));
+        // A lookup or add window takes typed text (keymux's, or the brain's own): the steno keys are plain keys
+        s.keys
+            .set_text_entry(s.tagteam.text_entry(ms), s.link.brain_text_entry(ms));
         Before {
             brain: s.link.takes_strokes(ms) || s.link.diverting(),
             leave: s.tagteam.leave_pending(),
@@ -193,6 +196,12 @@ pub fn filter(
         }
         scan
     })
+}
+
+/// A lookup or add window takes typed text (`ScanKeys::text_mode`): the steno profile's keys go through the typing
+/// profile's keymap (`ProfileService::set_text_keys`).
+pub fn text_keys() -> bool {
+    STENO.lock(|s| s.borrow().keys.text_mode())
 }
 
 /// The keys of the stroke being held (`ScanKeys::in_stroke`): the Fn + thumb gestures leave them alone.
@@ -295,10 +304,14 @@ fn leds() -> Option<u8> {
 }
 
 /// What this scan sends the PC from the keys themselves (before the typer's text), for the brain's record of what
-/// was typed by hand. `gaming`: the gaming profile, whose keys are not text (keymux's game mode).
+/// was typed by hand. `gaming`: the gaming profile, whose keys are not text (keymux's game mode). Neither are keys
+/// typed into keymux's lookup or add window (`ScanKeys::typing_elsewhere`): they never reach the screen.
 pub fn observe(report: &NkroReport, buttons: u8, gaming: bool, ms: u32) {
     STENO.lock(|s| {
-        let Steno { link, typist, .. } = &mut **s.borrow_mut();
+        let Steno {
+            link, typist, keys, ..
+        } = &mut **s.borrow_mut();
+        let gaming = gaming || keys.typing_elsewhere();
         let caps = leds().map(|l| l & LED_CAPS != 0);
         let report = if gaming {
             NkroReport::default()

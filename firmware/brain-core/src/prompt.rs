@@ -11,6 +11,11 @@
 //! shortest first) and the next stroke erases it (`*`, the confirm or the lookup stroke only erase it; any other
 //! stroke then does what it always does).
 //!
+//! **Typed by hand**: while the word (or the translation) is being written the F723 makes the steno keys plain QWERTY
+//! keys (`link::flags::TEXT_ENTRY`): what they type reaches the prompt as hand typing ([`Prompt::by_hand`]), Enter
+//! confirms ([`Prompt::enter`]; the board keeps the key) and Esc cancels; the keys are steno again once the prompt
+//! has moved on.
+//!
 //! **Cancel**: Escape erases and ends it. A focus change or click ends it without erasing (the caret is elsewhere).
 //!
 //! This module holds what is on screen and the state machine; [`crate::steno::Brain`] translates the strokes and
@@ -230,6 +235,16 @@ impl Prompt {
             }
         }
         Next::Stay(self.draw())
+    }
+
+    /// Enter on the board while the text is typed by hand (the board kept the key, `link::keys::CONFIRM`): it confirms
+    /// as a new line does. Anywhere else it does nothing.
+    pub fn enter(&mut self) -> Next {
+        if self.stage == Stage::Text {
+            self.confirm()
+        } else {
+            Next::Stay(Vec::new())
+        }
     }
 
     fn confirm(&mut self) -> Next {

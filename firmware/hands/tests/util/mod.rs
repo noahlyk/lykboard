@@ -170,6 +170,7 @@ impl Board {
             .slot(STENO)
             .map_or(steno_common::plover::Mode::Off, |p| p.stroke.plover);
         self.keys.set_quiet(self.svc.dry.quiet(self.ms));
+        self.svc.set_text_keys(self.keys.text_mode());
         self.svc.sync_keyboard(&mut self.kb);
         let boot = self.boot_protocol;
         self.kb.tick(self.svc.keymap_for(boot), self.ms);

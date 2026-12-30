@@ -35,6 +35,8 @@ the board answers with its own. A job runs only when both sides set its bit.
 | 13 | `HOST_KEYS` | the firmware drives a brain: keymux tells it when its history forgets or distrusts what is on screen (`0x90`, below) |
 | 14 | `HOST_LEVELS` | always: keymux sends the PC's volume, microphone and display brightness for the knob meters (`0x91`, below) |
 | 15 | `STROKE_CAPTURE` | the firmware drives a brain: keymux takes the strokes while its lookup or add window is open (`0x92`, below) |
+| 16 | `SOLVER_RACE` | the brain races keymux on solver questions (`0x82`) |
+| 17 | `TEXT_ENTRY` | the firmware drives a brain: while keymux's window takes typed text the steno keys are plain keys (`0x92` `[1] = 2`, below) |
 
 **The caps are not fixed for a connection.** `STENO_ON_BOARD`, `DICT_OVERLAY` and `SOLVER_OFFLOAD` follow the brain,
 which is up seconds after the board and can reset on its own. keymux sends the hello again every second while
@@ -377,13 +379,29 @@ they send into the window (taken and released only with every key up) and (b) ha
 
 | code | name | host to board | answer |
 |---|---|---|---|
-| 0x92 | Capture | `[1]` 1 strokes to keymux, 0 to the brain | `[1]` status |
+| 0x92 | Capture | `[1]` 1 strokes to keymux, 2 plain keys (`TEXT_ENTRY`), 0 to the brain | `[1]` status |
 
 With `[1] = 1` every stroke is a `0x8E` and the board types nothing for it; keymux translates it, into the window's
 outline or into its query or text field. The board's Esc (which the board types nothing for) is then a `0x8E` with
 stroke bits 0. Capture ends with `[1] = 0`, a hello without the bit, or keymux gone (3 s).
 
+With `[1] = 2` (both sides have `TEXT_ENTRY`; refused with `BAD_ARGUMENT` otherwise) the window takes typed text: the
+lookup's query, the add window's translation (its outline is struck: `[1] = 1` then). Once every key is up the
+board's steno keys go through the typing profile's keymap instead of making strokes (`ScanKeys` `Mode::Text`,
+`ProfileService::set_text_keys`; the profile stays steno), keymux reads them from the board's keyboard nodes it grabbed,
+and the brain's record of hand typing does not follow them (they never reach the screen). The board's Esc is the
+`0x8E` with bits 0, as above, and steno again at once (until keymux asks anew). keymux sends `[1] = 2` again every
+second while it lasts; 3 s without it (keymux stuck, its closing lost) the board takes it as `[1] = 0`. Steno comes
+back once every key is up, with the brain's text and modes as they were (no `ENTERED`). keymux closes a window opened
+from the board when the focus moves to another window (the `0x90` fence).
+
 ### Without keymux: add and lookup on the board
+
+While the brain's window takes typed text (the lookup's word, the add window's translation) every frame it sends has
+link flag `TEXT_ENTRY` (bit 3): the F723 makes the steno keys plain keys through the typing profile's keymap, as for
+keymux's window, and keeps Esc (link key `ESCAPE`: the prompt is erased) and Enter (link key `CONFIRM`, `U+0010`: the
+prompt is confirmed) from the PC. What the keys type reaches the screen and the prompt as hand typing. A frame without
+the flag, or the brain lost, is steno again. An older F723 ignores the flag (the window then takes strokes).
 
 With no keymux (`STENO_ON_BOARD` not agreed) `{:add_translation}` and `{:lookup}` open the brain's own windows: a short
 prompt typed into the focused field and taken back (`brain-core/src/prompt.rs`). The new entry goes into the overlay

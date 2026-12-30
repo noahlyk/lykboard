@@ -60,6 +60,9 @@ pub mod keys {
     pub const DISTRUST: char = '\u{e}';
     /// The steno profile was switched on again.
     pub const ENTERED: char = '\u{f}';
+    /// Enter while the brain's own window takes typed text (`flags::TEXT_ENTRY`): it confirms the window. Nothing
+    /// reached the screen (the board kept the key).
+    pub const CONFIRM: char = '\u{10}';
 }
 
 /// Header flags.
@@ -72,6 +75,10 @@ pub mod flags {
     /// done: the F723 waits with its patient timeouts (`PATIENT_RESEND_MS`) instead of calling it lost. An older F723
     /// ignores it.
     pub const BUSY: u8 = 1 << 2;
+    /// (brain) Its own add or lookup window (no keymux) takes typed text now: the F723 makes the steno keys plain
+    /// QWERTY keys until a frame comes without it, keeps Esc and Enter (`keys::ESCAPE`, `keys::CONFIRM`) and tells
+    /// the brain. An older F723 ignores it.
+    pub const TEXT_ENTRY: u8 = 1 << 3;
 }
 
 /// Capability bits of the brain, sent in [`Message::HelloReply`].

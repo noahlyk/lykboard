@@ -151,6 +151,8 @@ pub struct BrainLink {
     /// not ask again for that alone
     sent_busy: bool,
     busy_told: bool,
+    /// The board's own add or lookup window takes typed text: every frame says so (`flags::TEXT_ENTRY`)
+    text_entry: bool,
     /// Frames made again because the F723's ack had not covered them yet
     pub resent: u32,
     /// The ack in the frame made last (armed), and the one the F723 has (the frame it clocked last carried it)
@@ -204,6 +206,12 @@ impl BrainLink {
         self.busy
     }
 
+    /// The board's own window takes typed text (or no longer does): the frames say so (`flags::TEXT_ENTRY`), and the
+    /// F723 makes the steno keys plain keys meanwhile.
+    pub const fn set_text_entry(&mut self, on: bool) {
+        self.text_entry = on;
+    }
+
     /// Messages waiting (the one unacknowledged included).
     pub fn pending(&self) -> usize {
         self.queue.len() + usize::from(self.unacked.is_some())
@@ -243,7 +251,12 @@ impl BrainLink {
         }
         let ack = self.heard.unwrap_or(0);
         self.armed_ack = self.heard;
-        let busy = if self.busy { flags::BUSY } else { 0 };
+        let busy = if self.busy { flags::BUSY } else { 0 }
+            | if self.text_entry {
+                flags::TEXT_ENTRY
+            } else {
+                0
+            };
         self.sent_busy = self.busy;
         let _ = match &self.unacked {
             None => Message::Heartbeat { uptime_ms }.encode(

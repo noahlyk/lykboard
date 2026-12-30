@@ -215,6 +215,7 @@ impl Session {
     pub fn work(&mut self, brain: &mut Brain<'_>, now: u32) {
         brain.read_slow(&mut self.link, now);
         self.link.set_busy(brain.busy());
+        self.link.set_text_entry(brain.text_entry());
     }
 
     /// The F723's Hello: a new session. An update of the old one is over (its host is gone or starting again).
@@ -396,6 +397,7 @@ impl Session {
             self.status(id, now);
         }
         self.link.set_busy(brain.busy());
+        self.link.set_text_entry(brain.text_entry());
     }
 }
 

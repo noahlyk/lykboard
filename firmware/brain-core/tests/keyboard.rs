@@ -13,12 +13,15 @@ use steno_brain_core::session::{Identity, Session};
 use steno_brain_core::steno::{Brain, Solver};
 use steno_brain_core::update::Flash;
 use steno_common::hid::{NkroReport, key as k};
+use steno_common::keymap::Action;
+use steno_common::keymaps::Keymap;
 use steno_common::keytable::{NUM_KEYS, key_index};
+use steno_common::plover::Mode as PloverMode;
 use steno_engine::dict::{Builder, PackedDict};
 use steno_engine::layout::Layout;
 use steno_hands::capture::StenoMap;
 use steno_hands::link::{Event, HandsLink};
-use steno_hands::scankeys::ScanKeys;
+use steno_hands::scankeys::{Layers, ScanKeys};
 use steno_hands::tagteam::TagTeam;
 use steno_hands::typing::{Typer, ascii_key};
 use steno_hands::typist::Typist;
@@ -104,6 +107,45 @@ struct Board {
     image: &'static [u8],
     /// What the board sent keymux
     reports: Vec<[u8; REPORT_LEN]>,
+    /// The plain keys' report last scan (through the steno or, for typed text, the typing keymap)
+    plain: NkroReport,
+    /// What the plain keys typed into keymux's window (the board's keyboard, read by keymux)
+    window: String,
+}
+
+/// The steno and the typing profiles' keymaps, as the keys go through them.
+static STENO_MAP: Keymap = Keymap::default_for_slot(2);
+static TYPING_MAP: Keymap = Keymap::default_for_slot(1);
+
+/// What a key types tapped (a home-row mod its letter): all the keys here are tapped.
+const fn tapped(action: Action) -> Option<u8> {
+    match action {
+        Action::Key(u) | Action::ModTap(u, _) => Some(u),
+        _ => None,
+    }
+}
+
+/// The keymap's say over the keys, as far as the window's typed text needs: Enter where the typing keymap has it.
+struct Plain;
+
+impl Layers for Plain {
+    fn holds(&self, _: usize) -> bool {
+        false
+    }
+
+    fn press(&mut self, _: usize) {}
+
+    fn binds(&self, _: usize) -> bool {
+        false
+    }
+
+    fn unbound(&self, key: usize) -> bool {
+        !self.enters(key)
+    }
+
+    fn enters(&self, key: usize) -> bool {
+        TYPING_MAP.layers[0][key] == Action::Key(k::ENTER)
+    }
 }
 
 impl Board {
@@ -134,6 +176,8 @@ impl Board {
             flash,
             image,
             reports: Vec::new(),
+            plain: NkroReport::default(),
+            window: String::new(),
             held: [false; NUM_KEYS],
             ms: 0,
             screen: String::new(),
@@ -148,8 +192,27 @@ impl Board {
     /// One millisecond: a scan, a link transfer, the typer.
     fn step(&mut self) {
         self.ms += 1;
-        self.keys
-            .scan(&mut self.link, self.steno, false, self.held, self.ms);
+        // As the app: a window that takes typed text (keymux's or the brain's own) makes the steno keys plain keys
+        self.keys.set_text_entry(
+            self.tagteam.text_entry(self.ms),
+            self.link.brain_text_entry(self.ms),
+        );
+        let map = if self.keys.text_mode() {
+            &TYPING_MAP
+        } else {
+            &STENO_MAP
+        };
+        let scan = self.keys.scan_layers(
+            &mut self.link,
+            self.steno,
+            false,
+            self.held,
+            None,
+            PloverMode::Off,
+            &mut Plain,
+            self.ms,
+        );
+        self.type_plain(&scan.keys, map);
         let mut brain_tx = [0u8; FRAME_LEN];
         let mut hands_tx = [0u8; FRAME_LEN];
         self.session.link.next_frame(self.ms, &mut brain_tx);
@@ -208,11 +271,77 @@ impl Board {
         self.last = *r;
     }
 
+    /// The plain keys this scan left for the keymap, through `map`'s base layer: what reaches the screen (and the
+    /// brain's record of hand typing), or keymux's window while it takes them.
+    fn type_plain(&mut self, keys: &[bool; NUM_KEYS], map: &Keymap) {
+        let mut report = NkroReport::default();
+        for (key, _) in keys.iter().enumerate().filter(|(_, d)| **d) {
+            if let Some(u) = tapped(map.layers[0][key]) {
+                report.set(u);
+            }
+        }
+        if report == self.plain {
+            return;
+        }
+        let pressed: Vec<u8> = report
+            .usages()
+            .filter(|&u| !self.plain.contains(u))
+            .collect();
+        self.plain = report;
+        let elsewhere = self.keys.typing_elsewhere();
+        if !elsewhere {
+            let link = &mut self.link;
+            self.typist.observe(&report, 0, None, self.ms, |c| {
+                link.key(c);
+            });
+        }
+        let to = if elsewhere {
+            &mut self.window
+        } else {
+            &mut self.screen
+        };
+        for u in pressed {
+            if u == k::BACKSPACE {
+                to.pop();
+            } else if let Some(c) = (0u8..128).find(|&c| ascii_key(c) == Some(u)) {
+                to.push(char::from(c));
+            }
+        }
+    }
+
+    /// Type `text` (lower case letters, space, `\n` for Enter) on the keys, as the typing keymap has them.
+    fn type_keys(&mut self, text: &str) -> &str {
+        for c in text.chars() {
+            let usage = if c == '\n' {
+                k::ENTER
+            } else if c == '\u{8}' {
+                k::BACKSPACE
+            } else {
+                ascii_key(c as u8).unwrap()
+            };
+            let key = (0..NUM_KEYS)
+                .find(|&i| tapped(TYPING_MAP.layers[0][i]) == Some(usage))
+                .unwrap_or_else(|| panic!("no key types {c:?}"));
+            self.set(&[key], true);
+            self.set(&[key], false);
+        }
+        self.wait(40);
+        &self.screen
+    }
+
+    /// The Esc key, tapped.
+    fn esc(&mut self) {
+        let esc = key_index("R4C1").unwrap();
+        self.set(&[esc], true);
+        self.set(&[esc], false);
+        self.wait(50);
+    }
+
     /// keymux says hello (and keeps saying it is there).
     fn keymux(&mut self) {
         let hello = Hello {
             version: TAGTEAM_VERSION,
-            caps: caps::STENO_ON_BOARD | caps::UNICODE | caps::STROKE_CAPTURE,
+            caps: caps::STENO_ON_BOARD | caps::UNICODE | caps::STROKE_CAPTURE | caps::TEXT_ENTRY,
             blob_id: 0,
             dict_version: 0,
             board_fw: b"t",
@@ -622,11 +751,15 @@ fn add_translation_alone_saves_the_entry_and_it_survives_a_power_cycle() {
     let mut b = Board::new();
     b.strike("TKOG");
     assert_eq!(b.strike("PHRO*D"), "dogoutline? ");
+    assert!(!b.link.brain_text_entry(b.ms), "the outline is struck");
     // The outline as struck, `*` taking the last stroke back
     assert_eq!(b.strike("STKPW -T *"), "dogoutline? STKPW");
     assert_eq!(b.strike("PHRO*D"), "dogtext? ");
-    assert_eq!(b.strike("KAT TKOG *"), "dogtext? cat");
-    assert_eq!(b.strike("-G TPH-L"), "dog");
+    // The translation is typed on the keys, plain QWERTY (Backspace takes a letter back), Enter saves it
+    assert!(b.link.brain_text_entry(b.ms), "the translation is typed");
+    assert_eq!(b.type_keys("catx\u{8}ting"), "dogtext? catting");
+    assert_eq!(b.type_keys("\n"), "dog", "Enter reached no application");
+    assert!(!b.link.brain_text_entry(b.ms), "steno again");
     assert_eq!(b.strike("STKPW"), "dog catting");
     b.reboot_brain();
     assert_eq!(b.strike("STKPW"), "dog cattingcatting");
@@ -637,15 +770,15 @@ fn add_translation_alone_is_cancelled_by_undo_and_escape_and_leaves_nothing() {
     let mut b = Board::new();
     b.strike("TKOG PHRO*D STKPW");
     assert_eq!(b.strike("* *"), "dog", "undo with no stroke left cancels");
-    b.strike("PHRO*D STKPW PHRO*D KAT");
-    assert_eq!(b.screen, "dogtext? cat");
-    // Undo past the text goes back to the outline
-    assert_eq!(b.strike("* *"), "dogoutline? STKPW");
-    // The Esc key in the steno profile (top left)
-    let esc = key_index("R4C1").unwrap();
-    b.set(&[esc], true);
-    b.set(&[esc], false);
-    b.wait(50);
+    b.strike("PHRO*D STKPW PHRO*D");
+    assert_eq!(b.type_keys("cat"), "dogtext? cat");
+    // The Esc key erases it all, outline and text, and the keys are steno again
+    b.esc();
+    assert_eq!(b.screen, "dog");
+    assert!(!b.link.brain_text_entry(b.ms));
+    // Esc with nothing typed yet, on the outline
+    b.strike("PHRO*D STKPW");
+    b.esc();
     assert_eq!(b.screen, "dog");
     // Nothing was saved, and the text before goes on as it was
     assert_eq!(b.strike("-G"), "dogging");
@@ -655,15 +788,34 @@ fn add_translation_alone_is_cancelled_by_undo_and_escape_and_leaves_nothing() {
 #[test]
 fn lookup_alone_types_the_outlines_until_the_next_stroke() {
     let mut b = Board::new();
-    b.strike("TKOG PHRO*D STKPW PHRO*D KAT TPH-L");
+    b.strike("TKOG PHRO*D STKPW PHRO*D");
+    b.type_keys("cat\n");
+    // The word is typed on the keys (plain QWERTY), Enter looks it up; the keys are steno again for the answer
     assert_eq!(b.strike("PHRAOUP"), "doglookup? ");
-    assert_eq!(b.strike("KAT"), "doglookup? cat");
-    assert_eq!(b.strike("TPH-L"), "dogcat = KAT, STKPW ");
+    assert!(b.link.brain_text_entry(b.ms));
+    assert_eq!(b.type_keys("cat"), "doglookup? cat");
+    assert_eq!(b.type_keys("\n"), "dogcat = KAT, STKPW ");
+    assert!(!b.link.brain_text_entry(b.ms), "steno again");
     assert_eq!(b.strike("*"), "dog", "undo only erases the answer");
-    b.strike("PHRAOUP TKOG TPH-L");
+    b.strike("PHRAOUP");
+    b.type_keys("dog\n");
     assert_eq!(b.screen, "dogdog = TKOG ");
     // Any other stroke erases it and is read as ever
     assert_eq!(b.strike("KAT"), "dog cat");
+}
+
+#[test]
+fn lookup_alone_is_cancelled_by_esc_and_steno_goes_on_where_it_was() {
+    let mut b = Board::new();
+    b.strike("TKOG PHRAOUP");
+    assert_eq!(b.type_keys("ca"), "doglookup? ca");
+    b.esc();
+    assert_eq!(b.screen, "dog");
+    assert_eq!(b.strike("-G"), "dogging", "the word before goes on");
+    // Esc with nothing typed
+    b.strike("PHRAOUP");
+    b.esc();
+    assert_eq!(b.strike("KAT"), "dogging cat");
 }
 
 #[test]
@@ -742,6 +894,49 @@ fn keymux_takes_the_strokes_of_its_open_window_and_the_board_types_nothing_for_t
     assert_eq!(b.request(&capture(1)).unwrap()[1], status::OK);
     b.wait(3_200);
     assert_eq!(b.strike("-G"), "dog catting");
+}
+
+/// keymux's lookup window takes typed text (`[0x92, 2]`): the keys are plain QWERTY keys for it (keymux reads them
+/// from the board's keyboard), nothing reaches the screen or the brain's history, Esc is keymux's escape (a stroke
+/// with no keys) and steno again at once, and the strokes are the brain's again once the window is closed.
+#[test]
+fn keymuxs_window_that_takes_text_gets_the_keys_and_the_board_types_nothing() {
+    let mut b = Board::new();
+    b.keymux();
+    b.strike("TKOG");
+    let capture = |what: u8| {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::CAPTURE;
+        r[1] = what;
+        r
+    };
+    assert_eq!(b.request(&capture(2)).unwrap()[1], status::OK);
+    b.wait(10);
+    b.type_keys("cat");
+    assert_eq!(b.screen, "dog", "nothing on screen");
+    assert_eq!(b.window, "cat", "typed into the window");
+    b.reports.clear();
+    b.esc();
+    let handed: Vec<u32> = b
+        .reports
+        .iter()
+        .filter(|r| r[0] == cmd::HANDOFF_STROKE)
+        .map(|r| u32::from_le_bytes([r[2], r[3], r[4], r[5]]))
+        .collect();
+    assert_eq!(handed, [0], "keymux's escape");
+    assert_eq!(b.window, "cat", "Esc typed nothing");
+    assert_eq!(b.request(&capture(0)).unwrap()[1], status::OK);
+    b.wait(10);
+    assert_eq!(b.strike("-G"), "dogging", "the history went on untouched");
+    // keymux stops saying the window is open (its closing lost): steno again by itself
+    assert_eq!(b.request(&capture(2)).unwrap()[1], status::OK);
+    b.wait(10);
+    b.type_keys("x");
+    assert_eq!(b.window, "catx");
+    b.keymux();
+    b.wait(steno_protocol::tagteam::TEXT_ENTRY_MS);
+    b.keymux();
+    assert_eq!(b.strike("KAT"), "dogging cat");
 }
 
 /// The same strokes and Escapes, to the letter, as keymux's `escape_on_a_steno_layer_is_the_boards_escape`

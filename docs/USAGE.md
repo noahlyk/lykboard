@@ -660,15 +660,26 @@ on the board; the default, **auto**, goes by the OS it detects from USB enumerat
   Num Lock (Windows) are switched and put back.
 - Untested on hardware: the OS detection and every sequence on a real PC.
 
-`{:add_translation}` and `{:lookup}` work with and without the PC. With keymux its windows open (strokes and keys of
-the board go into them). Without keymux the board types its own prompt into the focused field and takes it back:
+`{:add_translation}` and `{:lookup}` work with and without the PC. **While their window takes a word or a translation
+the board types QWERTY**: the steno keys go through the typing profile's keymap (letters, Shift, Backspace, Enter, its
+layers and home-row mods) and make no strokes. The profile stays steno (its LEDs, its 90 % actuation), and the keys are
+steno again, where steno was (no word, capital or join forgotten), as soon as the window is done. The switch waits for
+every key to be up, both ways. Esc on the board always ends it at once and closes the window.
 
-- add: `outline? ` then stroke the outline (`*` takes a stroke back), confirm with your new-line stroke or the add
-  stroke again, `text? ` then stroke the translation, confirm again. Saved on the board (kept over power-off, copied to
-  `00-user.json` when keymux next connects). Esc, or `*` with nothing left, cancels.
-- lookup: `lookup? ` then stroke or fingerspell the word, confirm: `word = OUTLINE, OUTLINE ` (four at most), erased
-  by the next stroke. Esc cancels.
-- A click or window switch ends either one without erasing what it typed.
+- **With keymux** its lookup window opens, as from keymux's own steno layer; type the word, Up / Down / Tab move in the
+  rows, Enter or Esc closes it, and so does a switch to another window. The add window: stroke the outline (steno),
+  move on with Enter or your new-line stroke, type the translation (QWERTY), Enter saves. keymux reads the typed keys
+  from the board's keyboard while the window is open, so nothing reaches the application; it says the window is still
+  open every second, and if it stops (keymux quit, the closing lost) the board is steno again by itself within 3 s. A
+  keymux without the board's `text-entry` cap gets the strokes as before (strike the word in steno).
+- **Without keymux** the board types its own prompt into the focused field and takes it back:
+  - add: `outline? ` then stroke the outline (`*` takes a stroke back), confirm with your new-line stroke or the add
+    stroke again, `text? ` then type the translation (QWERTY, Backspace takes a letter back), Enter saves it (the board
+    keeps the Enter: nothing reaches the application). Saved on the board (kept over power-off, copied to
+    `00-user.json` when keymux next connects). Esc, or `*` with no stroke left, cancels.
+  - lookup: `lookup? ` then type the word (QWERTY), Enter: `word = OUTLINE, OUTLINE ` (four at most), erased by the
+    next stroke (steno again by then). Esc cancels.
+  - A click or window switch ends either one without erasing what it typed (and the keys are steno again).
 
 Only with the PC (they type nothing without it):
 

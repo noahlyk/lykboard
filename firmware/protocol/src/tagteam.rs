@@ -66,8 +66,12 @@ pub mod cmd {
     /// the board shows a level for 3 s after it came. Answer `[0x91, status]`.
     pub const HOST_LEVELS: u8 = 0x91;
     /// Host to board ([`super::caps::STROKE_CAPTURE`] agreed): `[0x92, 1]` hand every stroke to keymux (0x8E) instead
-    /// of the brain, `[0x92, 0]` stop: keymux's lookup or add window is open. Answer `[0x92, status]`. It ends by
-    /// itself with a new hello or keymux gone.
+    /// of the brain, `[0x92, 0]` stop: keymux's lookup or add window is open. `[0x92, 2]` ([`super::caps::TEXT_ENTRY`]
+    /// agreed too): the window takes typed text, so the steno keys are plain QWERTY keys until it closes (keymux reads
+    /// them from the board's keyboard), and Esc on the board is a stroke with no keys (keymux's escape); sent again
+    /// at least every second while it lasts, the board goes back to steno [`super::TEXT_ENTRY_MS`] after the last one
+    /// and on Esc. Answer `[0x92, status]`. It ends by itself with a new hello or keymux gone. Values:
+    /// [`super::capture`].
     pub const CAPTURE: u8 = 0x92;
     /// The typer's self-test ([`super::TypeTest`]): the board's keyboard-report counters, and with the key the fixed
     /// test text typed once through the real typer. Only `lykboard-calib typetest` sends it; keymux never does.
@@ -182,7 +186,24 @@ pub mod caps {
     /// solver blob it read with ([`super::Offload::Verified`]), and the brain takes it only when that is its own blob's.
     /// Replaces [`SOLVER_OFFLOAD`], whose hold-and-wait answers the brain no longer asks for.
     pub const SOLVER_RACE: u32 = 1 << 16;
+    /// keymux's window takes typed text ([`super::cmd::CAPTURE`] `[0x92, 2]`): the board's steno keys type plain QWERTY
+    /// keys into it while it is open, and are steno again when it closes.
+    pub const TEXT_ENTRY: u32 = 1 << 17;
 }
+
+/// What [`cmd::CAPTURE`] asks for (byte 1).
+pub mod capture {
+    /// Strokes go to the brain as ever.
+    pub const OFF: u8 = 0;
+    /// Every stroke goes to keymux for its window.
+    pub const STROKES: u8 = 1;
+    /// The steno keys are plain keys for keymux's window ([`super::caps::TEXT_ENTRY`]).
+    pub const KEYS: u8 = 2;
+}
+
+/// How long the board keeps the steno keys plain for keymux's window ([`capture::KEYS`]) after keymux last said so:
+/// a window whose closing was never heard (keymux stopped, the report lost) gives the steno keys back by itself.
+pub const TEXT_ENTRY_MS: u32 = 3000;
 
 /// The PC's levels (0x91, host to board): `[1]` which are known (bit 0 volume, 1 microphone, 2 display brightness)
 /// `[2]` which are muted (bit 0 volume, 1 microphone) `[3..5]` volume `[5..7]` microphone `[7..9]` display

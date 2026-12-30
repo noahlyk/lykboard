@@ -203,8 +203,9 @@ pub struct TagTeam {
     flash_asked: Option<u32>,
     /// The PC's levels keymux sent last ([`cmd::HOST_LEVELS`]) and when, until the LEDs take them
     host_levels: Option<(tt::HostLevels, u32)>,
-    /// keymux takes the strokes for its open window ([`cmd::CAPTURE`])
-    capture: bool,
+    /// What keymux's open window takes ([`cmd::CAPTURE`], [`tt::capture`]), and when it last said so
+    capture: u8,
+    capture_ms: u32,
 }
 
 /// Milliseconds from `since` to `now_ms`, 0 when `since` is the later of the two.
@@ -270,7 +271,8 @@ impl TagTeam {
             closing: false,
             flash_asked: None,
             host_levels: None,
-            capture: false,
+            capture: tt::capture::OFF,
+            capture_ms: 0,
         }
     }
 
@@ -305,7 +307,8 @@ impl TagTeam {
                 | caps::STROKE_ECHO
                 | caps::KEYS_MIRROR
                 | caps::HOST_KEYS
-                | caps::STROKE_CAPTURE;
+                | caps::STROKE_CAPTURE
+                | caps::TEXT_ENTRY;
         }
         // The brain cannot translate while its dictionary is rewritten: steno is not on the board then
         if alive && self.brain.caps & sl::caps::ENGINE != 0 && !self.dict_updating() {
@@ -338,7 +341,24 @@ impl TagTeam {
     /// handoff, or keymux takes them for its open window ([`cmd::CAPTURE`]). `alive`: the link to the brain is up.
     pub fn handing_off(&self, alive: bool, now_ms: u32) -> bool {
         self.brain_lost(alive, now_ms)
-            || self.capture && self.agreed(alive, now_ms) & caps::STROKE_CAPTURE != 0
+            || self.capture != tt::capture::OFF
+                && self.agreed(alive, now_ms) & caps::STROKE_CAPTURE != 0
+    }
+
+    /// keymux's open window takes typed text ([`tt::capture::KEYS`]): the steno keys are plain keys meanwhile (keymux
+    /// reads them from the board's keyboard), until it says otherwise or [`tt::TEXT_ENTRY_MS`] after it last said so.
+    /// Asked every scan pass (from the ITCM): only the first comparison is inline.
+    #[inline]
+    pub fn text_entry(&self, now_ms: u32) -> bool {
+        self.capture == tt::capture::KEYS && self.text_entry_lasts(now_ms)
+    }
+
+    /// (Neither cap depends on the brain being up.)
+    #[inline(never)]
+    fn text_entry_lasts(&self, now_ms: u32) -> bool {
+        elapsed(now_ms, self.capture_ms) < tt::TEXT_ENTRY_MS
+            && self.agreed(true, now_ms) & (caps::STROKE_CAPTURE | caps::TEXT_ENTRY)
+                == caps::STROKE_CAPTURE | caps::TEXT_ENTRY
     }
 
     /// The brain cannot translate (booting, reset, silent, no dictionary, or its dictionary being rewritten) and
@@ -553,8 +573,10 @@ impl TagTeam {
                     return Some(short(cmd::HELLO, status::BAD_ARGUMENT));
                 };
                 self.host_caps = h.caps;
-                if h.caps & caps::STROKE_CAPTURE == 0 {
-                    self.capture = false;
+                if h.caps & caps::STROKE_CAPTURE == 0
+                    || h.caps & caps::TEXT_ENTRY == 0 && self.capture == tt::capture::KEYS
+                {
+                    self.capture = tt::capture::OFF;
                 }
                 let up = alive && self.up;
                 let reply = Hello {
@@ -652,10 +674,16 @@ impl TagTeam {
                 }),
             )),
             cmd::CAPTURE => {
-                let st = if self.agreed(alive, now_ms) & caps::STROKE_CAPTURE == 0 || r[1] > 1 {
+                let agreed = self.agreed(alive, now_ms);
+                let keys = agreed & caps::TEXT_ENTRY != 0;
+                let st = if agreed & caps::STROKE_CAPTURE == 0
+                    || r[1] > tt::capture::KEYS
+                    || r[1] == tt::capture::KEYS && !keys
+                {
                     status::BAD_ARGUMENT
                 } else {
-                    self.capture = r[1] == 1;
+                    self.capture = r[1];
+                    self.capture_ms = now_ms;
                     self.poll(link, now_ms);
                     status::OK
                 };
@@ -1197,9 +1225,13 @@ impl TagTeam {
                 self.push(steno_protocol::dict::answer(c, st, 0, id));
             }
         }
-        // keymux gone: its window is too (it asks again when it is back and still has one)
-        if !self.host_here(now_ms) {
-            self.capture = false;
+        // keymux gone: its window is too (it asks again when it is back and still has one). Typed text it stopped
+        // saying it takes (its closing lost) is over too: the strokes go to the brain again
+        if !self.host_here(now_ms)
+            || self.capture == tt::capture::KEYS
+                && elapsed(now_ms, self.capture_ms) >= tt::TEXT_ENTRY_MS
+        {
+            self.capture = tt::capture::OFF;
         }
         // Stroke handoff: while the brain cannot translate and keymux takes them, or keymux's window is open,
         // strokes go to keymux

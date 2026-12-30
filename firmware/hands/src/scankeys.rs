@@ -64,6 +64,10 @@ pub trait Layers {
     fn binds(&self, key: usize) -> bool;
     /// Nothing is bound to the key, on the base or above.
     fn unbound(&self, key: usize) -> bool;
+    /// The key is Enter on the base layer and no layer above binds it.
+    fn enters(&self, _key: usize) -> bool {
+        false
+    }
 }
 
 /// No layers: every steno key is the capture's.
@@ -107,6 +111,11 @@ impl Layers for KeymapLayers<'_> {
 
     fn unbound(&self, key: usize) -> bool {
         !self.binds(key) && self.map.layers[0].get(key) == Some(&Action::NoOp)
+    }
+
+    fn enters(&self, key: usize) -> bool {
+        !self.binds(key)
+            && self.map.layers[0].get(key) == Some(&Action::Key(steno_common::hid::key::ENTER))
     }
 }
 
@@ -176,6 +185,12 @@ pub struct ScanKeys {
     keys_mirror: bool,
     /// Output of strokes sent is still on its way (not answered, or not typed): a held stroke's repeat waits
     output_busy: bool,
+    /// A window takes typed text: keymux's (`tagteam`, [`steno_protocol::tagteam::capture::KEYS`]), the brain's own
+    /// (`flags::TEXT_ENTRY`)
+    text_host: bool,
+    text_board: bool,
+    /// Esc ended the typed text here, until neither window asks for it
+    text_off: bool,
     /// Something outside a scan changed what the next one works with (a setter with a new value, `clear`,
     /// `reset_engine`, `send_early`): [`Self::calm`] is false until a scan has run on it ...
     touched: bool,
@@ -208,6 +223,9 @@ impl ScanKeys {
             quiet: false,
             keys_mirror: false,
             output_busy: false,
+            text_host: false,
+            text_board: false,
+            text_off: false,
             touched: true,
             settling: true,
         }
@@ -256,6 +274,30 @@ impl ScanKeys {
         self.keys_mirror = on;
     }
 
+    /// A lookup or add window takes typed text: keymux's (`host`) or the brain's own (`board`). The steno keys are
+    /// plain keys meanwhile (switched with every key up, as ever), Esc ends it at once and is the window's escape, and
+    /// for the brain's own window Enter confirms it (`link::keys::CONFIRM`) instead of reaching the PC.
+    pub const fn set_text_entry(&mut self, host: bool, board: bool) {
+        self.touched |= host != self.text_host || board != self.text_board;
+        self.text_host = host;
+        self.text_board = board;
+        if !host && !board {
+            self.text_off = false;
+        }
+    }
+
+    /// A window takes typed text now ([`Mode::Text`]): the keys go through the typing profile's keymap
+    /// (`ProfileService::set_text_keys`) from the next scan on.
+    pub fn text_mode(&self) -> bool {
+        self.mode.mode() == Mode::Text
+    }
+
+    /// The plain keys of this scan type into keymux's window ([`Mode::Text`] for it), not onto the screen: the
+    /// brain's record of hand typing does not follow them.
+    pub fn typing_elsewhere(&self) -> bool {
+        self.text_host && self.mode.mode() == Mode::Text
+    }
+
     /// The strokes sent have output still on its way: the brain has not answered them, or the typer has not typed it
     /// all. A held stroke's next repeat waits until it is done (`capture`, hold to repeat).
     pub const fn set_output_busy(&mut self, on: bool) {
@@ -285,7 +327,7 @@ impl ScanKeys {
     /// alone.
     pub fn in_stroke(&self, key: usize) -> bool {
         key < NUM_KEYS
-            && self.mode.mode() != Mode::Plain
+            && self.mode.mode() == Mode::Steno
             && self.capture.map().is_steno(key)
             && (self.down[key] || (self.was[key] && !self.layered[key]))
     }
@@ -453,16 +495,29 @@ impl ScanKeys {
         }
         let report = steno_profile && mode.reports();
         let was = self.mode.mode();
-        let steno_mode = self.mode.update(
+        let steno_mode = self.mode.update_text(
             steno_profile && !machine,
             link.takes_strokes(ms) || link.diverting(),
+            (self.text_host || self.text_board) && !self.text_off,
             !any_down,
         );
         if was == Mode::Plain && steno_mode == Mode::Steno {
             link.key(typed::ENTERED);
         }
-        if self.quiet || machine || steno_mode == Mode::Plain {
-            // No strokes: plain keys (no brain, or not the steno profile), the steno keys taken out (machine), or quiet
+        // Typed text began or ended: the next scan runs (the keymap changes with it, `text_mode`)
+        if (was == Mode::Text) != (steno_mode == Mode::Text) {
+            self.touched = true;
+        }
+        // A window that takes typed text came while a stroke was held: this scan, the one its last key came up on,
+        // still makes the stroke; the keys are plain from the next one
+        let steno_mode = if was == Mode::Steno && steno_mode == Mode::Text {
+            Mode::Steno
+        } else {
+            steno_mode
+        };
+        if self.quiet || machine || steno_mode != Mode::Steno {
+            // No strokes: plain keys (no brain, not the steno profile, or a window takes typed text), the steno keys
+            // taken out (machine), or quiet
             self.capture.clear();
             self.down = [false; NUM_KEYS];
             self.esc_down = false;
@@ -493,6 +548,9 @@ impl ScanKeys {
                         *k = false;
                     }
                 }
+            }
+            if steno_mode == Mode::Text && !self.quiet {
+                self.text_keys(link, &mut keys, layers, ms);
             }
             return Scan { keys, any_down };
         }
@@ -555,6 +613,43 @@ impl ScanKeys {
         let scan = self.finish(link, keys, any_down, ms);
         self.plover_after(report, &steno_down);
         scan
+    }
+
+    /// A window takes typed text ([`Mode::Text`]): Esc, and Enter for the brain's own window, are the window's, not
+    /// the keymap's. Esc ends the typed text here at once (whatever the window does) and is keymux's escape (a stroke
+    /// with no keys) or the brain's (`keys::ESCAPE`); Enter confirms the brain's window (`keys::CONFIRM`). Each stays
+    /// out of the keymap until it is let go. A key a layer above holds (Fn + Esc) is the layer's.
+    #[cold]
+    #[inline(never)]
+    fn text_keys(
+        &mut self,
+        link: &mut HandsLink,
+        keys: &mut [bool; NUM_KEYS],
+        layers: &impl Layers,
+        ms: u32,
+    ) {
+        for i in 0..NUM_KEYS {
+            if !keys[i] || self.layered[i] {
+                continue;
+            }
+            let esc = i == ESC;
+            if !esc && (self.text_host || !layers.enters(i)) {
+                continue;
+            }
+            keys[i] = false;
+            self.muted[i] = true;
+            if esc {
+                self.text_off = true;
+                self.touched = true;
+                if link.diverting() {
+                    let _ = link.stroke(0, repeat::NO, ms);
+                } else {
+                    let _ = link.key(typed::ESCAPE);
+                }
+            } else {
+                let _ = link.key(typed::CONFIRM);
+            }
+        }
     }
 
     /// `down` with the keys crack assist adds (nothing without depths or with every level off). Whatever calibration

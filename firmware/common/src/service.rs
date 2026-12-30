@@ -70,6 +70,9 @@ pub struct ProfileService<K = [Keymap; NUM_SLOTS]> {
     keymap_gen: u32,
     /// The game mode (keymux's): "base" is the gaming slot while it is on.
     game: bool,
+    /// A lookup or add window takes typed text while steno runs (`set_text_keys`): the steno slot's keys go through
+    /// the typing slot's keymap meanwhile.
+    text_keys: bool,
     /// The layer a profile key asked for, until its switch has happened.
     layer: Option<u8>,
     /// What `sync_keyboard` last gave the `Keyboard`.
@@ -164,6 +167,7 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
     pub fn with_keymaps(set: ProfileSet, page_error: u8, keymaps: K, keymap_page: u8) -> Self {
         Self {
             game: set.boot_slot as usize == GAMING,
+            text_keys: false,
             layer: None,
             synced_gen: 0,
             rt_layers: [0; keyengine::layers::MAX_LAYERS],
@@ -248,7 +252,29 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
         if boot_protocol {
             &BOOT_KEYMAP
         } else {
-            self.active_keymap()
+            &self.km()[self.running_slot()]
+        }
+    }
+
+    /// The slot whose keymap runs: the active one, or typing's for the steno slot while a window takes typed text
+    /// ([`Self::set_text_keys`]).
+    fn running_slot(&self) -> usize {
+        let active = self.engine.active_slot().min(NUM_SLOTS - 1);
+        if self.text_keys && active == STENO {
+            TYPING
+        } else {
+            active
+        }
+    }
+
+    /// A lookup or add window takes typed text (`steno_hands::scankeys`, `Mode::Text`): the steno profile's keys
+    /// type as in the typing profile (its keymap: letters, Shift, Enter, its layers and home-row mods) until it is
+    /// over. Only the keymap changes, not the profile: its key settings, LEDs and the host's view stay steno's. The
+    /// caller switches it only with every key up (the steno mode switch); the `Keyboard` starts on the base layer.
+    pub const fn set_text_keys(&mut self, on: bool) {
+        if on != self.text_keys {
+            self.text_keys = on;
+            self.keymap_gen = self.keymap_gen.wrapping_add(1);
         }
     }
 
@@ -257,12 +283,12 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
     pub fn sync_keyboard(&mut self, kb: &mut Keyboard) {
         if self.keymap_gen != self.synced_gen {
             self.synced_gen = self.keymap_gen;
-            let (from, to) = (self.synced_slot, self.engine.active_slot());
+            let (from, to) = (self.synced_slot, self.running_slot());
             self.synced_slot = to;
             if from == to || (from <= TYPING && to <= TYPING) {
-                kb.configure(self.active_keymap());
+                kb.configure(&self.km()[to]);
             } else {
-                kb.switch_to(self.active_keymap());
+                kb.switch_to(&self.km()[to]);
             }
         }
         if self.switch.pending().is_none()

@@ -246,6 +246,8 @@ pub struct HandsLink {
     patient: bool,
     /// The brain's last frame said it is busy reading a slow stroke (`flags::BUSY`): longer timeouts too
     brain_busy: bool,
+    /// The brain's last frame said its own window takes typed text (`flags::TEXT_ENTRY`)
+    brain_text: bool,
     /// The brain's uptime in its last heartbeat: a smaller one means it restarted
     last_uptime: Option<u32>,
     /// Strokes go to keymux instead of the brain (stroke handoff during a dictionary push, `tagteam`)
@@ -409,6 +411,7 @@ impl HandsLink {
             extras_len: 0,
             patient: false,
             brain_busy: false,
+            brain_text: false,
             last_uptime: None,
             divert: false,
             handed: [(0, 0, 0); HANDOFF],
@@ -513,6 +516,12 @@ impl HandsLink {
     /// Whether the brain's last frame said it is busy.
     pub const fn brain_busy(&self) -> bool {
         self.brain_busy
+    }
+
+    /// The brain is up and its last frame said its own add or lookup window takes typed text
+    /// (`flags::TEXT_ENTRY`): the steno keys are plain keys meanwhile.
+    pub fn brain_text_entry(&self, now_ms: u32) -> bool {
+        self.brain_text && self.alive(now_ms)
     }
 
     const fn resend_ms(&self) -> u32 {
@@ -714,6 +723,7 @@ impl HandsLink {
         self.up = false;
         self.ready_line = false;
         self.brain_busy = false;
+        self.brain_text = false;
         self.last_uptime = None;
         self.hello_sent_ms = None;
         // `heard_seq` stays: the Hello's ack tells a brain that did not restart which of its frames arrived, so it
@@ -1014,6 +1024,7 @@ impl HandsLink {
             f.tries = 1;
         }
         self.brain_busy = busy;
+        self.brain_text = header.flags & link::flags::TEXT_ENTRY != 0;
         // A heartbeat's uptime that went back: the brain restarted (a committed update, a crash) inside the time
         // it takes to be called lost, so it has not heard our Hello: say it again
         if let Message::Heartbeat { uptime_ms } = message {
