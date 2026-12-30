@@ -26,7 +26,7 @@
     clippy::type_complexity
 )]
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::pin::pin;
@@ -35,21 +35,18 @@ use std::task::{Context, Poll, Waker};
 
 use embassy_usb::class::dfu::consts::{DfuAttributes, Status};
 use embassy_usb::class::dfu::{app_mode, dfu_mode};
-use embassy_usb::class::hid::{
-    self, HidBootProtocol, HidProtocolMode, HidReaderWriter, HidSubclass, HidWriter, ReportId,
-    RequestHandler,
-};
-use embassy_usb::control::OutResponse;
+use embassy_usb::class::hid::{self, HidBootProtocol, HidReaderWriter, HidSubclass, HidWriter};
 use embassy_usb::{Builder, Config};
 use embassy_usb_driver::{
     Bus, ControlPipe, Direction, Driver, Endpoint, EndpointAddress, EndpointAllocError,
     EndpointError, EndpointIn, EndpointInfo, EndpointOut, EndpointType, Event, Unsupported,
 };
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use steno_common::hid as board_hid;
 use steno_common::usbctl::{self, ControlEvents, Ep0};
 use steno_common::usbfs::FS_MAX_PACKET;
 use steno_common::winusb::{self, InterfaceName, Scope};
-use steno_common::{dfu, gamepad, mouse, plover, stream, usb_ids, usbpower};
+use steno_common::{dfu, gamepad, mouse, plover, stream, usb_ids, usbkbd, usbpower};
 
 // ---- scripted driver ----
 
@@ -87,6 +84,8 @@ struct Script {
     blind: bool,
     aborts: u32,
     resets: u32,
+    /// The app's keyboard interface, which sees every SETUP as the board's `usb_setup` shows it.
+    keyboard: Option<&'static usbkbd::Keyboard>,
 }
 
 type Shared = Rc<RefCell<Script>>;
@@ -225,6 +224,12 @@ impl Ep0 for MockEp0 {
     }
     fn abort(&mut self) {
         self.0.borrow_mut().aborts += 1;
+    }
+    fn observe(&mut self, setup: [u8; 8]) {
+        let keyboard = self.0.borrow().keyboard;
+        if let Some(k) = keyboard {
+            k.setup(setup);
+        }
     }
 }
 
@@ -920,15 +925,21 @@ fn leak<T>(t: T) -> &'static mut T {
     Box::leak(Box::new(t))
 }
 
-/// Stands in for the app's `KeyboardRequests`: takes the LED output report and either protocol.
-struct KeyboardStandIn(Rc<Cell<Option<u8>>>);
-impl RequestHandler for KeyboardStandIn {
-    fn set_report(&mut self, _id: ReportId, data: &[u8]) -> OutResponse {
-        self.0.set(data.first().copied());
-        OutResponse::Accepted
-    }
-    fn set_protocol(&mut self, _protocol: HidProtocolMode) -> OutResponse {
-        OutResponse::Accepted
+/// The app's keyboard interface (`usbkbd::Keyboard`, as `app/src/main.rs` has it in `KEYBOARD`): its boot flag (the
+/// app's `BOOT_PROTOCOL`) and LED byte (`steno::LEDS`).
+struct AppKeyboard {
+    kb: &'static usbkbd::Keyboard,
+    boot: &'static AtomicBool,
+    leds: &'static AtomicU8,
+}
+
+fn app_keyboard() -> AppKeyboard {
+    let boot: &'static AtomicBool = leak(AtomicBool::new(false));
+    let leds: &'static AtomicU8 = leak(AtomicU8::new(0xFF));
+    AppKeyboard {
+        kb: leak(usbkbd::Keyboard::new(usb_ids::IF_KEYBOARD, boot, leds)),
+        boot,
+        leds,
     }
 }
 
@@ -948,8 +959,10 @@ const APP_HID: [(u8, &[u8], u16); 7] = [
 ];
 
 /// The app's device as `app/src/main.rs` `start_usb` builds it: its config, report descriptors, packet sizes,
-/// subclasses, buffer sizes and registration order. The keyboard's LED report lands in `leds`.
-fn app_device(script: &Shared, leds: Rc<Cell<Option<u8>>>) -> Builder<'static, MockDriver> {
+/// subclasses, buffer sizes and registration order, and its keyboard request handler `kb`, which sees every SETUP.
+fn app_device(script: &Shared, kb: &'static usbkbd::Keyboard) -> Builder<'static, MockDriver> {
+    script.borrow_mut().keyboard = Some(kb);
+    let keyboard = kb;
     let mut c = config(usb_ids::PID_APP, usb_ids::RELEASE_APP);
     c.max_power = usbpower::DECLARED_MA;
     c.supports_remote_wakeup = true;
@@ -970,7 +983,7 @@ fn app_device(script: &Shared, leds: Rc<Cell<Option<u8>>>) -> Builder<'static, M
         hid_boot_protocol: HidBootProtocol::None,
     };
     let mut kb = cfg(board_hid::NKRO_REPORT_DESCRIPTOR, 64);
-    kb.request_handler = Some(leak(KeyboardStandIn(leds)));
+    kb.request_handler = Some(leak(keyboard.requests()));
     kb.hid_subclass = HidSubclass::Boot;
     kb.hid_boot_protocol = HidBootProtocol::Keyboard;
     HidWriter::<_, { board_hid::NKRO_REPORT_LEN }>::new(&mut builder, leak(hid::State::new()), kb);
@@ -1080,8 +1093,8 @@ fn clamped(config: &[u8]) -> Vec<u8> {
 #[test]
 fn windows_enumerates_the_app() {
     let script = Shared::default();
-    let leds = Rc::new(Cell::new(None));
-    let builder = app_device(&script, leds.clone());
+    let app = app_keyboard();
+    let builder = app_device(&script, app.kb);
     let set_len = winusb::msos_len(Scope::Function) as u16;
     let mut steps = vec![
         Step::Setup(get_descriptor(DEVICE, 0, 64)),
@@ -1265,7 +1278,11 @@ fn windows_enumerates_the_app() {
         );
     }
     assert_eq!(*next(), Reply::Ack, "keyboard LED report");
-    assert_eq!(leds.get(), Some(0x01));
+    assert_eq!(app.leds.load(Ordering::Relaxed), 0x01);
+    assert!(
+        !app.kb.boot_format() && !app.boot.load(Ordering::Relaxed),
+        "an OS that read the report descriptor: NKRO reports, no BIOS mode"
+    );
     assert_eq!(data(next()), [1], "keyboard: report protocol");
     assert_eq!(
         data(next()),
@@ -1301,7 +1318,7 @@ fn windows_enumerates_the_app() {
 fn full_speed_clamps_the_configuration_and_other_speed_is_high_speed() {
     let script = Shared::default();
     let hs = run(
-        app_device(&script, Rc::default()),
+        app_device(&script, app_keyboard().kb),
         &script,
         &[get_descriptor(CONFIGURATION, 0, 255)],
     );
@@ -1309,7 +1326,7 @@ fn full_speed_clamps_the_configuration_and_other_speed_is_high_speed() {
     let script = Shared::default();
     script.borrow_mut().full_speed = true;
     let r = run(
-        app_device(&script, Rc::default()),
+        app_device(&script, app_keyboard().kb),
         &script,
         &[
             get_descriptor(CONFIGURATION, 0, 255),
@@ -1330,7 +1347,7 @@ fn full_speed_clamps_the_configuration_and_other_speed_is_high_speed() {
 fn a_new_setup_before_the_status_stage_ends_the_transfer() {
     let script = Shared::default();
     let r = run_steps(
-        app_device(&script, Rc::default()),
+        app_device(&script, app_keyboard().kb),
         &script,
         &[
             Step::Abandon(get_descriptor(DEVICE, 0, 64)),
@@ -1357,7 +1374,7 @@ fn a_new_setup_before_the_status_stage_ends_the_transfer() {
 fn a_bus_reset_before_the_status_stage_ends_the_transfer() {
     let script = Shared::default();
     let r = run_steps(
-        app_device(&script, Rc::default()),
+        app_device(&script, app_keyboard().kb),
         &script,
         &[
             Step::Abandon(get_descriptor(DEVICE, 0, 64)),
@@ -1379,7 +1396,7 @@ fn a_bus_reset_before_the_status_stage_ends_the_transfer() {
 fn without_the_events_an_abandoned_transfer_hangs_the_device() {
     let script = Shared::default();
     script.borrow_mut().blind = true;
-    let mut usb = app_device(&script, Rc::default()).build();
+    let mut usb = app_device(&script, app_keyboard().kb).build();
     script.borrow_mut().steps.extend([
         Step::Abandon(get_descriptor(DEVICE, 0, 64)),
         Step::Setup(set_address(3)),
@@ -1430,7 +1447,7 @@ fn windows_composite(device: &[u8], config: &[u8]) -> Result<(), String> {
 fn windows_takes_the_app_as_a_composite_device_by_default() {
     let script = Shared::default();
     let r = run(
-        app_device(&script, Rc::default()),
+        app_device(&script, app_keyboard().kb),
         &script,
         &[
             get_descriptor(DEVICE, 0, 18),
@@ -1482,7 +1499,7 @@ fn windows_takes_the_app_as_a_composite_device_by_default() {
 fn the_other_speed_configuration_asks_the_same_hundred_milliamps() {
     let script = Shared::default();
     let r = run(
-        app_device(&script, Rc::default()),
+        app_device(&script, app_keyboard().kb),
         &script,
         &[
             get_descriptor(DEVICE, 0, 64),
@@ -1499,4 +1516,442 @@ fn the_other_speed_configuration_asks_the_same_hundred_milliamps() {
         (other[1], other[5], other[8]),
         (OTHER_SPEED_CONFIGURATION, 1, 50)
     );
+}
+
+// ---- USB 2.0 chapter 9 and HID 1.11, for every descriptor the board presents ----
+
+/// The rules of USB 2.0 chapter 9 (9.6) and HID 1.11 (6.2.1, Appendix F.3) for one device and configuration
+/// descriptor at one speed; returns every rule broken. `reports`: each HID interface's report descriptor as
+/// GET_DESCRIPTOR(report) returned it.
+#[allow(clippy::verbose_bit_mask)] // the masks are the spec's field layouts
+fn chapter9(
+    device: &[u8],
+    config: &[u8],
+    high_speed: bool,
+    reports: &[(u8, Vec<u8>)],
+) -> Vec<String> {
+    let mut bad = Vec::new();
+    let mut check = |ok: bool, what: String| {
+        if !ok {
+            bad.push(what);
+        }
+    };
+    // 9.6.1 device
+    check(
+        device.len() == 18 && device[0] == 18 && device[1] == 1,
+        "device descriptor shape".into(),
+    );
+    let bcd_usb = le16(&device[2..]);
+    check(
+        matches!(bcd_usb, 0x0200 | 0x0210),
+        format!("bcdUSB {bcd_usb:#06x}"),
+    );
+    // 5.5.3: endpoint 0 at high speed is 64 bytes; at full speed 8, 16, 32 or 64
+    check(device[7] == 64, format!("bMaxPacketSize0 {}", device[7]));
+    check(
+        device[17] == 1,
+        format!("bNumConfigurations {}", device[17]),
+    );
+    check(le16(&device[8..]) != 0, "idVendor 0".into());
+    // 9.6.3 configuration
+    check(
+        config[0] == 9 && matches!(config[1], 2 | 7),
+        "configuration descriptor shape".into(),
+    );
+    check(
+        le16(&config[2..]) == config.len(),
+        format!("wTotalLength {} of {}", le16(&config[2..]), config.len()),
+    );
+    check(config[5] != 0, "bConfigurationValue 0".into());
+    check(
+        config[7] & 0x80 != 0 && config[7] & 0x1F == 0,
+        format!("bmAttributes {:#04x}", config[7]),
+    );
+    check(
+        u16::from(config[8]) * 2 <= 500,
+        format!("bMaxPower {} mA", u16::from(config[8]) * 2),
+    );
+    // the descriptors in it
+    let (mut p, mut numbers, mut addrs) = (9, Vec::new(), Vec::new());
+    let mut iface: Option<(u8, u8, u8, u8, u8)> = None; // number, class, subclass, protocol, endpoints declared
+    let (mut eps_seen, mut hid_seen, mut ins, mut outs) = (0u8, false, 0, 0);
+    let close = |iface: Option<(u8, u8, u8, u8, u8)>,
+                 eps_seen: u8,
+                 hid_seen: bool,
+                 ins: i32,
+                 outs: i32,
+                 bad: &mut Vec<String>| {
+        if let Some((n, class, _, _, declared)) = iface {
+            if eps_seen != declared {
+                bad.push(format!(
+                    "interface {n}: bNumEndpoints {declared}, {eps_seen} endpoints"
+                ));
+            }
+            if class == 3 {
+                // HID 1.11 4.4: an interrupt IN endpoint, an interrupt OUT one optional
+                if !hid_seen {
+                    bad.push(format!("interface {n}: no HID descriptor"));
+                }
+                if ins != 1 || outs > 1 {
+                    bad.push(format!(
+                        "interface {n}: {ins} interrupt IN, {outs} interrupt OUT"
+                    ));
+                }
+            }
+        }
+    };
+    while p < config.len() {
+        let d = &config[p..];
+        if d[0] < 2 || usize::from(d[0]) > d.len() {
+            bad.push(format!("descriptor at {p}: bLength {}", d[0]));
+            break;
+        }
+        let d = &d[..usize::from(d[0])];
+        match d[1] {
+            4 => {
+                close(iface, eps_seen, hid_seen, ins, outs, &mut bad);
+                (eps_seen, hid_seen, ins, outs) = (0, false, 0, 0);
+                if d.len() != 9 {
+                    bad.push(format!("interface descriptor bLength {}", d.len()));
+                }
+                iface = Some((d[2], d[5], d[6], d[7], d[4]));
+                if d[3] == 0 {
+                    numbers.push(d[2]);
+                }
+                if d[5] == 3 {
+                    // HID 1.11 4.2, 4.3: subclass 0 or 1 (boot), protocol 0, 1 (keyboard) or 2 (mouse), only for boot
+                    if d[6] > 1 || d[7] > 2 || (d[6] == 0 && d[7] != 0) {
+                        bad.push(format!(
+                            "interface {}: HID subclass {} protocol {}",
+                            d[2], d[6], d[7]
+                        ));
+                    }
+                }
+            }
+            0x21 if iface.is_some_and(|i| i.1 == 3) => {
+                let n = iface.unwrap().0;
+                // HID 1.11 6.2.1, and F.3: before the interface's endpoints
+                if d.len() != 9
+                    || d[5] == 0
+                    || d[6] != 0x22
+                    || !matches!(le16(&d[2..]), 0x0110 | 0x0111)
+                {
+                    bad.push(format!("interface {n}: HID descriptor {d:02x?}"));
+                }
+                if eps_seen != 0 {
+                    bad.push(format!("interface {n}: HID descriptor after an endpoint"));
+                }
+                hid_seen = true;
+                match reports.iter().find(|r| r.0 == n) {
+                    Some((_, rd)) if rd.len() == le16(&d[7..]) => {}
+                    other => bad.push(format!(
+                        "interface {n}: wDescriptorLength {} but the report descriptor is {:?} bytes",
+                        le16(&d[7..]),
+                        other.map(|r| r.1.len())
+                    )),
+                }
+            }
+            5 => {
+                eps_seen += 1;
+                let (addr, kind, mps, interval) = (d[2], d[3] & 3, le16(&d[4..]), d[6]);
+                let n = iface.map_or(255, |i| i.0);
+                if d.len() != 7 || addr & 0x70 != 0 || addr & 0x0F == 0 {
+                    bad.push(format!("interface {n}: endpoint {d:02x?}"));
+                }
+                if addrs.contains(&addr) {
+                    bad.push(format!("endpoint {addr:#04x} twice"));
+                }
+                addrs.push(addr);
+                if kind == 3 {
+                    if addr & 0x80 != 0 {
+                        ins += 1;
+                    } else {
+                        outs += 1;
+                    }
+                    // 5.7.3: interrupt packets at most 64 bytes at full speed, 1024 at high speed; 9.6.6 bInterval
+                    // 1-255 frames at full speed, 1-16 (2^(n-1) microframes) at high speed
+                    let (max, interval_ok) = if high_speed {
+                        (1024, (1..=16).contains(&interval))
+                    } else {
+                        (64, interval >= 1)
+                    };
+                    if mps & 0x1800 != 0 || mps & 0x7FF > max || mps == 0 {
+                        bad.push(format!(
+                            "interface {n}: endpoint {addr:#04x} wMaxPacketSize {mps:#06x}"
+                        ));
+                    }
+                    if !interval_ok {
+                        bad.push(format!(
+                            "interface {n}: endpoint {addr:#04x} bInterval {interval}"
+                        ));
+                    }
+                } else if iface.is_some_and(|i| i.1 == 3) {
+                    bad.push(format!("interface {n}: a non-interrupt endpoint"));
+                }
+            }
+            _ => {}
+        }
+        p += d.len();
+    }
+    close(iface, eps_seen, hid_seen, ins, outs, &mut bad);
+    let count = numbers.len();
+    if usize::from(config[4]) != count {
+        bad.push(format!("bNumInterfaces {} of {count}", config[4]));
+    }
+    if numbers != (0..count as u8).collect::<Vec<_>>() {
+        bad.push(format!("interface numbers {numbers:?}"));
+    }
+    bad
+}
+
+/// A string descriptor (9.6.7) and what it says; `None` with the rule broken.
+fn string_text(d: &[u8]) -> Result<String, String> {
+    if d.len() < 2 || usize::from(d[0]) != d.len() || d[1] != STRING || !d.len().is_multiple_of(2) {
+        return Err(format!("string descriptor {d:02x?}"));
+    }
+    let units: Vec<u16> = d[2..]
+        .chunks(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    String::from_utf16(&units).map_err(|e| e.to_string())
+}
+
+/// Reads everything a host reads of a device (device, configuration, other speed, qualifier, strings, report
+/// descriptors) and checks it against chapter 9 at both speeds. `hid`: the HID interfaces and their report lengths.
+fn check_device(build: impl Fn(&Shared) -> Builder<'static, MockDriver>, hid: &[u8], name: &str) {
+    for full_speed in [false, true] {
+        let script = Shared::default();
+        script.borrow_mut().full_speed = full_speed;
+        let mut steps = vec![
+            get_descriptor(DEVICE, 0, 18),
+            get_descriptor(CONFIGURATION, 0, 255),
+            get_descriptor(OTHER_SPEED_CONFIGURATION, 0, 255),
+            get_descriptor(DEVICE_QUALIFIER, 0, 10),
+            setup(0x80, GET_DESCRIPTOR, u16::from(STRING) << 8, 0, 255),
+        ];
+        for i in hid {
+            steps.push(hid_report_descriptor(*i, 255));
+        }
+        let r = run(build(&script), &script, &steps);
+        let (device, config, other, qualifier) =
+            (data(&r[0]), data(&r[1]), data(&r[2]), data(&r[3]));
+        let reports: Vec<(u8, Vec<u8>)> = hid
+            .iter()
+            .zip(&r[5..])
+            .map(|(i, d)| (*i, data(d).to_vec()))
+            .collect();
+        let speed = if full_speed { "full" } else { "high" };
+        assert_eq!(
+            chapter9(device, config, !full_speed, &reports),
+            Vec::<String>::new(),
+            "{name}, {speed} speed"
+        );
+        assert_eq!(
+            chapter9(device, other, full_speed, &reports),
+            Vec::<String>::new(),
+            "{name}, {speed} speed: the other-speed configuration"
+        );
+        assert_eq!(other[1], OTHER_SPEED_CONFIGURATION);
+        // 9.6.2: the qualifier is the device at the other speed
+        assert_eq!(qualifier.len(), 10, "{name}: device qualifier");
+        assert_eq!(
+            (
+                qualifier[0],
+                qualifier[1],
+                &qualifier[2..8],
+                qualifier[8],
+                qualifier[9]
+            ),
+            (10, DEVICE_QUALIFIER, &device[2..8], device[17], 0),
+            "{name}: device qualifier"
+        );
+        // 9.6.7: string 0 lists US English; every string the descriptors name is there and well formed
+        let langs = data(&r[4]);
+        assert_eq!(langs, [4, STRING, 0x09, 0x04], "{name}: LANGID");
+        let mut indexes: Vec<u8> = device[14..17].iter().copied().filter(|&i| i != 0).collect();
+        indexes.extend(interfaces(config).iter().map(|i| i.4).filter(|&i| i != 0));
+        let script = Shared::default();
+        let steps: Vec<[u8; 8]> = indexes
+            .iter()
+            .map(|&i| get_descriptor(STRING, i, 255))
+            .collect();
+        let strings = run(build(&script), &script, &steps);
+        for (i, s) in indexes.iter().zip(&strings) {
+            let text = string_text(data(s)).unwrap_or_else(|e| panic!("{name}: string {i}: {e}"));
+            assert!(
+                !text.is_empty() && text.len() <= 126,
+                "{name}: string {i} {text:?}"
+            );
+            if *i == device[16] {
+                // the serial becomes the Windows instance ID, whose characters may not be <= 0x20, > 0x7F or ','
+                // (Microsoft, IRP_MN_QUERY_ID)
+                assert!(
+                    text.bytes()
+                        .all(|b| (0x21..=0x7F).contains(&b) && b != b','),
+                    "{name}: serial {text:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_app_keeps_chapter_9_at_both_speeds() {
+    let hid: Vec<u8> = APP_HID.iter().map(|h| h.0).collect();
+    check_device(|s| app_device(s, app_keyboard().kb), &hid, "app");
+}
+
+#[test]
+fn the_bootloader_keeps_chapter_9_at_both_speeds() {
+    check_device(
+        |script| {
+            let mut c = config(usb_ids::PID_BOOTLOADER, usb_ids::RELEASE_BOOTLOADER);
+            c.product = Some(usb_ids::PRODUCT_BOOTLOADER);
+            c.max_power = usbpower::DECLARED_MA;
+            let mut builder = Builder::new(
+                MockDriver::new(script),
+                c,
+                leak([0; 128]),
+                leak([0; winusb::BOS_LEN]),
+                leak([0; winusb::MSOS_LEN]),
+                leak([0; 2048]),
+            );
+            let attrs = DfuAttributes::from_bits_truncate(dfu::ATTRIBUTES);
+            winusb::dfu_mode(
+                &mut builder,
+                leak(dfu_mode::DfuState::new(Writer, attrs)),
+                dfu::ATTRIBUTES,
+                2048,
+                leak(InterfaceName::new(BOOTLOADER_IF_NAME)),
+                usb_ids::GUID_DFU_MODE,
+            );
+            builder
+        },
+        &[],
+        "bootloader",
+    );
+}
+
+/// The checker refuses what it should, so the passes above mean something.
+#[test]
+fn the_chapter_9_checker_refuses_broken_descriptors() {
+    let script = Shared::default();
+    let r = run(
+        app_device(&script, app_keyboard().kb),
+        &script,
+        &[
+            get_descriptor(DEVICE, 0, 18),
+            get_descriptor(CONFIGURATION, 0, 255),
+        ],
+    );
+    let (device, config) = (data(&r[0]).to_vec(), data(&r[1]).to_vec());
+    let reports: Vec<(u8, Vec<u8>)> = APP_HID.iter().map(|h| (h.0, h.1.to_vec())).collect();
+    assert_eq!(
+        chapter9(&device, &config, true, &reports),
+        Vec::<String>::new()
+    );
+    let breaks = |f: &dyn Fn(&mut Vec<u8>)| {
+        let mut c = config.clone();
+        f(&mut c);
+        !chapter9(&device, &c, true, &reports).is_empty()
+    };
+    assert!(breaks(&|c| c[4] = 7), "bNumInterfaces");
+    assert!(breaks(&|c| c[7] = 0x20), "bmAttributes without bit 7");
+    assert!(breaks(&|c| c[8] = 251), "502 mA");
+    assert!(breaks(&|c| c.truncate(c.len() - 1)), "wTotalLength");
+    let ep = c_find(&config, 5);
+    assert!(breaks(&|c| c[ep + 6] = 0), "bInterval 0");
+    assert!(breaks(&|c| c[ep + 6] = 17), "bInterval 17 at high speed");
+    assert!(breaks(&|c| c[ep + 5] = 0x08), "2048-byte interrupt packet");
+    let hid = c_find(&config, 0x21);
+    assert!(breaks(&|c| c[hid + 7] ^= 1), "wDescriptorLength off by one");
+    // at full speed the high-speed stream endpoint (256 bytes) is too big: the clamp is what makes it pass
+    assert_ne!(
+        chapter9(&device, &config, false, &reports),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        chapter9(&device, &clamped(&config), false, &reports),
+        Vec::<String>::new()
+    );
+}
+
+/// Offset of the first descriptor of `kind` in a configuration descriptor.
+fn c_find(config: &[u8], kind: u8) -> usize {
+    let mut p = 0;
+    while config[p + 1] != kind {
+        p += usize::from(config[p]);
+    }
+    p
+}
+
+/// A BIOS or UEFI setup screen at full speed (behind a full-speed hub, or a host controller run at 12 Mbit), the way
+/// EDK2 enumerates and starts a keyboard (`UsbEnumerateNewDev`: the first 8 bytes of the device descriptor at
+/// address 0, a port reset, SET_ADDRESS, the descriptors, SET_CONFIGURATION; `InitUSBKeyboard`: SET_PROTOCOL(boot),
+/// the LEDs). No report descriptor is read. Then the requests a boot keyboard must answer (HID 1.11 Appendix G).
+#[test]
+fn a_bios_starts_the_keyboard_at_full_speed() {
+    let script = Shared::default();
+    script.borrow_mut().full_speed = true;
+    let app = app_keyboard();
+    let kbd = u16::from(usb_ids::IF_KEYBOARD);
+    let steps = [
+        Step::Setup(get_descriptor(DEVICE, 0, 8)),
+        Step::Reset,
+        Step::Setup(set_address(2)),
+        Step::Setup(get_descriptor(DEVICE, 0, 18)),
+        Step::Setup(get_descriptor(CONFIGURATION, 0, 9)),
+        Step::Setup(get_descriptor(CONFIGURATION, 0, 209)),
+        Step::Setup(set_configuration(1)),
+        Step::Setup(setup(0x21, 0x0B, 0, kbd, 0)), // SET_PROTOCOL(boot)
+        Step::Out(setup(0x21, 0x09, 0x0200, kbd, 1), vec![0x02]), // Caps Lock
+        Step::Setup(hid_get_protocol(usb_ids::IF_KEYBOARD)),
+        Step::Setup(setup(0xA1, 0x01, 0x0100, kbd, 8)), // GET_REPORT(input)
+        Step::Setup(setup(0xA1, 0x01, 0x0200, kbd, 1)), // GET_REPORT(output)
+        Step::Setup(setup(0xA1, 0x02, 0, kbd, 1)),      // GET_IDLE
+        Step::Setup(setup(0x21, 0x0A, 0x7D00, kbd, 0)), // SET_IDLE 500 ms
+        Step::Setup(setup(0xA1, 0x02, 0, kbd, 1)),
+    ];
+    let r = run_steps(app_device(&script, app.kb), &script, &steps);
+    let device = data(&r[0]);
+    assert_eq!(
+        (device.len(), device[7]),
+        (8, 64),
+        "8 bytes at address 0: EP0 is 64"
+    );
+    assert_eq!(r[1], Reply::Ack);
+    let config = data(&r[4]);
+    assert_eq!(config, clamped(config), "full speed: nothing over 64 bytes");
+    let reports: Vec<(u8, Vec<u8>)> = APP_HID.iter().map(|h| (h.0, h.1.to_vec())).collect();
+    assert_eq!(
+        chapter9(data(&r[2]), config, false, &reports),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        interfaces(config)[0],
+        (0, 3, 1, 1, 0),
+        "interface 0: boot keyboard"
+    );
+    assert_eq!(
+        &r[5..8],
+        [Reply::Ack, Reply::Ack, Reply::Ack],
+        "configured, boot protocol, LEDs"
+    );
+    assert_eq!(data(&r[8]), [0], "GET_PROTOCOL: boot");
+    assert_eq!(
+        data(&r[9]),
+        [0; 8],
+        "GET_REPORT(input): the 8-byte boot report, no key down"
+    );
+    assert_eq!(data(&r[10]), [0x02], "GET_REPORT(output): the LEDs as set");
+    assert_eq!(data(&r[11]), [0], "GET_IDLE: indefinite");
+    assert_eq!(r[12], Reply::Ack);
+    assert_eq!(data(&r[13]), [0x7D], "GET_IDLE: 500 ms");
+    assert_eq!(r.len(), 14);
+    assert!(
+        app.kb.boot_format() && app.boot.load(Ordering::Relaxed),
+        "boot reports, the scan's BIOS mode"
+    );
+    assert_eq!(app.kb.idle_ms(), Some(500));
+    assert_eq!(app.leds.load(Ordering::Relaxed), 0x02);
 }

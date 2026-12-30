@@ -82,11 +82,7 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embassy_usb::class::dfu::app_mode;
 use embassy_usb::class::dfu::consts::DfuAttributes;
-use embassy_usb::class::hid::{
-    self, HidBootProtocol, HidProtocolMode, HidReaderWriter, HidSubclass, HidWriter, ReportId,
-    RequestHandler,
-};
-use embassy_usb::control::OutResponse;
+use embassy_usb::class::hid::{self, HidBootProtocol, HidReaderWriter, HidSubclass, HidWriter};
 use embassy_usb::{Builder, Handler, UsbDevice};
 use lykboard_board::boot_request::reboot_into_bootloader;
 use lykboard_board::usb::{Driver, InterruptHandler};
@@ -135,7 +131,7 @@ use steno_common::stream::{self, STREAM_REPORT_DESCRIPTOR, STREAM_REPORT_LEN};
 use steno_common::suspend::{Policy, Suspend};
 use steno_common::timing::{MsClock, REPORT_PERIOD_NS, full_scan_ns};
 use steno_common::usbpower::Grant;
-use steno_common::{clocks, usb_ids, winusb};
+use steno_common::{clocks, usb_ids, usbkbd, winusb};
 use steno_hands::scankeys::{DepthsRead, KeymapLayers};
 use steno_leds::engine::Alert;
 
@@ -271,13 +267,19 @@ static USB_HOST: AtomicBool = AtomicBool::new(false);
 /// Every SETUP packet, before the USB stack handles it.
 fn usb_setup(packet: [u8; 8]) {
     USB_HOST.store(true, Ordering::Relaxed);
+    KEYBOARD.setup(packet);
     if let Some(g) = Grant::from_setup(packet) {
         USB_GRANT.store(g as u8, Ordering::Relaxed);
     }
     steno::usb_setup(packet);
 }
 
+/// The host reads 8-byte boot reports (a BIOS, a KVM switch; `steno_common::usbkbd`): the scan's BIOS mode too. Written by
+/// [`KEYBOARD`] only, on USB events, so it stays false without a USB host.
 static BOOT_PROTOCOL: AtomicBool = AtomicBool::new(false);
+/// The keyboard interface's side of the host: the format it reads, its requests, the idle rate.
+static KEYBOARD: usbkbd::Keyboard =
+    usbkbd::Keyboard::new(usb_ids::IF_KEYBOARD, &BOOT_PROTOCOL, &steno::LEDS);
 /// The USB device and its report tasks were started (USB 5 V at boot): `hid_task` is the one that takes `REPORTS`.
 static USB_TASKS: AtomicBool = AtomicBool::new(false);
 static SCAN_CYCLES: AtomicU32 = AtomicU32::new(0);
@@ -689,13 +691,13 @@ fn start_usb(
     );
 
     static KB_STATE: StaticCell<hid::State> = StaticCell::new();
-    static KB_HANDLER: StaticCell<KeyboardRequests> = StaticCell::new();
+    static KB_HANDLER: StaticCell<usbkbd::Requests> = StaticCell::new();
     let kb = HidWriter::<_, NKRO_REPORT_LEN>::new(
         &mut builder,
         KB_STATE.init(hid::State::new()),
         hid::Config {
             report_descriptor: NKRO_REPORT_DESCRIPTOR,
-            request_handler: Some(KB_HANDLER.init(KeyboardRequests)),
+            request_handler: Some(KB_HANDLER.init(KEYBOARD.requests())),
             poll_ms: 1, // raw bInterval: 1 at high speed = 2^(1-1) microframes = 125 us
             max_packet_size: 64,
             hid_subclass: HidSubclass::Boot,
@@ -842,41 +844,16 @@ async fn dfu_task() -> ! {
     reboot_into_bootloader(steno_common::diag::StopReason::DFU_DETACH);
 }
 
-/// Keyboard interface control requests: boot/report protocol switch, LED output reports (no LEDs on the board; steno
-/// reads Num Lock and Caps Lock from them).
-struct KeyboardRequests;
-
-impl RequestHandler for KeyboardRequests {
-    fn get_protocol(&self) -> HidProtocolMode {
-        if BOOT_PROTOCOL.load(Ordering::Relaxed) {
-            HidProtocolMode::Boot
-        } else {
-            HidProtocolMode::Report
-        }
-    }
-
-    fn set_protocol(&mut self, protocol: HidProtocolMode) -> OutResponse {
-        BOOT_PROTOCOL.store(protocol == HidProtocolMode::Boot, Ordering::Relaxed);
-        OutResponse::Accepted
-    }
-
-    fn set_report(&mut self, _id: ReportId, data: &[u8]) -> OutResponse {
-        if let Some(&leds) = data.first() {
-            steno::LEDS.store(leds, Ordering::Relaxed);
-        }
-        OutResponse::Accepted
-    }
-}
-
 /// Bus events the keyboard cares about.
 struct UsbEvents;
 
 impl Handler for UsbEvents {
-    /// HID 1.11 section 7.2.6: after a bus reset the device is back in the report protocol. Without this a host
-    /// that switched to the boot protocol (a BIOS) and then reset the bus (an OS taking over) would keep getting
-    /// 8-byte boot reports where it expects the 29-byte NKRO report.
+    /// HID 1.11 F.3: after a bus reset the device is back in the report protocol. Without this a host that switched
+    /// to the boot protocol (a BIOS) and then reset the bus (an OS taking over) would keep getting 8-byte boot
+    /// reports where it expects the 29-byte NKRO report (`steno_common::usbkbd`: until the OS has read the report
+    /// descriptor, a host that chose no protocol gets boot reports).
     fn reset(&mut self) {
-        BOOT_PROTOCOL.store(false, Ordering::Relaxed);
+        KEYBOARD.bus_reset();
         leds::USB_CONFIGURED.store(false, Ordering::Relaxed);
         // embassy-usb leaves the suspend on a reset without calling `suspended(false)`; the typer waits on this flag
         SUSPENDED.store(false, Ordering::Relaxed);
@@ -936,9 +913,23 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
     use steno_common::diag::latency;
     // the scan start of the report last written and the host's count of reports taken before it
     let mut timed = None;
+    let mut out = [0u8; NKRO_REPORT_LEN];
     loop {
         kb.ready().await;
-        let r = REPORTS.wait().await;
+        let r = match KEYBOARD.idle_ms() {
+            None => REPORTS.wait().await,
+            Some(ms) => {
+                let Ok(r) = with_timeout(Duration::from_millis(ms.into()), REPORTS.wait()).await
+                else {
+                    // HID 1.11 7.2.4: the idle period passed without a change, the current report goes again
+                    let n = KEYBOARD.encode(&KEYBOARD.current(), &mut out);
+                    let _ = kb.write(&out[..n]).await;
+                    continue;
+                };
+                r
+            }
+        };
+        KEYBOARD.set_current(&r.keyboard);
         // The report before this one: when the host took it (`lykboard_board::usb::keyboard_sent`). Not timed when it
         // is still in the endpoint (this report came within the same microframe).
         if let Some((t0, sent)) = timed.take() {
@@ -951,11 +942,8 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
         if r.bootloader {
             // Let the host see every key released before the device disappears, but never wait for a host that
             // is not polling (suspended, or a BIOS that stopped reading): the reboot must happen.
-            let _ = with_timeout(
-                Duration::from_millis(20),
-                kb.write(&NkroReport::default().0),
-            )
-            .await;
+            let n = KEYBOARD.encode(&NkroReport::default(), &mut out);
+            let _ = with_timeout(Duration::from_millis(20), kb.write(&out[..n])).await;
             // a flash of the LEDs (white / blue) if they are on: one frame needs about 20 ms; the bootloader keeps
             // them off (the reset drops LED_EN)
             leds::alert(Alert::Dfu);
@@ -963,11 +951,9 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
             reboot_into_bootloader(steno_common::diag::StopReason::BOOT_KEY);
         }
         let sent_before = lykboard_board::usb::keyboard_sent().0;
-        let wrote = if BOOT_PROTOCOL.load(Ordering::Relaxed) {
-            kb.write(&r.keyboard.to_boot().0).await
-        } else {
-            kb.write(&r.keyboard.0).await
-        };
+        // the boot report to a host that reads only that (`steno_common::usbkbd`), else the NKRO one
+        let n = KEYBOARD.encode(&r.keyboard, &mut out);
+        let wrote = kb.write(&out[..n]).await;
         // Every report taken is counted on its way out: one that is in no counter never left the board
         if wrote.is_ok() {
             diag::report_at(latency::FIFO, t0, cortex_m::peripheral::DWT::cycle_count());

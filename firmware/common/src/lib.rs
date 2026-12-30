@@ -88,6 +88,7 @@ pub mod switch;
 pub mod timing;
 pub mod usbctl;
 pub mod usbfs;
+pub mod usbkbd;
 pub mod usbpower;
 pub mod vbus;
 pub mod winusb;
