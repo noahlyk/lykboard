@@ -434,6 +434,8 @@ pub struct Frontend {
     primed: bool,
     cursor: u8,
     tracking: bool,
+    /// The deepest key of the last `process`.
+    deepest: u16,
     /// `FILTER_SHIFT` and the drift shifts at the present scan rate (`set_rate`).
     filter_shift: u8,
     slow_shift: u8,
@@ -464,6 +466,7 @@ impl Frontend {
             primed: false,
             cursor: 0,
             tracking: DRIFT_TRACKING,
+            deepest: 0,
             filter_shift: FILTER_SHIFT,
             slow_shift: DRIFT_SLOW_SHIFT,
             fast_shift: DRIFT_FAST_SHIFT,
@@ -559,6 +562,23 @@ impl Frontend {
         }
     }
 
+    /// `note_down` for a scan whose `down` and `actuation` are the same as the scan before's (the engine's
+    /// `Engine::moved` is false): only the key this scan's `process` visited can differ from what `note_down` would
+    /// leave, because its `down_seen` was cleared by the visit; every other key already has both. `key_state(i)` is
+    /// key `i`'s `(down, actuation)`, asked for that one key.
+    pub fn note_visited(&mut self, key_state: impl FnOnce(usize) -> (bool, u16)) {
+        self.typed_known = true;
+        let c = if self.cursor == 0 {
+            NUM_KEYS - 1
+        } else {
+            self.cursor as usize - 1
+        };
+        let (down, act) = key_state(c);
+        let k = &mut self.keys[c];
+        k.down_seen |= down;
+        k.act = act;
+    }
+
     /// Learners on or off (off while the calibration procedure runs: it measures the keys itself).
     pub const fn set_learning(&mut self, on: bool) {
         self.learning_on = on;
@@ -625,13 +645,18 @@ impl Frontend {
             self.primed = true;
         }
         let shift = self.filter_shift;
+        let mut deepest = 0;
         for ((k, &r), d) in self.keys.iter_mut().zip(raw).zip(depths.iter_mut()) {
             k.acc += (((r as i32) << FRAC) - k.acc) >> shift;
             let f = k.filtered();
             k.lo = k.lo.min(f);
             k.hi = k.hi.max(f);
             *d = k.depth(f);
+            if *d > deepest {
+                deepest = *d;
+            }
         }
+        self.deepest = deepest;
         // Spring returns of the keys in a press, timed scan by scan (at full rate only)
         if shift == FILTER_SHIFT {
             for w in &mut self.watch {
@@ -711,6 +736,12 @@ impl Frontend {
         k.lo = k.filtered();
         k.hi = k.lo;
         self.cursor = if c + 1 == NUM_KEYS { 0 } else { c as u8 + 1 };
+    }
+
+    /// The largest of the depths the last `process` gave: whether any key is at least so deep, or every key less,
+    /// without a pass over them.
+    pub const fn deepest(&self) -> u16 {
+        self.deepest
     }
 
     /// Filtered reading of a key (what the depth was computed from).

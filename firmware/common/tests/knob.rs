@@ -63,6 +63,8 @@ struct Board {
     /// (time, steps) of the LED brightness, and the last `led_held`.
     led: Vec<(u32, i8)>,
     led_held: [u16; 2],
+    /// Steps that could have been `Knobs::rest` (checked against it in `run`).
+    rests: u32,
 }
 
 impl Board {
@@ -97,6 +99,7 @@ impl Board {
             arrows: Vec::new(),
             led: Vec::new(),
             led_held: [0; 2],
+            rests: 0,
         };
         b.run(20);
         b
@@ -118,9 +121,23 @@ impl Board {
             }
             let input = self.kb.take_knobs(self.engine.scaled());
             let shift = self.kb.reports().keyboard.modifiers() & 0x22 != 0;
+            // what a rest pass of the scan does instead of the step, when it may (`steno_common::rest`)
+            let rested = (self.knobs.idle() && input == KnobInput::IDLE).then(|| {
+                let mut k = self.knobs;
+                k.rest(&self.engine, self.now);
+                k
+            });
             let out: KnobOut =
                 self.knobs
                     .step(&input, &self.engine, &self.settings, shift, self.now);
+            if let Some(k) = rested {
+                self.rests += 1;
+                assert!(
+                    k == self.knobs,
+                    "an idle step did more than take the depths in"
+                );
+                assert_eq!(out, KnobOut::default());
+            }
             self.led_held = out.led_held;
             if out.led != 0 {
                 self.led.push((self.now, out.led));
@@ -1027,4 +1044,40 @@ fn version_1_settings_still_read() {
     .encode();
     wire[2 + TUNE_LEN_V1..].fill(0);
     assert_eq!(Request::decode(&wire), Ok(Request::Set(0, Tune::DEFAULT)));
+}
+
+/// `Knobs::idle` and `Knobs::rest`: with no knob key pressed or held and nothing owed, due, down or being spaced, a
+/// step only takes the depths into the history (`Board::run` checks every such step, in every test here). Taps,
+/// holds and stabs of every pair, with pauses of every length between them: both kinds of step come up, and a step
+/// is never idle while a pulse is down or its gap runs.
+#[test]
+fn idle_knobs_only_take_the_depths_in() {
+    let mut b = Board::new();
+    let mut seed = 0xABCD_EF01_2345_6789u64;
+    let mut next = |n: u32| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((seed >> 33) as u32) % n
+    };
+    let mut ran = 0;
+    for _ in 0..1500 {
+        let key = [U, D, BU, BD, SU, SD, AR, AL][next(8) as usize];
+        // down in 1 to 30 ms, to any depth, held 0 to 80 ms, up in 1 to 30 ms, then a pause of 0 to 40 ms
+        b.move_to(key, 100 + next(900), 1 + next(30));
+        b.run(next(80));
+        if next(3) == 0 {
+            let other = [U, D, BU, BD, SU, SD, AR, AL][next(8) as usize];
+            b.move_to(other, 100 + next(900), 1 + next(20));
+            b.run(next(40));
+            b.move_to(other, 0, 1 + next(20));
+        }
+        b.move_to(key, 0, 1 + next(30));
+        let pause = next(40);
+        b.run(pause);
+        ran += pause;
+    }
+    assert!(b.rests > 3000, "{} of the steps were idle", b.rests);
+    assert!(b.rests < ran + 1500 * 40, "and not all of them");
+    assert!(!b.reports.is_empty() && !b.wheel.is_empty() && !b.arrows.is_empty());
 }

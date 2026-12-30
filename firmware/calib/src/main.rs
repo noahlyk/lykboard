@@ -94,7 +94,8 @@ commands:
   info         board, firmware version, calibration state, scan time
   status       per key: raw, rest, bottom, span, rest noise, held-down noise, clipping margin; then the board's faults (as `diag`)
   diag         faults and counters: ADC timeouts, DMA restarts, late scans, report drops, boot self-test, reset cause,
-               stack, USB core and PHY, SOF lock, suspend, save stall (protocol 7); `diag suspend [keep|gate]`
+               stack, USB core and PHY, SOF lock, suspend, save stall, the scan loop's times and its rest passes;
+               `diag suspend [keep|gate]`; `diag passes [full|rest]`: every scan pass in full, to compare (RAM only)
   dry on|off|status   dry mode (RAM only): the board keeps working (layers, depth, LEDs) but sends nothing to the host;
                `dry on [--seconds N]` keeps it on while it runs (the board ends dry 2 s after the last beat, and at
               once on Esc x5 or Fn x5)
@@ -149,6 +150,8 @@ enum Command {
     Diag,
     /// Read (`None`) or set the USB suspend policy (RAM only).
     Suspend(Option<steno_common::suspend::Policy>),
+    /// Read (`None`) or set whether every scan pass runs in full (RAM only; `radio::full_passes`).
+    Passes(Option<bool>),
     /// Dry mode (RAM only): `on` beats until the end of `seconds` (or until the tool is stopped), `off`, `status`.
     Dry {
         mode: u8,
@@ -369,6 +372,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         ["info"] => Ok(Command::Info),
         ["status"] => Ok(Command::Status),
         ["diag"] => Ok(Command::Diag),
+        ["diag", "passes"] => Ok(Command::Passes(None)),
+        ["diag", "passes", "full"] => Ok(Command::Passes(Some(true))),
+        ["diag", "passes", "rest"] => Ok(Command::Passes(Some(false))),
         ["diag", "suspend"] => Ok(Command::Suspend(None)),
         ["diag", "suspend", "keep"] => Ok(Command::Suspend(Some(
             steno_common::suspend::Policy::KeepSensors,
@@ -840,6 +846,13 @@ impl Board {
     }
 
     /// The executor tasks' page; `None` from a firmware without it.
+    fn diag_pass(&self) -> Option<steno_common::diag::DiagPass> {
+        match self.call(Request::Diag { page: 6 }) {
+            Ok(Response::DiagPass(p)) => Some(p),
+            _ => None,
+        }
+    }
+
     fn diag_tasks(&self) -> Option<steno_common::diag::DiagTasks> {
         match self.call(Request::Diag { page: 5 }) {
             Ok(Response::DiagTasks(t)) => Some(t),
@@ -1083,6 +1096,89 @@ fn format_diag_scan(d: &steno_common::diag::DiagScan) -> String {
         s,
         "              per pass, longest / mean us: {}",
         phases.join("  ")
+    );
+    s
+}
+
+/// The pass page as text: the parts of a pass's engine phase, how many passes rested, what the CPU runs on.
+fn format_diag_pass(d: &steno_common::diag::DiagPass) -> String {
+    use steno_common::diag::{cpu_flags as c, pass_phase};
+    let mut s = String::new();
+    let total = u64::from(d.rested) + u64::from(d.full);
+    let part = |n: usize| {
+        format!(
+            "{} {} / {:.1}",
+            pass_phase::NAMES[n],
+            d.max_us[n],
+            f64::from(d.mean_q4[n]) / 16.0
+        )
+    };
+    let _ = writeln!(
+        s,
+        "passes        {} rested, {} in full ({:.2} % in full){}",
+        d.rested,
+        d.full,
+        if total == 0 {
+            0.0
+        } else {
+            d.full as f64 * 100.0 / total as f64
+        },
+        if d.cpu & c::REST_OFF != 0 {
+            "  REST PASSES OFF (bench)"
+        } else {
+            ""
+        }
+    );
+    let _ = writeln!(
+        s,
+        "              engine phase, longest / mean us: {}  {}",
+        part(pass_phase::REST),
+        part(pass_phase::FULL)
+    );
+    let _ = writeln!(
+        s,
+        "              its parts: {}",
+        [
+            pass_phase::FRONT,
+            pass_phase::RT,
+            pass_phase::GATE,
+            pass_phase::KEYS,
+            pass_phase::KEYMAP,
+            pass_phase::TAIL
+        ]
+        .map(part)
+        .join("  ")
+    );
+    let _ = writeln!(
+        s,
+        "              the LED task's longest stretch between two awaits, us: {}   (a scan can start that late)",
+        (0..steno_common::diag::led_part::COUNT)
+            .map(|n| format!(
+                "{} {}",
+                steno_common::diag::led_part::NAMES[n],
+                d.led_max_us[n]
+            ))
+            .collect::<Vec<_>>()
+            .join("  ")
+    );
+    let on = |bit: u8| if d.cpu & bit != 0 { "on" } else { "OFF" };
+    let _ = writeln!(
+        s,
+        "cpu           {} MHz by the PLL, {} cycles/ms counted{}  flash {} wait states  icache {} ({} KB)  dcache {} ({} KB)",
+        d.hclk_mhz,
+        d.cycles_per_ms,
+        match d.cycles_per_ms {
+            0 => " (not measured yet)".to_owned(),
+            n if (i64::from(n) - i64::from(d.hclk_mhz) * 1000).abs() * 100
+                > i64::from(d.hclk_mhz) * 1000 =>
+                " (MORE THAN 1 % OFF THE PLL: the times here are not microseconds)".to_owned(),
+            _ => String::new(),
+        },
+        d.flash_latency,
+        on(c::ICACHE),
+        d.icache_kb,
+        on(c::DCACHE),
+        d.dcache_kb
     );
     s
 }
@@ -1901,6 +1997,9 @@ fn run(cmd_: Command) -> Result<(), String> {
                 if let Some(s) = scan {
                     print!("{}", format_diag_scan(&s));
                 }
+                if let Some(p) = b.diag_pass() {
+                    print!("{}", format_diag_pass(&p));
+                }
                 if let Some(t) = b.diag_tasks() {
                     print!("{}", format_diag_tasks(&t));
                 }
@@ -1965,6 +2064,7 @@ fn run(cmd_: Command) -> Result<(), String> {
                 println!("dry: {}", if now { "on" } else { "off" });
             }
         }
+        Command::Passes(set) => print!("{}", radio::full_passes(&b, set)?),
         Command::Suspend(policy) => match b.call(Request::SuspendPolicy { policy })? {
             Response::Ack {
                 status: Status::Ok,
@@ -2897,6 +2997,56 @@ mod tests {
             sc.contains("adc 77 / 67.0  engine 400 / 300.5  output 60 / 26.0  work 430 / 393.0"),
             "{sc}"
         );
+        let ps = format_diag_pass(&steno_common::diag::DiagPass {
+            rested: 79_000,
+            full: 1_000,
+            max_us: [14, 9, 4, 120, 90, 6, 31, 260],
+            mean_q4: [
+                9 * 16 + 8,
+                4 * 16,
+                2 * 16,
+                70 * 16,
+                60 * 16,
+                3 * 16,
+                17 * 16 + 8,
+                190 * 16,
+            ],
+            cpu: steno_common::diag::cpu_flags::ICACHE,
+            flash_latency: 7,
+            icache_kb: 8,
+            dcache_kb: 8,
+            hclk_mhz: 216,
+            cycles_per_ms: 216_010,
+            led_max_us: [41, 38, 44, 12, 30],
+        });
+        assert!(
+            ps.contains("between two awaits, us: read 41  state 38  render 44  cap 12  send 30 "),
+            "{ps}"
+        );
+        assert!(
+            ps.contains("79000 rested, 1000 in full (1.25 % in full)\n"),
+            "{ps}"
+        );
+        assert!(
+            ps.contains("rest pass 31 / 17.5  full pass 260 / 190.0"),
+            "{ps}"
+        );
+        assert!(
+            ps.contains("its parts: front 14 / 9.5  rapid trigger 9 / 4.0  gate 4 / 2.0  keys 120 / 70.0  keymap 90 / 60.0  tail 6 / 3.0"),
+            "{ps}"
+        );
+        assert!(
+            ps.contains("216 MHz by the PLL, 216010 cycles/ms counted  flash 7 wait states  icache on (8 KB)  dcache OFF (8 KB)"),
+            "{ps}"
+        );
+        let off = format_diag_pass(&steno_common::diag::DiagPass {
+            hclk_mhz: 216,
+            cycles_per_ms: 108_000,
+            cpu: steno_common::diag::cpu_flags::REST_OFF,
+            ..Default::default()
+        });
+        assert!(off.contains("REST PASSES OFF"), "{off}");
+        assert!(off.contains("MORE THAN 1 % OFF THE PLL"), "{off}");
         let mut tk = steno_common::diag::DiagTasks::default();
         tk.code[0] = steno_common::diag::task::SCAN;
         tk.max_us[0] = 430;
@@ -2932,6 +3082,16 @@ mod tests {
             parse_args(&args("diag suspend")),
             Ok(Command::Suspend(None))
         );
+        assert_eq!(parse_args(&args("diag passes")), Ok(Command::Passes(None)));
+        assert_eq!(
+            parse_args(&args("diag passes full")),
+            Ok(Command::Passes(Some(true)))
+        );
+        assert_eq!(
+            parse_args(&args("diag passes rest")),
+            Ok(Command::Passes(Some(false)))
+        );
+        assert!(parse_args(&args("diag passes maybe")).is_err());
         assert_eq!(
             parse_args(&args("diag suspend gate")),
             Ok(Command::Suspend(Some(

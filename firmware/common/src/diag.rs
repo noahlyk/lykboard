@@ -560,6 +560,106 @@ pub struct DiagTasks {
     pub long: [u16; TASK_SLOTS],
 }
 
+/// Parts of one scan loop pass inside [`scan_phase::ENGINE`].
+///
+/// The index into [`DiagPass::max_us`] and [`DiagPass::mean_q4`]. The first three and the last run on every pass;
+/// `KEYS` and `KEYMAP` only on a full pass (`steno_common::rest`), and their means are over full passes.
+pub mod pass_phase {
+    /// The calibrator, the filter and calibrated depth of every key, rest tracking, the learner's events.
+    pub const FRONT: usize = 0;
+    /// The rapid-trigger engine (SOCD, binds, analog WASD).
+    pub const RT: usize = 1;
+    /// What decides whether the pass rests: the steno prelude, the probe, the radio keys' state.
+    pub const GATE: usize = 2;
+    /// Full passes: the range learner's note, the Fn + Space gesture, the radio's chords, the steno filter.
+    pub const KEYS: usize = 3;
+    /// Full passes: key modes, the rescue light, the keymap's presses and releases, profile keys, reports, mouse,
+    /// knobs.
+    pub const KEYMAP: usize = 4;
+    /// The measurement mode, the depth stream, the power plan.
+    pub const TAIL: usize = 5;
+    /// The whole engine phase of a rest pass.
+    pub const REST: usize = 6;
+    /// The whole engine phase of a full pass.
+    pub const FULL: usize = 7;
+    pub const COUNT: usize = 8;
+    pub const NAMES: [&str; COUNT] = [
+        "front",
+        "rapid trigger",
+        "gate",
+        "keys",
+        "keymap",
+        "tail",
+        "rest pass",
+        "full pass",
+    ];
+}
+
+/// The LED task's stretches between two `await`s, the index into [`DiagPass::led_max_us`].
+///
+/// Every task shares one cooperative executor, so the longest of them is how late the LED task can make a scan.
+pub mod led_part {
+    /// A tick's reading of the keyboard (depths, key masks, the layers' roles when they changed).
+    pub const READ: usize = 0;
+    /// A tick's bookkeeping (keys, knobs, alerts, the depth peaks), and a content frame's start.
+    pub const STATE: usize = 1;
+    /// One slice of a content frame's effects.
+    pub const RENDER: usize = 2;
+    /// One slice of the current cap or of the burst's scaling.
+    pub const CAP: usize = 3;
+    /// One slice of a frame's dither step and encoding.
+    pub const SEND: usize = 4;
+    pub const COUNT: usize = 5;
+    pub const NAMES: [&str; COUNT] = ["read", "state", "render", "cap", "send"];
+}
+
+/// [`DiagPass::cpu`].
+pub mod cpu_flags {
+    /// SCB_CCR.IC / DC: the instruction and data caches are on.
+    pub const ICACHE: u8 = 1 << 0;
+    pub const DCACHE: u8 = 1 << 1;
+    /// FLASH_ACR.PRFTEN / ARTEN (both only serve the flash's ITCM alias, which the app does not run from).
+    pub const PREFETCH: u8 = 1 << 2;
+    pub const ART: u8 = 1 << 3;
+    /// The scan's rest passes are switched off (the bench flag): every pass runs in full.
+    pub const REST_OFF: u8 = 1 << 4;
+}
+
+/// Page 6: where a pass's engine phase goes, how many passes rested, and what the CPU runs on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiagPass {
+    /// Passes that rested and passes that ran in full since power-up (wrapping).
+    pub rested: u32,
+    pub full: u32,
+    /// Per part ([`pass_phase`]): the longest, microseconds, and the recent mean in 1/16 microseconds (as
+    /// [`DiagScan::max_us`]).
+    pub max_us: [u16; pass_phase::COUNT],
+    pub mean_q4: [u16; pass_phase::COUNT],
+    /// [`cpu_flags`].
+    pub cpu: u8,
+    /// FLASH_ACR.LATENCY: wait states of a flash read.
+    pub flash_latency: u8,
+    /// The instruction and data cache sizes, KB, from CCSIDR ([`cache_kb`]).
+    pub icache_kb: u8,
+    pub dcache_kb: u8,
+    /// The core clock by the PLL registers, MHz.
+    pub hclk_mhz: u16,
+    /// The cycle counter against the time driver's microseconds over the last 4096 passes: cycles per millisecond
+    /// (216,000 at 216 MHz; 0 before the first measurement). Says whether the times on these pages are real.
+    pub cycles_per_ms: u32,
+    /// The LED task's longest stretch of each kind ([`led_part`]) since boot, microseconds (saturating).
+    pub led_max_us: [u16; led_part::COUNT],
+}
+
+/// A cache's size in KB from its CCSIDR (ARMv7-M: line size, associativity and sets), rounded down; 0 for none.
+pub const fn cache_kb(ccsidr: u32) -> u8 {
+    let line = 1u32 << ((ccsidr & 7) + 4);
+    let ways = ((ccsidr >> 3) & 0x3FF) + 1;
+    let sets = ((ccsidr >> 13) & 0x7FFF) + 1;
+    let kb = line * ways * sets / 1024;
+    if kb > 255 { 255 } else { kb as u8 }
+}
+
 /// [`DiagPower::flags`].
 pub mod power_flags {
     pub const LOW_CLOCK: u8 = 1 << 0;

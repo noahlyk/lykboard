@@ -109,25 +109,32 @@ pub static OUT: Signal<ThreadModeRawMutex, ()> = Signal::new();
 #[cfg(feature = "brain")]
 static TO_BRAIN: Signal<ThreadModeRawMutex, ()> = Signal::new();
 
-/// The scan's keys with the steno keys taken out while steno runs, and every key while calibrating
-/// (`steno_hands::scankeys`). `slot` is the active profile, `boot` the boot protocol, `ms` the clock, `quiet` dry
-/// mode (no strokes and no Plover keys, the other keys as ever).
+/// What a scan pass reads of the steno side before it knows whether it rests (`steno_common::rest`).
+#[derive(Clone, Copy)]
+pub struct Before {
+    /// Strokes have somewhere to go at `ms` (the brain, or keymux).
+    pub brain: bool,
+    /// A stroke asked to leave steno (`take_leave` not called yet).
+    pub leave: bool,
+    /// The steno filter's settings or state were changed since its last scan (`ScanKeys::touched`, the setters
+    /// below included): this pass cannot rest.
+    pub touched: bool,
+    /// What the filter would read of the depths on this pass (`ScanKeys::depths_read`).
+    pub depths: steno_hands::scankeys::DepthsRead,
+}
+
+/// Every scan pass, before [`filter`] and on a pass that rests too: what the typer's decisions are made from, dry
+/// mode (`quiet`: no strokes and no Plover keys, the other keys as ever), the pacing of strokes by the typer, and
+/// keymux's wish for the steno keys, all as they are now.
 ///
-/// `stroke`: the calibrated depths and actuations with the steno slot's stroke settings; they matter only in the steno
-/// profile with depth strokes or crack assist on (`steno_hands::scankeys`, both default off).
-/// `plover`: the steno slot's Plover HID mode (off, mirror, machine).
-#[allow(clippy::too_many_arguments)]
-pub fn filter(
-    slot: usize,
+/// `slot` and `stroke` as [`filter`] will get them: the profile slot and the steno slot's stroke settings.
+pub fn before_scan(
     boot: bool,
-    calibrating: bool,
     quiet: bool,
-    down: [bool; NUM_KEYS],
-    stroke: Option<steno_hands::scankeys::Depths<'_>>,
-    plover: steno_common::plover::Mode,
-    layers: &mut KeymapLayers<'_>,
     ms: u32,
-) -> Scan {
+    slot: usize,
+    stroke: Option<&steno_common::strokecfg::DepthStrokeCfg>,
+) -> Before {
     STENO.lock(|s| {
         let s: &mut Steno = &mut s.borrow_mut();
         s.tagteam.os = s.detector.os();
@@ -136,6 +143,38 @@ pub fn filter(
         pace_strokes(s);
         // keymux's overlay asks for the steno keys as they change: Plover HID mirrors them
         s.keys.set_keys_mirror(s.tagteam.keys_mirror(ms));
+        Before {
+            brain: s.link.takes_strokes(ms) || s.link.diverting(),
+            leave: s.tagteam.leave_pending(),
+            touched: s.keys.touched(),
+            depths: s.keys.depths_read(slot == STENO_SLOT, stroke),
+        }
+    })
+}
+
+/// The steno filter would do nothing on the same keys at any later time (`ScanKeys::calm`).
+pub fn keys_calm() -> bool {
+    STENO.lock(|s| s.borrow().keys.calm())
+}
+
+/// The scan's keys with the steno keys taken out while steno runs, and every key while calibrating
+/// (`steno_hands::scankeys`). `slot` is the active profile, `ms` the clock. [`before_scan`] runs first.
+///
+/// `stroke`: the calibrated depths and actuations with the steno slot's stroke settings; they matter only in the steno
+/// profile with depth strokes or crack assist on (`steno_hands::scankeys`, both default off).
+/// `plover`: the steno slot's Plover HID mode (off, mirror, machine).
+pub fn filter(
+    slot: usize,
+    calibrating: bool,
+    down: [bool; NUM_KEYS],
+    stroke: Option<steno_hands::scankeys::Depths<'_>>,
+    plover: steno_common::plover::Mode,
+    layers: &mut KeymapLayers<'_>,
+    ms: u32,
+) -> Scan {
+    STENO.lock(|s| {
+        let s: &mut Steno = &mut s.borrow_mut();
+        // a stroke or a first key up that this scan leaves for the brain wakes its task (`TO_BRAIN`)
         #[cfg(feature = "brain")]
         let due = s.link.wants_transfer(ms);
         let scan = s.keys.scan_layers(

@@ -226,6 +226,12 @@ fn every_encoder_gives_the_same_frame() {
         encode_range(&f, &mut sliced, s * 19, (s + 1) * 19);
     }
     assert_eq!(whole, sliced);
+    // the task's slices now: 19 of 4 LEDs
+    let mut sliced = [0u8; FRAME_BYTES];
+    for s in 0..19 {
+        encode_range(&f, &mut sliced, s * 4, (s + 1) * 4);
+    }
+    assert_eq!(whole, sliced);
     let mut image = [0u8; FRAME_BYTES];
     let n = encode_frame(&f.0, SYMBOLS, &mut image[LEAD_BYTES..]);
     assert_eq!(n, NUM_LEDS * BYTES_PER_LED);

@@ -72,7 +72,10 @@ pub mod bench {
     /// Skip a scan that overlapped a radio busy window (needs the radio to drive RADIO_IRQ as a busy level, which
     /// the module firmware does not do yet). A no-op while the radio is off.
     pub const BLANKING: u8 = 2;
-    pub const ALL: u8 = RADIO_WHILE_WIRED | BLANKING;
+    /// The scan runs every pass in full: no rest passes (`steno_common::rest`). To compare the two on one board
+    /// (`lykboard-calib diag`, the passes line); the keys behave the same either way.
+    pub const FULL_PASSES: u8 = 4;
+    pub const ALL: u8 = RADIO_WHILE_WIRED | BLANKING | FULL_PASSES;
 }
 
 pub mod result {

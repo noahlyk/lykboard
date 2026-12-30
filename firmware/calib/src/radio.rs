@@ -404,6 +404,41 @@ pub fn run(
     }
 }
 
+/// `diag passes [full|rest]`: the scan's rest passes (`steno_common::rest`) off or on, through the keyboard's bench
+/// flags (`vendor::bench::FULL_PASSES`; RAM only, the other flags stay as they are). No argument prints it.
+pub fn full_passes(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
+    use radio_link::vendor::bench;
+    // every answer carries the bench flags in force (byte 17)
+    let status = k.exchange(&Request::Status.encode())?;
+    let mut flags = status[17];
+    if let Some(full) = set {
+        flags = if full {
+            flags | bench::FULL_PASSES
+        } else {
+            flags & !bench::FULL_PASSES
+        };
+        let a = k.exchange(&Request::Bench(flags).encode())?;
+        if a[1] != result::OK && a[1] != result::NO_RADIO {
+            return Err(format!(
+                "the keyboard refused ({}): its firmware is from before the rest passes; flash the current one",
+                explain(a[1])
+            ));
+        }
+        if a[17] != flags {
+            return Err(
+                "the keyboard did not take the flag: its firmware is from before the rest passes; flash the current one"
+                    .into(),
+            );
+        }
+    }
+    Ok(if flags & bench::FULL_PASSES != 0 {
+        "Every scan pass runs in full (until the next power-up, or `diag passes rest`).\n"
+    } else {
+        "Scan passes rest when no key moves (the default).\n"
+    }
+    .into())
+}
+
 /// Reads or sets the switch rule. A firmware from before it answers `BAD_ARGUMENT` (or, wired, no wireless commands).
 fn switch_off_usb(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
     let a = k.exchange(&Request::SwitchOffUsb(set).encode())?;
@@ -471,6 +506,52 @@ mod tests {
         assert!(out.contains(&hex(fingerprint(&[3; 32]))));
         assert_eq!(*k.key.borrow(), Some([3; 32]));
         assert_eq!(*d.key.borrow(), Some([3; 32]));
+    }
+
+    /// A keyboard that keeps its bench flags, and answers with them as the firmware does (byte 17).
+    struct Flags(Cell<u8>);
+
+    impl Device for Flags {
+        fn exchange(&self, body: &[u8; REPORT_LEN]) -> Result<[u8; REPORT_LEN], String> {
+            if let Some(Request::Bench(f)) = Request::decode(body) {
+                self.0.set(f);
+            }
+            let mut a = DeviceStatus::default().encode(body[0], result::NO_RADIO);
+            a[17] = self.0.get();
+            Ok(a)
+        }
+    }
+
+    #[test]
+    fn full_passes_is_one_bench_flag_and_leaves_the_others() {
+        use radio_link::vendor::bench;
+        let k = Flags(Cell::new(bench::BLANKING));
+        assert!(
+            full_passes(&k, None)
+                .unwrap()
+                .contains("rest when no key moves")
+        );
+        assert!(
+            full_passes(&k, Some(true))
+                .unwrap()
+                .contains("runs in full")
+        );
+        assert_eq!(k.0.get(), bench::BLANKING | bench::FULL_PASSES);
+        assert!(full_passes(&k, None).unwrap().contains("runs in full"));
+        assert!(
+            full_passes(&k, Some(false))
+                .unwrap()
+                .contains("rest when no key moves")
+        );
+        assert_eq!(k.0.get(), bench::BLANKING);
+        // a firmware that does not know the flag refuses the request (`Request::decode` there has a smaller `ALL`)
+        struct Old;
+        impl Device for Old {
+            fn exchange(&self, body: &[u8; REPORT_LEN]) -> Result<[u8; REPORT_LEN], String> {
+                Ok(DeviceStatus::default().encode(body[0], result::BAD_ARGUMENT))
+            }
+        }
+        assert!(full_passes(&Old, Some(true)).is_err());
     }
 
     #[test]

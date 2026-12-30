@@ -133,6 +133,11 @@ impl Switcher {
         Some(slot)
     }
 
+    /// No switch waits to be applied and none waits to be reported.
+    pub const fn idle(&self) -> bool {
+        self.pending.is_none() && self.event.is_none()
+    }
+
     /// The last switch, once.
     pub const fn take_event(&mut self) -> Option<Event> {
         self.event.take()

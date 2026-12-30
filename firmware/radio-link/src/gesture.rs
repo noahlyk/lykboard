@@ -51,6 +51,11 @@ impl Confirm {
         }
     }
 
+    /// Neither key was down at the last scan and no confirmation is armed: a scan with Fn up changes nothing.
+    pub const fn idle(&self) -> bool {
+        matches!(self.keys, Keys::Up) && self.armed_at.is_none()
+    }
+
     /// The physical Fn key is down.
     pub fn fn_down(travel: &[u16; NUM_KEYS]) -> bool {
         down(travel, FN_KEY)

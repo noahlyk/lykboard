@@ -110,6 +110,18 @@ impl Layers for KeymapLayers<'_> {
     }
 }
 
+/// How a scan with unchanged keys depends on the depths (`steno_common::rest`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepthsRead {
+    /// Not at all: depth strokes and crack assist are off, or crack assist is on and no strokes are being made.
+    No,
+    /// Crack assist while strokes are made, or depth strokes on while none are: by the scaled depths of this scan
+    /// alone (the same depths, the same result).
+    Scaled,
+    /// Depth strokes while strokes are made: by the depths and the clock, every scan.
+    Always,
+}
+
 /// A scan after the filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Scan {
@@ -132,6 +144,7 @@ pub struct Depths<'a> {
     pub actuation: &'a [u16; NUM_KEYS],
 }
 
+#[derive(Debug)]
 pub struct ScanKeys {
     mode: ModeSwitch,
     capture: Capture,
@@ -163,6 +176,11 @@ pub struct ScanKeys {
     keys_mirror: bool,
     /// Output of strokes sent is still on its way (not answered, or not typed): a held stroke's repeat waits
     output_busy: bool,
+    /// Something outside a scan changed what the next one works with (a setter with a new value, `clear`,
+    /// `reset_engine`, `send_early`): [`Self::calm`] is false until a scan has run on it ...
+    touched: bool,
+    /// ... and one more after that one (`settling`: the scan that took the change in).
+    settling: bool,
 }
 
 impl Default for ScanKeys {
@@ -190,7 +208,43 @@ impl ScanKeys {
             quiet: false,
             keys_mirror: false,
             output_busy: false,
+            touched: true,
+            settling: true,
         }
+    }
+
+    /// A scan with the same keys, profile, Plover mode and link state as the last one would do nothing and return
+    /// the same [`Scan`], at any later time: nothing was changed from outside since, no double tap is armed, no
+    /// stroke repeats, no first-up question or Plover report waits. Not about depths: with depth strokes on a scan
+    /// always works, and crack assist reads the depths ([`depths_read`]).
+    /// Something outside a scan changed what the next one works with since the last scan (a setter with a new
+    /// value, `clear`, `reset_engine`, `send_early`): the next scan must run.
+    pub const fn touched(&self) -> bool {
+        self.touched
+    }
+
+    /// What a scan now would read of the depths with the steno slot's settings `cfg`. `steno_profile` as given to
+    /// the scan. (The mode only changes on a scan with every key up that some other change has made run.)
+    pub const fn depths_read(
+        &self,
+        steno_profile: bool,
+        cfg: Option<&DepthStrokeCfg>,
+    ) -> DepthsRead {
+        // strokes are still being made: the steno profile, or it was left with keys down
+        let strokes = steno_profile || matches!(self.mode.mode(), Mode::Steno);
+        match cfg {
+            Some(c) if c.enabled && strokes => DepthsRead::Always,
+            // elsewhere the engine is only reset (a no-op once reset), but a key that was a layer's stays so until
+            // its depth is back at 0 (`route`)
+            Some(c) if c.enabled => DepthsRead::Scaled,
+            // elsewhere crack assist is only reset (a no-op once reset)
+            Some(c) if strokes && !is_off(&c.crack) => DepthsRead::Scaled,
+            _ => DepthsRead::No,
+        }
+    }
+
+    pub const fn calm(&self) -> bool {
+        !self.touched && !self.settling && self.capture.timers_idle() && self.plover_out.is_none()
     }
 
     /// keymux's overlay asks for the steno keys (`caps::KEYS_MIRROR`, `TagTeam::keys_mirror`): the steno profile's
@@ -198,22 +252,26 @@ impl ScanKeys {
     /// change). Mid-chord is fine both ways: a key already down when the reports start stays out until it is up, and
     /// stopping sends one all-up report.
     pub const fn set_keys_mirror(&mut self, on: bool) {
+        self.touched |= on != self.keys_mirror;
         self.keys_mirror = on;
     }
 
     /// The strokes sent have output still on its way: the brain has not answered them, or the typer has not typed it
     /// all. A held stroke's next repeat waits until it is done (`capture`, hold to repeat).
     pub const fn set_output_busy(&mut self, on: bool) {
+        self.touched |= on != self.output_busy;
         self.output_busy = on;
     }
 
     /// Dry mode (or the hold-off after it): from the next scan on no strokes and no Plover keys, see the module.
     pub const fn set_quiet(&mut self, on: bool) {
+        self.touched |= on != self.quiet;
         self.quiet = on;
     }
 
     /// Forgets the chord being held.
     pub fn clear(&mut self) {
+        self.touched = true;
         self.capture.clear();
         self.depth.reset_state();
         self.crack.reset();
@@ -257,6 +315,7 @@ impl ScanKeys {
 
     /// Forgets the depth-aware detection's stroke in progress (the host asked, or a profile was reloaded).
     pub fn reset_engine(&mut self) {
+        self.touched = true;
         self.depth.reset_state();
     }
 
@@ -352,6 +411,7 @@ impl ScanKeys {
         } else {
             mode
         };
+        self.settling = core::mem::replace(&mut self.touched, false);
         // A key still held after its stroke was committed (depth mode) is a finger on the board too
         let any_down = keys.contains(&true) || self.depth.busy() || self.crack.busy();
         if calibrating {
@@ -596,6 +656,7 @@ impl ScanKeys {
 
     /// The brain's answer to a first-up question.
     pub fn send_early(&mut self, link: &mut HandsLink, stroke: u32, send: bool, ms: u32) {
+        self.touched = true;
         if send
             && let Some(stroke) = self.capture.send_early(stroke, ms)
             && !link.stroke(stroke, repeat::NO, ms)

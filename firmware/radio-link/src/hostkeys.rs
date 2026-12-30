@@ -69,6 +69,14 @@ impl HostKeys {
         }
     }
 
+    /// No key of these chords is down and nothing waits for one to come up: a scan with nothing held changes nothing.
+    pub fn idle(&self) -> bool {
+        !self.ble_down
+            && self.pair_since.is_none()
+            && !self.pair_fired
+            && self.digits == [false; SLOTS]
+    }
+
     /// Whether this scan's digit presses count (a chord key is held, Fn is, and no passkey is being typed).
     const fn digits_live(&self, s: Snapshot) -> bool {
         s.fn_held

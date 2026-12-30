@@ -93,6 +93,17 @@ impl OutQueue {
         !self.pending.is_empty()
     }
 
+    /// Nothing waits to be shown, no step is being counted out and nothing was shown since the last `tick` (no marks
+    /// of this scan's step to clear): a `tick` does nothing.
+    pub fn settled(&self) -> bool {
+        self.pending.is_empty()
+            && self.wait == 0
+            && !self.key_pressed
+            && !self.ordered_pressed
+            && self.touched == [0; 8]
+            && self.touched_ordered == [0; 8]
+    }
+
     /// Usage `u` is down in what the host is shown.
     pub const fn is_down(&self, u: u8) -> bool {
         bit(&self.bits, u)

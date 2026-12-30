@@ -403,6 +403,11 @@ impl TagTeam {
         }
     }
 
+    /// A stroke asked to leave steno and [`Self::take_leave`] has not taken it yet.
+    pub const fn leave_pending(&self) -> bool {
+        self.leave
+    }
+
     /// Whether a stroke asked to leave steno, once.
     pub const fn take_leave(&mut self) -> bool {
         core::mem::replace(&mut self.leave, false)

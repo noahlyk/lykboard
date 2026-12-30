@@ -71,6 +71,7 @@ pub mod pvd;
 pub mod rawgesture;
 pub mod recovery;
 pub mod refs;
+pub mod rest;
 pub mod rt;
 pub mod rtauto;
 pub mod scan;

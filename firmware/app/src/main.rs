@@ -94,7 +94,7 @@ use steno_common::calib::{
 };
 use steno_common::crash::HEALTHY_MS;
 use steno_common::debug::DebugState;
-use steno_common::diag::task;
+use steno_common::diag::{pass_phase, task};
 use steno_common::extras::WasdMode;
 use steno_common::fnlight::{self, FnLight};
 use steno_common::frontend::Frontend;
@@ -123,6 +123,7 @@ use steno_common::protocol_keymap::{self as pk, Event};
 use steno_common::protocol_knob as knobp;
 use steno_common::protocol_led as ledp;
 use steno_common::recovery::Detector;
+use steno_common::rest::{Kept, Probe, Rest};
 use steno_common::scan::{Grid, keys_from_grid};
 use steno_common::service::{Handled, ProfileService};
 use steno_common::settings::{BOOT_REST_SAMPLES, CAL_REST_SAMPLES, CROSSTALK_K_Q16};
@@ -131,7 +132,7 @@ use steno_common::suspend::{Policy, Suspend};
 use steno_common::timing::{REPORT_PERIOD_NS, full_scan_ns};
 use steno_common::usbpower::Grant;
 use steno_common::{clocks, usb_ids, winusb};
-use steno_hands::scankeys::KeymapLayers;
+use steno_hands::scankeys::{DepthsRead, KeymapLayers};
 use steno_leds::engine::Alert;
 
 bind_interrupts!(struct Irqs {
@@ -177,6 +178,8 @@ struct Shared {
     raw: [u16; NUM_KEYS],
     distance: [u16; NUM_KEYS],
     pressed: [bool; NUM_KEYS],
+    /// Some key of `pressed` is (kept with it: the scan asks on every pass, `autocal::on_scan`).
+    any_pressed: bool,
     /// Profile slots (RAM copies), the active one, per-key rapid trigger and SOCD state, and the profile commands.
     profiles: ProfileService<&'static mut [Keymap; NUM_SLOTS]>,
     /// Read-only measurement mode (off at power-up); see `common/src/debug.rs`.
@@ -317,10 +320,48 @@ fn now_us() -> u32 {
     us
 }
 
+/// Counts the times another task than the scan may have changed the shared state (`with_shared`): what the scan's
+/// rest passes look at to know that nothing was edited under them (`steno_common::rest::Probe::epoch`).
+static SHARED_EPOCH: AtomicU32 = AtomicU32::new(0);
+
+/// The bench switch (`radio_link::vendor::bench::FULL_PASSES`): no rest passes.
+#[cfg_attr(not(feature = "wireless"), allow(clippy::missing_const_for_fn))]
+fn rest_off() -> bool {
+    #[cfg(feature = "wireless")]
+    {
+        wireless::full_passes()
+    }
+    #[cfg(not(feature = "wireless"))]
+    {
+        false
+    }
+}
+
+/// The shared state, for every task but the scan: whatever `f` does, the scan's next pass runs in full.
 fn with_shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
+    // thread mode only, like the mutex: no other writer between the load and the store
+    SHARED_EPOCH.store(
+        SHARED_EPOCH.load(Ordering::Relaxed).wrapping_add(1),
+        Ordering::Relaxed,
+    );
+    scan_shared(f)
+}
+
+/// The shared state, for the scan task itself, and for the measurement mode's bookkeeping (`Shared::debug`, which
+/// no scan stage reads).
+fn scan_shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
     SHARED.lock(|s| {
         f(s.borrow_mut()
             .as_deref_mut()
+            .expect("shared state initialised in main"))
+    })
+}
+
+/// The shared state, to read only (the LED task's snapshot every frame): the scan's rest passes go on.
+fn peek_shared<R>(f: impl FnOnce(&Shared) -> R) -> R {
+    SHARED.lock(|s| {
+        f(s.borrow()
+            .as_deref()
             .expect("shared state initialised in main"))
     })
 }
@@ -369,6 +410,7 @@ async fn main(spawner: Spawner) {
     // keymaps) and flash (tables), each one over the bus matrix without it. The MPU keeps the DMA buffers, the
     // boot words and the settings store's sectors out of it (`lykboard_board::cache`). Before any DMA starts.
     lykboard_board::cache::enable_dcache(&mut cp.MPU, &mut cp.SCB, &mut cp.CPUID);
+    diag::cpu_boot();
 
     let mut scanner = scan::Scanner::new(p.ADC1, p.ADC2, p.ADC3, p.DMA2);
     let mut store = store::Store::new(Flash::new_blocking(p.FLASH));
@@ -451,6 +493,7 @@ async fn main(spawner: Spawner) {
         raw: boot_rest,
         distance: [0; NUM_KEYS],
         pressed: [false; NUM_KEYS],
+        any_pressed: false,
         profiles,
         debug: sram::place!(
             DEBUG: DebugState = DebugState::new(
@@ -894,7 +937,7 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
                 REPORT_SEQ.load(Ordering::Relaxed),
                 REPORT_END.load(Ordering::Relaxed),
             );
-            with_shared(|s| s.debug.on_report_sent(seq, end, sent));
+            scan_shared(|s| s.debug.on_report_sent(seq, end, sent));
         }
     }
 }
@@ -1023,6 +1066,8 @@ async fn scan_task(
     let period = (REPORT_PERIOD_NS / 1000) as u64;
     let mut deadline = Instant::now().as_micros();
     let mut health = ScanHealth::new();
+    // Which passes may leave out everything after the rapid-trigger engine (`steno_common::rest`)
+    let mut rest = Rest::new();
     let mut fn_light = FnLight::new();
     let mut healthy = false;
     #[cfg(feature = "sof_lock")]
@@ -1088,6 +1133,11 @@ async fn scan_task(
             watchdog::healthy();
         }
         let t0 = cortex_m::peripheral::DWT::cycle_count();
+        diag::clock_sample(
+            diag::SCANS.load(Ordering::Relaxed),
+            t0,
+            Instant::now().as_micros() as u32,
+        );
         // Without crosstalk correction the readings come straight out of the DMA buffers, one lookup per key.
         let scanned = if CROSSTALK_K_Q16 == 0 {
             scanner.scan_keys(&mut keys)
@@ -1106,8 +1156,12 @@ async fn scan_task(
         }
         match health.on_scan(scanned.is_ok()) {
             ScanStep::Use => {}
-            ScanStep::Skip => continue,
+            ScanStep::Skip => {
+                rest.clear();
+                continue;
+            }
             ScanStep::ReleaseAll => {
+                rest.clear();
                 leds::alert(Alert::Error);
                 release_all();
                 fn_light.reset();
@@ -1142,13 +1196,15 @@ async fn scan_task(
         let mut knob = knob::KnobOut::default();
         let mut gaming = false;
         // Dry mode: everything runs, only the output to the host is cut (`steno_common::dry`).
-        let dry = with_shared(|s| {
+        let dry = scan_shared(|s| {
             if DRY_CLEAR.swap(false, Ordering::Relaxed) {
                 s.profiles.dry.reset();
             }
             s.profiles.dry.quiet(ms)
         });
-        let (calibrating, reports, unsettled, gesture_keys) = with_shared(|s| {
+        let (calibrating, reports, unsettled, gesture_keys) = scan_shared(|s| {
+            let dwt = cortex_m::peripheral::DWT::cycle_count;
+            let t_in = dwt();
             s.calibrator.feed(&keys);
             let calibrating = matches!(
                 s.calibrator.phase(),
@@ -1161,188 +1217,283 @@ async fn scan_task(
             s.front.process(&keys, &mut s.distance);
             autocal::on_scan(s);
             s.raw = keys;
+            let t_front = dwt();
             // Pending profile switches and live edits take effect here, between scans, never in the middle of one;
             // then rapid trigger per key and SOCD per pair give the keys that are down.
             let slot = s.profiles.target_slot();
             let boot = BOOT_PROTOCOL.load(Ordering::Relaxed);
             gaming = !boot && s.profiles.engine.active_slot() == steno::GAMING_SLOT;
-            // Steno with the brain takes its keys out first (`steno.rs`); calibration takes every key. `any_down`
-            // is about the fingers, whatever was taken.
-            #[cfg_attr(not(feature = "wireless"), allow(unused_mut))]
-            let mut scanned = *s.profiles.engine.process(&s.distance);
-            // The range learner judges presses by whether the key actuated by its own thresholds, before SOCD, the
-            // Fn gestures or the radio take keys out (a key they consumed did type) (`frontend::note_down`).
-            let actuated: [bool; NUM_KEYS] =
-                core::array::from_fn(|i| s.profiles.engine.actuated(i));
-            let actuation: [u16; NUM_KEYS] =
-                core::array::from_fn(|i| s.profiles.engine.actuation(i));
-            s.front.note_down(&actuated, &actuation);
-            let physical = scanned;
-            // Fn + Space, three taps in a row: the raw profile (one tap leaves it). Read from the physical keys, before
-            // the radio takes its chords out.
-            let raw_tap = if boot || calibrating {
-                steno_common::rawgesture::Tap::None
-            } else {
-                s.profiles.raw_scan(&scanned)
-            };
-            // Fn + a thumb key runs the radio, and a BLE passkey is typed to it
-            let stroke_keys = steno::stroke_keys();
-            #[cfg(feature = "wireless")]
-            if !calibrating {
-                rig.radio_keys(
-                    &mut scanned,
-                    &s.distance,
-                    &stroke_keys,
-                    ms,
-                    raw_tap != steno_common::rawgesture::Tap::None,
-                );
-            }
-            // without the radio nothing else takes Fn + Space: it is the gesture's, not a space
-            #[cfg(not(feature = "wireless"))]
-            {
-                let _ = raw_tap;
-                if !stroke_keys[SPACE_KEY] {
-                    steno_common::rawgesture::without_fn_space(&mut scanned);
-                }
-            }
-            #[cfg(feature = "wireless")]
-            let _ = &stroke_keys;
-            // the keys the fingers hold, whatever the profile does with them (a key's mode is latched at key-down)
-            let fingers = scanned;
-            // `any_down` feeds the wireless power plan and the dry-mode hold-off
-            #[cfg_attr(not(feature = "wireless"), allow(unused_variables))]
-            let steno::Scan {
-                keys: mut down,
-                any_down,
-            } = {
-                // The steno slot's depth-stroke settings and depths: used only in the steno profile with the brain
-                // alive (`steno_hands::scankeys`); any other profile never looks at them
-                if s.profiles.engine.take_stroke_reset() {
-                    steno::reset_engine();
-                }
-                let Shared {
-                    kb, profiles, refs, ..
-                } = &mut *s;
-                // The layers the steno capture sits under, as they are this scan: a switch and the time first
-                profiles.sync_keyboard(kb);
-                let map = profiles.keymap_for(boot);
-                kb.tick(map, ms);
-                let mut layers = KeymapLayers { kb, map, ms };
-                let stroke = profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke);
-                let plover_mode = stroke.map_or(plover::Mode::Off, |cfg| cfg.plover);
-                let scan = steno::filter(
-                    if boot { 1 } else { slot },
-                    boot,
-                    calibrating,
-                    dry,
-                    scanned,
-                    stroke.map(|cfg| steno_hands::scankeys::Depths {
-                        depth: profiles.engine.scaled(),
-                        cfg,
-                        refs: &*refs,
-                        now_us: us,
-                        actuation: &actuation,
-                    }),
-                    plover_mode,
-                    &mut layers,
-                    ms,
-                );
-                // Plover HID: a report when the steno keys changed (never at the scan rate); quiet, only the release
-                if let Some(r) = steno::take_plover() {
-                    queue_plover(r);
-                }
-                scan
-            };
-            let Shared { kb, profiles, .. } = s;
-            let map = profiles.keymap_for(boot);
-            // Raw-mode keys go to the host while its heartbeat lasts; a key keeps the mode it went down with.
-            let modes = map.modes;
-            match profiles.modes.update(&modes, ms, &fingers) {
-                Change::RawOn => push_event(Event::Raw { on: true }),
-                Change::RawOff => push_event(Event::Raw { on: false }),
-                Change::None => {}
-            }
-            let raw = *profiles.modes.raw();
-            let map = profiles.keymap_for(boot);
-            // Fn tapped twice and held: the rescue light. It only watches the keys (`fnlight`).
-            if calibrating {
-                fn_light.reset();
-            }
-            let layers = kb.layers();
-            leds::set_rescue(
-                !calibrating && fn_light.scan(&physical, |i| fnlight::is_fn(map, layers, i), ms),
+            s.profiles.engine.process(&s.distance);
+            let t_rt = dwt();
+            // The steno side as it is now (every pass), then: does anything after the engine have work on this pass?
+            // Not when the pass before was calm, no key moved and nothing those stages read has changed
+            // (`steno_common::rest`): then the pass rests.
+            let steno_slot = if boot { 1 } else { slot };
+            let before = steno::before_scan(
+                boot,
+                dry,
+                ms,
+                steno_slot,
+                s.profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke),
             );
-            // Knob keys let go at the release point, not by rapid trigger: easing off slows the repeat.
-            knob::keep_down(&mut down, kb, &profiles.engine);
-            for (i, &d) in down.iter().enumerate() {
-                let d = d && !raw[i];
-                if d != kb.is_pressed(i) {
-                    edges = true;
-                    if d {
-                        kb.press_in(map, i);
-                    } else {
-                        kb.release_in(map, i);
+            let probe = Probe {
+                epoch: SHARED_EPOCH.load(Ordering::Relaxed),
+                slot: slot as u8,
+                boot,
+                dry,
+                host_alive: s.profiles.modes.host_alive(ms),
+                brain: before.brain,
+                leave: before.leave,
+            };
+            let moved = calibrating
+                || rest_off()
+                || before.touched
+                || s.profiles.engine.moved()
+                || match before.depths {
+                    DepthsRead::No => false,
+                    DepthsRead::Scaled => s.profiles.engine.scaled_moved(),
+                    DepthsRead::Always => true,
+                };
+            #[cfg(feature = "wireless")]
+            let moved = moved || !rig.radio_calm(&s.distance);
+            let resting = rest.rests(&probe, moved);
+            let t_gate = dwt();
+            diag::record_part(pass_phase::FRONT, t_front.wrapping_sub(t_in));
+            diag::record_part(pass_phase::RT, t_rt.wrapping_sub(t_front));
+            diag::record_part(pass_phase::GATE, t_gate.wrapping_sub(t_rt));
+            let (reports, any_down, gesture_keys) = if let Some(kept) = resting {
+                // A rest pass. What the skipped stages would have left behind that is not already there: the range
+                // learner's note for the key the filter visited on this pass, and the depths in the knobs' history.
+                let engine = &s.profiles.engine;
+                s.front
+                    .note_visited(|i| (engine.actuated(i), engine.actuation(i)));
+                knobs.rest(engine, ms);
+                (None, kept.any_down, (kept.esc, kept.fn_held))
+            } else {
+                // something happened on this pass: the next one runs in full too
+                let mut happened = calibrating || s.profiles.engine.moved();
+                // Steno with the brain takes its keys out first (`steno.rs`); calibration takes every key. `any_down`
+                // is about the fingers, whatever was taken.
+                #[cfg_attr(not(feature = "wireless"), allow(unused_mut))]
+                let mut scanned = *s.profiles.engine.outputs();
+                // The range learner judges presses by whether the key actuated by its own thresholds, before SOCD, the
+                // Fn gestures or the radio take keys out (a key they consumed did type) (`frontend::note_down`).
+                let actuated: [bool; NUM_KEYS] =
+                    core::array::from_fn(|i| s.profiles.engine.actuated(i));
+                let actuation: [u16; NUM_KEYS] =
+                    core::array::from_fn(|i| s.profiles.engine.actuation(i));
+                s.front.note_down(&actuated, &actuation);
+                let physical = scanned;
+                // Fn + Space, three taps in a row: the raw profile (one tap leaves it). Read from the physical keys, before
+                // the radio takes its chords out.
+                let raw_tap = if boot || calibrating {
+                    steno_common::rawgesture::Tap::None
+                } else {
+                    s.profiles.raw_scan(&scanned)
+                };
+                happened |= raw_tap != steno_common::rawgesture::Tap::None;
+                // Fn + a thumb key runs the radio, and a BLE passkey is typed to it
+                let stroke_keys = steno::stroke_keys();
+                #[cfg(feature = "wireless")]
+                if !calibrating {
+                    rig.radio_keys(
+                        &mut scanned,
+                        &s.distance,
+                        &stroke_keys,
+                        ms,
+                        raw_tap != steno_common::rawgesture::Tap::None,
+                    );
+                }
+                // without the radio nothing else takes Fn + Space: it is the gesture's, not a space
+                #[cfg(not(feature = "wireless"))]
+                {
+                    let _ = raw_tap;
+                    if !stroke_keys[SPACE_KEY] {
+                        steno_common::rawgesture::without_fn_space(&mut scanned);
                     }
                 }
-            }
-            // Auto rapid trigger follows the layers now on (applied to each key when it is up).
-            profiles.sync_rt(kb, boot);
-            // A steno stroke that leaves steno (`{:engine:toggle}`): to the typing profile, like its Esc key.
-            if steno::take_leave() && profiles.target_slot() == steno::STENO_SLOT {
-                profiles.board_toggle(steno::TYPING_SLOT);
-            }
-            // Command keys and on-board profile keys.
-            while let Some(e) = kb.take_event() {
-                match e {
-                    BoardEvent::Cmd { id, down } => {
-                        if profiles.dry.command(id, down, ms) {
-                            push_event(Event::Cmd { id, down });
+                #[cfg(feature = "wireless")]
+                let _ = &stroke_keys;
+                // the keys the fingers hold, whatever the profile does with them (a key's mode is latched at key-down)
+                let fingers = scanned;
+                // `any_down` feeds the wireless power plan and the dry-mode hold-off
+                let steno::Scan {
+                    keys: mut down,
+                    any_down,
+                } = {
+                    // The steno slot's depth-stroke settings and depths: used only in the steno profile with the brain
+                    // alive (`steno_hands::scankeys`); any other profile never looks at them
+                    if s.profiles.engine.take_stroke_reset() {
+                        steno::reset_engine();
+                    }
+                    let Shared {
+                        kb, profiles, refs, ..
+                    } = &mut *s;
+                    // The layers the steno capture sits under, as they are this scan: a switch and the time first
+                    profiles.sync_keyboard(kb);
+                    let map = profiles.keymap_for(boot);
+                    kb.tick(map, ms);
+                    let mut layers = KeymapLayers { kb, map, ms };
+                    let stroke = profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke);
+                    let plover_mode = stroke.map_or(plover::Mode::Off, |cfg| cfg.plover);
+                    let scan = steno::filter(
+                        steno_slot,
+                        calibrating,
+                        scanned,
+                        stroke.map(|cfg| steno_hands::scankeys::Depths {
+                            depth: profiles.engine.scaled(),
+                            cfg,
+                            refs: &*refs,
+                            now_us: us,
+                            actuation: &actuation,
+                        }),
+                        plover_mode,
+                        &mut layers,
+                        ms,
+                    );
+                    // Plover HID: a report when the steno keys changed (never at the scan rate); quiet, only the release
+                    if let Some(r) = steno::take_plover() {
+                        happened = true;
+                        queue_plover(r);
+                    }
+                    scan
+                };
+                let t_keys = dwt();
+                let Shared { kb, profiles, .. } = &mut *s;
+                let map = profiles.keymap_for(boot);
+                // Raw-mode keys go to the host while its heartbeat lasts; a key keeps the mode it went down with.
+                let modes = map.modes;
+                match profiles.modes.update(&modes, ms, &fingers) {
+                    Change::RawOn => {
+                        happened = true;
+                        push_event(Event::Raw { on: true });
+                    }
+                    Change::RawOff => {
+                        happened = true;
+                        push_event(Event::Raw { on: false });
+                    }
+                    Change::None => {}
+                }
+                let raw = *profiles.modes.raw();
+                let map = profiles.keymap_for(boot);
+                // Fn tapped twice and held: the rescue light. It only watches the keys (`fnlight`).
+                if calibrating {
+                    fn_light.reset();
+                }
+                let layers = kb.layers();
+                leds::set_rescue(
+                    !calibrating
+                        && fn_light.scan(&physical, |i| fnlight::is_fn(map, layers, i), ms),
+                );
+                // Knob keys let go at the release point, not by rapid trigger: easing off slows the repeat.
+                knob::keep_down(&mut down, kb, &profiles.engine);
+                for (i, &d) in down.iter().enumerate() {
+                    let d = d && !raw[i];
+                    if d != kb.is_pressed(i) {
+                        edges = true;
+                        if d {
+                            kb.press_in(map, i);
+                        } else {
+                            kb.release_in(map, i);
                         }
                     }
-                    e @ (BoardEvent::Profile(..) | BoardEvent::GameMode) => profiles.board_event(e),
-                    BoardEvent::Led(code) => leds::key(code),
                 }
-            }
-            // A profile switch happens now, keys held or not; the host hears of every switch.
-            profiles.on_scan();
-            if let Some(e) = profiles.take_profile_event() {
-                push_event(Event::Profile(e));
-            }
-            let busy = kb.busy();
-            let rebuild = edges || busy || was_busy || kb.next_deadline().is_some();
-            was_busy = busy;
-            let reports = rebuild.then(|| kb.reports());
-            // The key status's "down" is what the fingers hold, so a raw key (test mode: the board sends nothing for it)
-            // still shows as pressed to the host.
-            s.pressed = fingers;
-            if s.kb.mouse_active() {
-                mouse_input = Some(s.kb.mouse_input(s.profiles.engine.scaled()));
-            }
-            // The analog knobs; calibration presses every key and must send nothing.
-            let input = s.kb.take_knobs(s.profiles.engine.scaled());
-            if calibrating {
-                knobs.reset();
-            } else {
-                // Shift, either side, selects the microphone's tuning for the volume pair
-                let modifiers = reports.as_ref().unwrap_or(&held).keyboard.modifiers();
-                let shift = modifiers & 0x22 != 0;
-                knob = knobs.step(&input, &s.profiles.engine, &s.knobs, shift, ms);
-                if knob.led != 0 {
-                    leds::knob(knob.led);
+                // Auto rapid trigger follows the layers now on (applied to each key when it is up).
+                profiles.sync_rt(kb, boot);
+                // A steno stroke that leaves steno (`{:engine:toggle}`): to the typing profile, like its Esc key.
+                if steno::take_leave() {
+                    happened = true;
+                    if profiles.target_slot() == steno::STENO_SLOT {
+                        profiles.board_toggle(steno::TYPING_SLOT);
+                    }
                 }
-            }
-            leds::knob_held(knob.led_held);
-            leds::knob_meter(knob.meter);
+                // Command keys and on-board profile keys.
+                while let Some(e) = kb.take_event() {
+                    happened = true;
+                    match e {
+                        BoardEvent::Cmd { id, down } => {
+                            if profiles.dry.command(id, down, ms) {
+                                push_event(Event::Cmd { id, down });
+                            }
+                        }
+                        e @ (BoardEvent::Profile(..) | BoardEvent::GameMode) => {
+                            profiles.board_event(e);
+                        }
+                        BoardEvent::Led(code) => leds::key(code),
+                    }
+                }
+                // A profile switch happens now, keys held or not; the host hears of every switch.
+                profiles.on_scan();
+                if let Some(e) = profiles.take_profile_event() {
+                    happened = true;
+                    push_event(Event::Profile(e));
+                }
+                let busy = kb.busy();
+                let rebuild = edges || busy || was_busy || kb.next_deadline().is_some();
+                was_busy = busy;
+                let reports = rebuild.then(|| kb.reports());
+                // The key status's "down" is what the fingers hold, so a raw key (test mode: the board sends nothing for it)
+                // still shows as pressed to the host.
+                s.pressed = fingers;
+                s.any_pressed = fingers.contains(&true);
+                if s.kb.mouse_active() {
+                    mouse_input = Some(s.kb.mouse_input(s.profiles.engine.scaled()));
+                }
+                // The analog knobs; calibration presses every key and must send nothing.
+                let input = s.kb.take_knobs(s.profiles.engine.scaled());
+                if calibrating {
+                    knobs.reset();
+                } else {
+                    // Shift, either side, selects the microphone's tuning for the volume pair
+                    let modifiers = reports.as_ref().unwrap_or(&held).keyboard.modifiers();
+                    let shift = modifiers & 0x22 != 0;
+                    knob = knobs.step(&input, &s.profiles.engine, &s.knobs, shift, ms);
+                    if knob.led != 0 {
+                        leds::knob(knob.led);
+                    }
+                }
+                leds::knob_held(knob.led_held);
+                leds::knob_meter(knob.meter);
+                // Fn + G: analog WASD on or off, once, at key-down. The engine applies it at the start of the next scan.
+                if s.kb.take_toggle() {
+                    happened = true;
+                    s.profiles.engine.toggle_wasd();
+                }
+                // for the dry escape gesture: the Esc key and the Fn layer
+                let gesture_keys = (physical[steno_common::dry::ESC_KEY], s.kb.fn_held());
+                // Calm: nothing happened on this pass, and no stage would do anything on the same keys at any later
+                // time. Only then may the passes after it rest.
+                let calm = !happened
+                    && !rebuild
+                    && mouse_input.is_none()
+                    && knob == knob::KnobOut::default()
+                    && knobs.idle()
+                    && s.kb.calm()
+                    && s.profiles.settled()
+                    && steno::keys_calm();
+                #[cfg(feature = "wireless")]
+                let calm = calm && rig.radio_calm(&s.distance);
+                rest.ran(
+                    calm,
+                    probe,
+                    Kept {
+                        any_down,
+                        esc: gesture_keys.0,
+                        fn_held: gesture_keys.1,
+                    },
+                );
+                let t_keymap = dwt();
+                diag::record_part(pass_phase::KEYS, t_keys.wrapping_sub(t_gate));
+                diag::record_part(pass_phase::KEYMAP, t_keymap.wrapping_sub(t_keys));
+                (reports, any_down, gesture_keys)
+            };
+            let t_stages = dwt();
             // Measurement mode: read-only, after everything above has run; one load and branch when it is off.
             if DEBUG_ON.load(Ordering::Relaxed) {
                 let end = cortex_m::peripheral::DWT::cycle_count();
                 let (front, out) = (&s.front, s.profiles.engine.outputs());
                 let seq = s.debug.on_scan(t0, end, |i| (front.filtered(i), out[i]));
                 dbg_scan = Some((seq, end));
-            }
-            // Fn + G: analog WASD on or off, once, at key-down. The engine applies it at the start of the next scan.
-            if s.kb.take_toggle() {
-                s.profiles.engine.toggle_wasd();
             }
             if s.stream.tick() {
                 let outputs = s.profiles.engine.outputs();
@@ -1388,9 +1539,19 @@ async fn scan_task(
                     );
                 }
             }
+            #[cfg(not(feature = "wireless"))]
+            let _ = any_down;
+            let t_tail = dwt();
+            diag::record_part(pass_phase::TAIL, t_tail.wrapping_sub(t_stages));
+            diag::record_part(
+                if resting.is_some() {
+                    pass_phase::REST
+                } else {
+                    pass_phase::FULL
+                },
+                t_tail.wrapping_sub(t_in),
+            );
             // for the dry hold-off: a finger on a key, or a tap still to come from one
-            // for the dry escape gesture: the Esc key and the Fn layer
-            let gesture_keys = (physical[steno_common::dry::ESC_KEY], s.kb.fn_held());
             (
                 calibrating,
                 reports,
@@ -1398,6 +1559,8 @@ async fn scan_task(
                 gesture_keys,
             )
         });
+        diag::RESTED.store(rest.rested, Ordering::Relaxed);
+        diag::FULL.store(rest.full, Ordering::Relaxed);
         let t_engine = cortex_m::peripheral::DWT::cycle_count();
         if let Some(f) = frame {
             STREAM.signal(f);
@@ -1410,7 +1573,7 @@ async fn scan_task(
         let mut m = MouseReport::ZERO;
         let mut wake = false;
         // Nothing goes out while dry, nor after it until every finger is up (`dry::Dry::suppress`)
-        let quiet = with_shared(|s| {
+        let quiet = scan_shared(|s| {
             let (esc, func) = gesture_keys;
             s.profiles.dry.watch(esc, func, &held.keyboard, ms);
             s.profiles.dry.suppress(ms, unsettled)
@@ -1471,7 +1634,7 @@ async fn scan_task(
         if r.keyboard != last.keyboard || r.bootloader != last.bootloader {
             if let Some((seq, end)) = dbg_scan {
                 if REPORTS.signaled() {
-                    with_shared(|s| s.debug.on_report_overwritten());
+                    scan_shared(|s| s.debug.on_report_overwritten());
                 }
                 REPORT_SEQ.store(seq, Ordering::Relaxed);
                 REPORT_END.store(end, Ordering::Relaxed);
@@ -1508,6 +1671,7 @@ fn release_all() {
         s.kb = Keyboard::new();
         s.kb.switch_to(s.profiles.active_keymap());
         s.pressed = [false; NUM_KEYS];
+        s.any_pressed = false;
         s.distance = [0; NUM_KEYS];
     });
     steno::release_all();
@@ -1749,6 +1913,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 3 => Response::DiagPower(wireless::diag_power()),
                 4 => Response::DiagScan(diag::scan()),
                 #[cfg(feature = "tasktime")]
+                6 => Response::DiagPass(diag::pass()),
                 5 => Response::DiagTasks(lykboard_board::tasktime::snapshot(
                     lykboard_board::leds::hclk_hz(),
                 )),

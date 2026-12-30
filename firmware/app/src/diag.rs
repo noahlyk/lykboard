@@ -8,8 +8,8 @@
 use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
 use embassy_stm32::pac;
 use steno_common::diag::{
-    self, DiagBus, DiagFaults, DiagScan, ResetCause, STACK_PAINT, SelfTest, SelfTestInput,
-    StopReason, sat16, scan_phase,
+    self, DiagBus, DiagFaults, DiagPass, DiagScan, ResetCause, STACK_PAINT, SelfTest,
+    SelfTestInput, StopReason, cpu_flags, pass_phase, sat16, scan_phase,
 };
 use steno_common::flash_layout::RESET_CAUSE_ADDR;
 
@@ -28,6 +28,18 @@ pub static ERASES: AtomicU32 = AtomicU32::new(0);
 /// Per `scan_phase`: the longest, cycles, and an average over about the last 64 passes, cycles x 16.
 static PHASE_MAX: [AtomicU32; scan_phase::COUNT] = [const { AtomicU32::new(0) }; scan_phase::COUNT];
 static PHASE_AVG: [AtomicU32; scan_phase::COUNT] = [const { AtomicU32::new(0) }; scan_phase::COUNT];
+/// Per `pass_phase`, as `PHASE_MAX` and `PHASE_AVG`.
+static PASS_MAX: [AtomicU32; pass_phase::COUNT] = [const { AtomicU32::new(0) }; pass_phase::COUNT];
+static PASS_AVG: [AtomicU32; pass_phase::COUNT] = [const { AtomicU32::new(0) }; pass_phase::COUNT];
+/// Passes that rested and that ran in full (`steno_common::rest`).
+pub static RESTED: AtomicU32 = AtomicU32::new(0);
+pub static FULL: AtomicU32 = AtomicU32::new(0);
+/// The cycle counter against the time driver: the pair read at a pass 4096 passes ago, and the rate between that one
+/// and the next (cycles per millisecond).
+static CLOCK_AT: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+static CYCLES_PER_MS: AtomicU32 = AtomicU32::new(0);
+/// CCSIDR of the instruction and the data cache, read at boot.
+static CCSIDR: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 pub static MAX_SCAN_CYCLES: AtomicU32 = AtomicU32::new(0);
 pub static REPORT_DROPS: AtomicU32 = AtomicU32::new(0);
 /// The keyboard report's way out, for `lykboard-calib typetest` (`steno_protocol::tagteam::TypeTest`): reports the
@@ -321,17 +333,98 @@ pub fn bus() -> DiagBus {
 pub fn record_phases(cycles: [u32; scan_phase::COUNT]) {
     for ((c, max), avg) in cycles.iter().zip(&PHASE_MAX).zip(&PHASE_AVG) {
         max.fetch_max(*c, Relaxed);
-        // exponential average, 1/64 of the step: x16 so that it keeps a fraction of a cycle's resolution
-        let x = c.saturating_mul(16);
-        let a = avg.load(Relaxed);
-        avg.store(
-            if x >= a {
-                a + ((x - a) >> 6)
-            } else {
-                a - ((a - x) >> 6)
-            },
-            Relaxed,
-        );
+        average(avg, *c);
+    }
+}
+
+fn average(avg: &AtomicU32, cycles: u32) {
+    // exponential average, 1/64 of the step: x16 so that it keeps a fraction of a cycle's resolution
+    let x = cycles.saturating_mul(16);
+    let a = avg.load(Relaxed);
+    avg.store(
+        if x >= a {
+            a + ((x - a) >> 6)
+        } else {
+            a - ((a - x) >> 6)
+        },
+        Relaxed,
+    );
+}
+
+/// One part of a pass's engine phase (`pass_phase`), cycles.
+#[inline]
+pub fn record_part(part: usize, cycles: u32) {
+    PASS_MAX[part].fetch_max(cycles, Relaxed);
+    average(&PASS_AVG[part], cycles);
+}
+
+/// Once per pass, with the cycle counter and the time driver's microseconds read together at its start: every 4096th
+/// pass gives the counter's real rate (a division then, about one in half a second at 8 kHz).
+#[inline]
+pub fn clock_sample(scans: u32, cycles: u32, micros: u32) {
+    if scans & 0xFFF != 0 {
+        return;
+    }
+    let (c0, t0) = (
+        CLOCK_AT[0].swap(cycles, Relaxed),
+        CLOCK_AT[1].swap(micros, Relaxed),
+    );
+    let (dc, dt) = (cycles.wrapping_sub(c0), micros.wrapping_sub(t0));
+    // the counter wraps every 19.9 s at 216 MHz: only a stretch well inside that is a measurement
+    if (1000..10_000_000).contains(&dt) && scans != 0 {
+        CYCLES_PER_MS.store((u64::from(dc) * 1000 / u64::from(dt)) as u32, Relaxed);
+    }
+}
+
+/// The caches' size registers, read once the caches are set up (`main`).
+pub fn cpu_boot() {
+    const CCSIDR_REG: *const u32 = 0xE000_ED80 as *const u32;
+    const CSSELR_REG: *mut u32 = 0xE000_ED84 as *mut u32;
+    for (sel, slot) in [(1u32, 0usize), (0, 1)] {
+        // SAFETY: the Cortex-M7's cache size selection and ID registers (ARMv7-M B3.2): a write that selects which
+        // cache CCSIDR describes (level 1, bit 0: instruction), and a read. Nothing else uses the selection.
+        let v = unsafe {
+            core::ptr::write_volatile(CSSELR_REG, sel);
+            cortex_m::asm::isb();
+            core::ptr::read_volatile(CCSIDR_REG)
+        };
+        CCSIDR[slot].store(v, Relaxed);
+    }
+}
+
+/// The pass page: the engine phase's parts, the passes that rested, what the CPU runs on.
+pub fn pass() -> DiagPass {
+    const CCR_REG: *const u32 = 0xE000_ED14 as *const u32;
+    let hclk = lykboard_board::leds::hclk_hz();
+    let per_us = (hclk / 1_000_000).max(1);
+    let sat = |v: u32| v.min(u32::from(u16::MAX)) as u16;
+    // SAFETY: SCB_CCR, a read (bit 17 IC, bit 16 DC: the caches are on).
+    let ccr = unsafe { core::ptr::read_volatile(CCR_REG) };
+    let acr = pac::FLASH.acr().read();
+    let mut cpu = 0;
+    for (on, bit) in [
+        (ccr & (1 << 17) != 0, cpu_flags::ICACHE),
+        (ccr & (1 << 16) != 0, cpu_flags::DCACHE),
+        (acr.prften(), cpu_flags::PREFETCH),
+        (acr.arten(), cpu_flags::ART),
+        (crate::rest_off(), cpu_flags::REST_OFF),
+    ] {
+        if on {
+            cpu |= bit;
+        }
+    }
+    DiagPass {
+        rested: RESTED.load(Relaxed),
+        full: FULL.load(Relaxed),
+        max_us: core::array::from_fn(|n| sat(PASS_MAX[n].load(Relaxed) / per_us)),
+        mean_q4: core::array::from_fn(|n| sat(PASS_AVG[n].load(Relaxed) / per_us)),
+        cpu,
+        flash_latency: acr.latency().to_bits(),
+        icache_kb: diag::cache_kb(CCSIDR[0].load(Relaxed)),
+        dcache_kb: diag::cache_kb(CCSIDR[1].load(Relaxed)),
+        hclk_mhz: sat(hclk / 1_000_000),
+        cycles_per_ms: CYCLES_PER_MS.load(Relaxed),
+        led_max_us: crate::leds::parts_us(),
     }
 }
 

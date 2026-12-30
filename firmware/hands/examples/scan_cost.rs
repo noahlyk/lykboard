@@ -3,7 +3,11 @@
 //! Runs the same library calls `app/src/main.rs` `scan_task` makes after the ADC scan, in the same order, on a
 //! synthetic steno session (chords pressed and released, the brain up, the steno profile), and prints the mean time of
 //! each phase on this machine. The numbers are the host's: they rank the phases (what to make faster first) and show
-//! a change's effect; the board's own per-phase times are `lykboard-calib diag`'s scan page.
+//! a change's effect; the board's own per-phase times are `lykboard-calib diag`'s scan and passes lines.
+//!
+//! The scan's rest passes (`steno_common::rest`) are on as on the board; `REST=0` in the environment runs every pass
+//! in full, as before them. `perf stat -e instructions:u` on either gives the instructions a pass (the F723 spends
+//! about two cycles on each of them: 2026-12-29, `docs/CHANGELOG.md`); `SCANS=n` sets the number of passes.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -21,18 +25,19 @@ use steno_common::keymap::{Keyboard, Reports};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::knob::{self, KnobSettings, Knobs};
 use steno_common::mouse::MouseKeys;
+use steno_common::rest::{Kept, Probe, Rest};
 use steno_common::service::ProfileService;
-use steno_hands::scankeys::{Depths, KeymapLayers, ScanKeys};
+use steno_hands::scankeys::{Depths, DepthsRead, KeymapLayers, ScanKeys};
 use steno_hands::typing::Typer;
 use steno_hands::typist::Typist;
 use steno_protocol::link::{FRAME_LEN, Header, Message};
 
 const STENO: usize = 2;
-const SCANS: u32 = 400_000;
-const PHASES: [&str; 9] = [
+const PHASES: [&str; 10] = [
     "front (calibrator, filter, depth)",
     "engine (rapid trigger, SOCD)",
-    "raw gesture + stroke keys",
+    "gate (steno prelude, probe)        + rest pass: learner's note, knob history",
+    "raw gesture + stroke keys          (full passes only, as the four below)",
     "steno capture (scan_layers)",
     "keyboard (modes, fn light, press/release, rt sync)",
     "reports + knobs + mouse",
@@ -66,6 +71,12 @@ fn link_alive() -> steno_hands::link::HandsLink {
 }
 
 fn main() {
+    let scans: u32 = std::env::var("SCANS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(400_000);
+    let resting = std::env::var("REST").map_or(true, |v| v != "0");
+    let mut gate = Rest::new();
     let rest = 2000u16;
     let span = 900u16;
     let keys_cal = [KeyCal {
@@ -110,9 +121,10 @@ fn main() {
         .map(|c| c.iter().filter_map(|id| key_index(id)).collect())
         .collect();
     let mut t = [0u128; PHASES.len()];
+    let (mut rest_ns, mut full_ns) = (0u128, 0u128);
     let mut rng = 0x1234_5678u32;
     let total_start = Instant::now();
-    for scan in 0..SCANS {
+    for scan in 0..scans {
         let ms = scan / 8 + 1;
         let us = scan * 125;
         // the depth of each key this scan
@@ -142,12 +154,66 @@ fn main() {
         front.set_learning(true);
         front.process(&raw, &mut distance);
         let p1 = Instant::now();
-        let mut scanned = *profiles.engine.process(&distance);
+        profiles.engine.process(&distance);
+        let p2 = Instant::now();
+        // the steno side as it is now, and whether the pass rests (`steno::before_scan`, the gate)
+        keys_engine.set_quiet(false);
+        keys_engine.set_output_busy(!typer.idle() || link.pending() > 0);
+        link.set_hold_strokes(typer.backlogged());
+        keys_engine.set_keys_mirror(false);
+        let stroke_cfg = profiles.engine.slot(STENO).map(|p| &p.stroke);
+        let probe = Probe {
+            epoch: 0,
+            slot: profiles.target_slot() as u8,
+            boot: false,
+            dry: profiles.dry.quiet(ms),
+            host_alive: profiles.modes.host_alive(ms),
+            brain: link.takes_strokes(ms) || link.diverting(),
+            leave: false,
+        };
+        let moved = !resting
+            || keys_engine.touched()
+            || profiles.engine.moved()
+            || match keys_engine.depths_read(true, stroke_cfg) {
+                DepthsRead::No => false,
+                DepthsRead::Scaled => profiles.engine.scaled_moved(),
+                DepthsRead::Always => true,
+            };
+        if gate.rests(&probe, moved).is_some() {
+            let engine = &profiles.engine;
+            front.note_visited(|i| (engine.actuated(i), engine.actuation(i)));
+            knobs.rest(engine, ms);
+            let p3 = Instant::now();
+            let mut r = held;
+            typist.observe(&r.keyboard, 0, None, ms, |c| {
+                let _ = link.key(c);
+            });
+            typer.env.mods = r.keyboard.0[0];
+            if let Some((rep, _)) = typer.poll_paced(true, ms) {
+                r.keyboard = rep;
+            }
+            black_box(r);
+            let p4 = Instant::now();
+            if scan % 8 == 0 {
+                let mut frame = [0u8; FRAME_LEN];
+                link.next_frame(ms, &mut frame);
+                black_box(&frame);
+            }
+            t[0] += p1.duration_since(p0).as_nanos();
+            t[1] += p2.duration_since(p1).as_nanos();
+            t[2] += p3.duration_since(p2).as_nanos();
+            t[7] += p4.duration_since(p3).as_nanos();
+            rest_ns += p4.duration_since(p0).as_nanos();
+            t[9] += p4.duration_since(p0).as_nanos();
+            continue;
+        }
+        let mut happened = profiles.engine.moved();
+        let mut scanned = *profiles.engine.outputs();
         let actuated: [bool; NUM_KEYS] = core::array::from_fn(|i| profiles.engine.actuated(i));
         let actuation: [u16; NUM_KEYS] = core::array::from_fn(|i| profiles.engine.actuation(i));
         front.note_down(&actuated, &actuation);
         let physical = scanned;
-        let p2 = Instant::now();
+        let p2b = Instant::now();
         let _tap = profiles.raw_scan(&scanned);
         let stroke_keys: [bool; NUM_KEYS] = core::array::from_fn(|k| keys_engine.in_stroke(k));
         black_box(&stroke_keys);
@@ -165,8 +231,6 @@ fn main() {
             };
             let stroke = profiles.engine.slot(STENO).map(|p| &p.stroke);
             let plover_mode = stroke.map_or(steno_common::plover::Mode::Off, |cfg| cfg.plover);
-            keys_engine.set_output_busy(!typer.idle() || link.pending() > 0);
-            link.set_hold_strokes(typer.backlogged());
             let r = keys_engine.scan_layers(
                 &mut link,
                 true,
@@ -183,7 +247,7 @@ fn main() {
                 &mut layers,
                 ms,
             );
-            black_box(keys_engine.take_plover());
+            happened |= keys_engine.take_plover().is_some();
             r
         };
         let p4 = Instant::now();
@@ -217,10 +281,11 @@ fn main() {
         }
         profiles.sync_rt(&kb, false);
         while let Some(e) = kb.take_event() {
+            happened = true;
             black_box(e);
         }
         profiles.on_scan();
-        black_box(profiles.take_profile_event());
+        happened |= profiles.take_profile_event().is_some();
         let p5 = Instant::now();
         let busy = kb.busy();
         let rebuild = edges || busy || was_busy || kb.next_deadline().is_some();
@@ -246,6 +311,23 @@ fn main() {
         black_box(out);
         black_box(*profiles.engine.taps());
         black_box(profiles.engine.gamepad());
+        let calm = !happened
+            && !rebuild
+            && !kb.mouse_active()
+            && out == knob::KnobOut::default()
+            && knobs.idle()
+            && kb.calm()
+            && profiles.settled()
+            && keys_engine.calm();
+        gate.ran(
+            calm,
+            probe,
+            Kept {
+                any_down: s.any_down,
+                esc: physical[steno_common::dry::ESC_KEY],
+                fn_held: kb.fn_held(),
+            },
+        );
         let p6 = Instant::now();
         let mut r = held;
         typist.observe(&r.keyboard, 0, None, ms, |c| {
@@ -264,15 +346,23 @@ fn main() {
             black_box((distance, pressed, has));
         }
         let p8 = Instant::now();
-        let ps = [p0, p1, p2, p3, p4, p5, p6, p7, p8];
-        for i in 0..8 {
+        let ps = [p0, p1, p2, p2b, p3, p4, p5, p6, p7, p8];
+        for i in 0..9 {
             t[i] += ps[i + 1].duration_since(ps[i]).as_nanos();
         }
-        t[8] += p8.duration_since(p0).as_nanos();
+        t[9] += p8.duration_since(p0).as_nanos();
+        full_ns += p8.duration_since(p0).as_nanos();
     }
     let wall = total_start.elapsed();
-    println!("{SCANS} scans in {:.2} s (host)", wall.as_secs_f64());
+    println!("{scans} scans in {:.2} s (host)", wall.as_secs_f64());
     for (name, ns) in PHASES.iter().zip(t) {
-        println!("{:>9.1} ns/scan  {name}", ns as f64 / f64::from(SCANS));
+        println!("{:>9.1} ns/scan  {name}", ns as f64 / f64::from(scans));
     }
+    println!(
+        "{} passes rested ({:.1} ns each), {} ran in full ({:.1} ns each)",
+        gate.rested,
+        rest_ns as f64 / f64::from(gate.rested.max(1)),
+        gate.full,
+        full_ns as f64 / f64::from(gate.full.max(1)),
+    );
 }

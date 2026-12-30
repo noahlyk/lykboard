@@ -625,3 +625,190 @@ fn random_play_never_outputs_both_keys_of_an_active_pair() {
         }
     }
 }
+
+/// What a reader of the engine can see.
+fn shown(e: &Engine) -> String {
+    let keys: Vec<_> = (0..NUM_KEYS)
+        .map(|i| {
+            (
+                e.outputs()[i],
+                e.scaled()[i],
+                e.actuated(i),
+                e.actuation(i),
+                e.rt_active(i),
+                e.held_over(i),
+                e.above_release(i),
+                *e.running_config(i).unwrap(),
+            )
+        })
+        .collect();
+    format!(
+        "{keys:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
+        e.gamepad(),
+        e.taps(),
+        e.wasd_mode(),
+        e.moved(),
+        e.scaled_moved(),
+        e.settled(),
+        e.active_slot()
+    )
+}
+
+/// `process` only looks at the keys whose depth moved, when rapid trigger alone decides the outputs. An engine that
+/// looks at every key every scan (`forget_depths`) shows the same at every scan: through presses and releases, keys
+/// that stand still at any depth, switches with keys held, edits, SOCD pairs, analog WASD, the auto rapid trigger
+/// mask, the wireless confirm scan and the noise floor coming and going.
+#[test]
+fn skipping_keys_whose_depth_stood_still_changes_nothing() {
+    use steno_common::noisefloor::NoiseFloor;
+    let mut seed = 0xFEED_F00D_1234_5678u64;
+    let mut next = |n: u32| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((seed >> 33) as u32) % n
+    };
+    let (mut a, mut b) = (
+        Engine::new(ProfileSet::defaults()),
+        Engine::new(ProfileSet::defaults()),
+    );
+    let mut depth = [0u16; NUM_KEYS];
+    // where each key is going, and how fast
+    let mut target = [0u16; NUM_KEYS];
+    let mut skipped_any = false;
+    for scan in 0..200_000u32 {
+        if next(40) == 0 {
+            let k = next(NUM_KEYS as u32) as usize;
+            target[k] = match next(4) {
+                0 => 0,
+                1 => 1000,
+                _ => next(1001) as u16,
+            };
+        }
+        for k in 0..NUM_KEYS {
+            let step = 5 + (k as u16 % 7) * 9;
+            depth[k] = if depth[k] < target[k] {
+                (depth[k] + step).min(target[k])
+            } else {
+                depth[k].saturating_sub(step).max(target[k])
+            };
+        }
+        if next(900) == 0 {
+            let what = next(9);
+            let n = next(u32::MAX);
+            for e in [&mut a, &mut b] {
+                let slot = e.active_slot();
+                match what {
+                    0 => e.activate((n % 4) as usize).unwrap(),
+                    1 => {
+                        let p = KeyParams {
+                            actuation: 150 + (n % 600) as u16,
+                            release_point: 60 + (n % 80) as u16,
+                            ..KeyParams::typing()
+                        };
+                        let target = if n & 1 == 0 {
+                            KeyTarget::All
+                        } else {
+                            KeyTarget::One((n >> 8) as usize % NUM_KEYS)
+                        };
+                        e.set_key_params(slot, field::ACTUATION | field::RELEASE_POINT, target, &p)
+                            .unwrap();
+                    }
+                    2 => {
+                        let pair = SocdPair {
+                            key_a: A as u8,
+                            key_b: B as u8,
+                            mode: SocdMode::ALL[(n % 5) as usize],
+                            hysteresis: 30,
+                        };
+                        e.set_socd(slot, 0, pair).unwrap();
+                    }
+                    3 => {
+                        e.toggle_wasd();
+                    }
+                    4 => {
+                        let allow: [bool; NUM_KEYS] =
+                            core::array::from_fn(|i| (n >> (i % 31)) & 1 == 0);
+                        e.set_rt_allow(&allow);
+                    }
+                    5 => e.set_confirm(n & 1 == 0),
+                    6 => e.set_noise_floor((n & 1 == 0).then(|| {
+                        use steno_common::calib::{CalPage, Calibration, KeyCal};
+                        let keys = core::array::from_fn(|i| KeyCal {
+                            rest: 2000,
+                            bottom: 2900,
+                            noise: (n as u16 >> (i % 5)) % 90,
+                            noise_bottom: 20,
+                        });
+                        NoiseFloor::from_calibration(&Calibration::from_page(&CalPage {
+                            keys,
+                            radio: true,
+                        }))
+                    })),
+                    7 => e.load_defaults(slot).unwrap(),
+                    _ => {
+                        let p = KeyParams {
+                            rapid_trigger: n & 1 == 0,
+                            rt_auto: n & 2 == 0,
+                            ..KeyParams::gaming()
+                        };
+                        e.set_key_params(slot, field::RAPID_TRIGGER, KeyTarget::All, &p)
+                            .unwrap();
+                    }
+                }
+            }
+        }
+        b.forget_depths();
+        let (oa, ob) = (*a.process(&depth), *b.process(&depth));
+        assert_eq!(oa, ob, "scan {scan}");
+        assert_eq!(shown(&a), shown(&b), "scan {scan}");
+        skipped_any |= !a.scaled_moved() && depth.iter().any(|&d| d > 0 && d < 1000);
+    }
+    assert!(skipped_any, "keys stood still part way down");
+}
+
+/// `moved` is about what the scan's later stages read: a key edge, a switch or an edit applied. Depths that only move
+/// are `scaled_moved`, and nothing moves on a scan with the depths of the scan before.
+#[test]
+fn moved_says_when_the_outputs_must_be_read_again() {
+    let mut s = Sim::new();
+    s.step(0, 0);
+    s.step(0, 0);
+    assert!(!s.e.moved() && !s.e.scaled_moved());
+    // on its way down, short of the actuation point: only the depth
+    s.step(200, 0);
+    assert!(!s.e.moved() && s.e.scaled_moved());
+    s.step(200, 0);
+    assert!(!s.e.moved() && !s.e.scaled_moved());
+    // inside the top dead zone the scaled depth stays 0: nothing at all
+    s.step(200, 10);
+    s.step(200, 20);
+    assert!(!s.e.moved() && !s.e.scaled_moved());
+    // the press
+    s.step(900, 20);
+    assert!(s.e.moved());
+    s.step(900, 20);
+    assert!(!s.e.moved() && !s.e.scaled_moved());
+    // an edit of the active slot and a switch are applied by the next scan, which says so
+    let p = KeyParams::typing();
+    let slot = s.e.active_slot();
+    s.e.set_key_params(slot, field::ALL, KeyTarget::All, &p)
+        .unwrap();
+    s.step(900, 20);
+    assert!(s.e.moved());
+    s.step(900, 20);
+    assert!(!s.e.moved());
+    s.e.activate((slot + 1) % NUM_SLOTS).unwrap();
+    s.step(900, 20);
+    assert!(s.e.moved());
+    // the key held over the switch is retried every scan and takes the new slot's thresholds once it is up: only
+    // that scan moves
+    s.step(900, 20);
+    assert!(!s.e.moved() && !s.e.settled());
+    s.step(0, 20);
+    assert!(s.e.moved());
+    s.step(0, 20);
+    assert!(s.e.moved() || s.e.settled());
+    s.step(0, 20);
+    assert!(!s.e.moved() && s.e.settled());
+}

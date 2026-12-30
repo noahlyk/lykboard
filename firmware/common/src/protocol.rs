@@ -9,8 +9,8 @@ use crate::debug::{
     STAMPS_PER_DRAIN, Sample, Select, Stamp,
 };
 use crate::diag::{
-    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, DiagPower, DiagScan, DiagTasks, ResetCause,
-    SelfTest, StopReason, TASK_SLOTS,
+    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, DiagPass, DiagPower, DiagScan, DiagTasks,
+    ResetCause, SelfTest, StopReason, TASK_SLOTS, pass_phase,
 };
 use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMode};
 use crate::keytable::NUM_KEYS;
@@ -827,7 +827,7 @@ impl Request {
             }
             cmd::DEBUG_STATUS => Self::DebugStatus,
             cmd::DIAG => match at(1)? {
-                page @ 0..=5 => Self::Diag { page },
+                page @ 0..=6 => Self::Diag { page },
                 _ => return Err(Status::BadArgument),
             },
             cmd::SUSPEND_POLICY => Self::SuspendPolicy {
@@ -1085,6 +1085,7 @@ pub enum Response {
     DiagPower(DiagPower),
     DiagScan(DiagScan),
     DiagTasks(DiagTasks),
+    DiagPass(DiagPass),
     DebugSamples {
         count: u8,
         items: [Sample; SAMPLES_PER_DRAIN],
@@ -1404,6 +1405,28 @@ impl Response {
                     put16(&mut b, 6 + TASK_SLOTS + 4 * n, d.long[n]);
                 }
             }
+            Self::DiagPass(d) => {
+                b[0] = cmd::DIAG;
+                b[1] = Status::Ok as u8;
+                b[2] = DIAG_VERSION;
+                b[3] = 6;
+                put32(&mut b, 4, d.rested);
+                put32(&mut b, 8, d.full);
+                for (n, (m, a)) in d.max_us.iter().zip(&d.mean_q4).enumerate() {
+                    put16(&mut b, 12 + 4 * n, *m);
+                    put16(&mut b, 14 + 4 * n, *a);
+                }
+                let at = 12 + 4 * pass_phase::COUNT;
+                b[at] = d.cpu;
+                b[at + 1] = d.flash_latency;
+                b[at + 2] = d.icache_kb;
+                b[at + 3] = d.dcache_kb;
+                put16(&mut b, at + 4, d.hclk_mhz);
+                put32(&mut b, at + 6, d.cycles_per_ms);
+                for (n, v) in d.led_max_us.iter().enumerate() {
+                    put16(&mut b, at + 10 + 2 * n, *v);
+                }
+            }
             Self::DiagBus(d) => {
                 b[0] = cmd::DIAG;
                 b[1] = Status::Ok as u8;
@@ -1700,6 +1723,22 @@ impl Response {
                         max_us: core::array::from_fn(|n| get16(b, 4 + TASK_SLOTS + 4 * n)),
                         long: core::array::from_fn(|n| get16(b, 6 + TASK_SLOTS + 4 * n)),
                     }),
+                    6 => {
+                        let at = 12 + 4 * pass_phase::COUNT;
+                        Self::DiagPass(DiagPass {
+                            rested: get32(b, 4),
+                            full: get32(b, 8),
+                            max_us: core::array::from_fn(|n| get16(b, 12 + 4 * n)),
+                            mean_q4: core::array::from_fn(|n| get16(b, 14 + 4 * n)),
+                            cpu: b[at],
+                            flash_latency: b[at + 1],
+                            icache_kb: b[at + 2],
+                            dcache_kb: b[at + 3],
+                            hclk_mhz: get16(b, at + 4),
+                            cycles_per_ms: get32(b, at + 6),
+                            led_max_us: core::array::from_fn(|n| get16(b, at + 10 + 2 * n)),
+                        })
+                    }
                     _ => return None,
                 }
             }

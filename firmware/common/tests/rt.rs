@@ -371,3 +371,53 @@ fn resync_keeps_a_held_key_and_drops_one_outside_the_new_band() {
     k.resync(&PLAIN, 380);
     assert!(!k.pressed());
 }
+
+/// What lets the engine skip a key whose depth stood still (`Engine::process`): a second step on the same depth
+/// gives no edge and leaves the state as it is, for every valid configuration, wherever the key is in its travel.
+#[test]
+fn a_second_step_on_the_same_depth_changes_nothing() {
+    let mut seed = 0x1234_5678_9ABC_DEF0u64;
+    let mut next = |n: u32| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((seed >> 33) as u32) % n
+    };
+    let mut tried = 0;
+    while tried < 400 {
+        let cfg = RtConfig {
+            actuation: next(1000) as u16,
+            release_hysteresis: 1 + next(400) as u16,
+            rapid_trigger: next(2) == 0,
+            rt_press_sensitivity: 1 + next(300) as u16,
+            rt_release_sensitivity: 1 + next(300) as u16,
+            continuous: next(2) == 0,
+            top_deadzone: next(200) as u16,
+            bottom_deadzone: next(200) as u16,
+        };
+        if cfg.validate().is_err() {
+            continue;
+        }
+        tried += 1;
+        let mut k = KeyState::new();
+        let mut d = 0i32;
+        for _ in 0..3000 {
+            // a walk over the whole travel: small steps, now and then a jump
+            d = match next(12) {
+                0 => next(u32::from(TRAVEL_FULL) + 1) as i32,
+                1..=5 => d + next(40) as i32,
+                6..=10 => d - next(40) as i32,
+                _ => d,
+            }
+            .clamp(0, i32::from(TRAVEL_FULL));
+            k.update(&cfg, d as u16);
+            let after = k;
+            assert_eq!(k.update(&cfg, d as u16), None, "{cfg:?} at {d}: {after:?}");
+            assert_eq!(k, after, "{cfg:?} at {d}");
+            // the engine's form, on the scaled depth
+            let s = cfg.scale(d as u16);
+            assert_eq!(k.update_scaled(&cfg, s), None);
+            assert_eq!(k, after);
+        }
+    }
+}

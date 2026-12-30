@@ -3,8 +3,11 @@
 //!
 //! Hot path: the scan task is not changed except for a relaxed atomic load per scan (`SCAN_WAIT`: signal that a scan
 //! has finished while a `gapped` frame waits for one) and one on a key edge (`LED_KEYS`, only a send). The LED
-//! task runs on the same thread-mode executor, so it is written as short slices with an `await` between them:
-//! no slice is longer than about 10 us (counted, not measured), so the scan can start at most that late.
+//! task runs on the same thread-mode executor, so it is written as short slices with an `await` between them: the
+//! scan can start at most one slice late. The slices were four of 19 LEDs, "about 10 us (counted, not measured)";
+//! measured on the board (2026-12-29, `lykboard-calib diag`, tasks) every tick had a poll of 50 us or more and the
+//! longest was 914 us, each of them a late scan. Now a slice is 4 LEDs, the tick's reading of the keyboard and its
+//! bookkeeping are slices of their own, and the longest of each kind is on the diag's passes page (`part`).
 //!
 //! Timeline: a tick every 4 ms on a fixed schedule (16 ms while the LEDs are off) reads the key depths into a peak per
 //! key (a tap shorter than a frame still glows). Every fourth tick renders new content: the effects in four slices
@@ -29,7 +32,7 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use lykboard_board::leds::Leds;
 use steno_common::calib::{KeyCalibration, Phase};
-use steno_common::diag::{DiagLeds, SLOW_SEND_US, SLOW_WAKE_US, StopReason, sat16};
+use steno_common::diag::{DiagLeds, SLOW_SEND_US, SLOW_WAKE_US, StopReason, led_part, sat16};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::ledmap::{LED_COUNT, mask_by_led};
 use steno_common::ledsvc::{KeyboardState, LedService, Roles, roles};
@@ -54,9 +57,34 @@ const _: () = match steno_leds::encode::spi_hz(steno_common::clocks::PCLK2_HZ) {
 };
 /// Tick while the LEDs are off: only waking on a key matters.
 const OFF_TICK_MS: u64 = 16;
-const SLICES: usize = 4;
+const SLICES: usize = 19;
 /// LEDs per slice.
 const SLICE: usize = LED_COUNT.div_ceil(SLICES);
+
+/// LEDs `first..last` of slice `i` (the last slice ends with the chain).
+const fn slice(i: usize) -> (usize, usize) {
+    let (first, last) = (i * SLICE, (i + 1) * SLICE);
+    (
+        if first < LED_COUNT { first } else { LED_COUNT },
+        if last < LED_COUNT { last } else { LED_COUNT },
+    )
+}
+
+/// The longest stretch of each kind between two of the task's `await`s, cycles (`steno_common::diag::led_part`).
+static PART_MAX: [AtomicU32; led_part::COUNT] = [const { AtomicU32::new(0) }; led_part::COUNT];
+
+/// Ends a stretch of kind `part` that began at `*since` (the cycle counter), and begins the next.
+#[inline]
+fn part(part: usize, since: &mut u32) {
+    let now = cortex_m::peripheral::DWT::cycle_count();
+    PART_MAX[part].fetch_max(now.wrapping_sub(*since), Ordering::Relaxed);
+    *since = now;
+}
+
+/// The longest stretch of each kind since boot, microseconds (saturating).
+pub fn parts_us() -> [u16; led_part::COUNT] {
+    core::array::from_fn(|n| sat16(PART_MAX[n].load(Ordering::Relaxed) / CYCLES_PER_US))
+}
 /// Bytes sent per frame, in one transfer: the low lead, the chain's LEDs and the latch (the buffer holds 76 LEDs).
 const FRAME_LEN: usize = frame_len(LED_COUNT);
 
@@ -278,7 +306,7 @@ impl RoleCache {
 
 /// Reads the keyboard's state (scan task's `Shared`), under its lock for a moment.
 fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
-    super::with_shared(|s| {
+    super::peek_shared(|s| {
         snap.depth = s.distance;
         let st = &mut snap.state;
         st.pressed = mask_by_led(|k| s.pressed[k]);
@@ -374,6 +402,7 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
             next = now_at;
         }
         Timer::at(next).await;
+        let mut since = cortex_m::peripheral::DWT::cycle_count();
         tick = tick.wrapping_add(1);
         snapshot(&mut cache, &mut snap);
         snap.state.brain = super::steno::brain_state();
@@ -381,6 +410,9 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         snap.state.rescue = RESCUE.load(Ordering::Relaxed);
         snap.state.usb = usb_state();
         snap.state.flashing = super::steno::brain_flashing(super::now_ms());
+        part(led_part::READ, &mut since);
+        yield_now().await;
+        since = cortex_m::peripheral::DWT::cycle_count();
         // keys, alerts
         let codes = LED_KEYS.swap(0, Ordering::Relaxed);
         let knob_steps = KNOB_STEPS.swap(0, Ordering::Relaxed);
@@ -424,6 +456,8 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
             }
             s.sample(&snap.depth);
         });
+        part(led_part::STATE, &mut since);
+        yield_now().await;
         if !tick.is_multiple_of(TICKS_PER_FRAME) && powered {
             // between two content frames: the next dither step of the same one, or the same frame again when no channel
             // has a fraction, so a chain garbled by a glitch on its supply or data line is rewritten within a tick
@@ -433,6 +467,7 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
             continue;
         }
         // a content frame: begin, effects in slices, the cap in slices, then it goes out
+        since = cortex_m::peripheral::DWT::cycle_count();
         let plan;
         (plan, sync) = SVC.lock(|s| {
             let s = &mut *s.borrow_mut();
@@ -456,35 +491,42 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
             sending = false;
             continue;
         }
+        part(led_part::STATE, &mut since);
+        yield_now().await;
+        since = cortex_m::peripheral::DWT::cycle_count();
         let (mut load, mut base) = (Load::default(), Load::default());
         for i in 0..SLICES {
+            let (first, last) = slice(i);
             let (l, b) = SVC.lock(|s| {
                 let s = &mut *s.borrow_mut();
-                s.render16(i * SLICE, (i + 1) * SLICE, &mut hi);
-                s.load_slice(&hi, i * SLICE, (i + 1) * SLICE)
+                s.render16(first, last, &mut hi);
+                s.load_slice(&hi, first, last)
             });
             (load, base) = (load.add(l), base.add(b));
+            part(led_part::RENDER, &mut since);
             yield_now().await;
+            since = cortex_m::peripheral::DWT::cycle_count();
         }
         let k = SVC.lock(|s| s.borrow_mut().cap16(load, base));
         let mut after = Load::default();
         for i in 0..SLICES {
-            after = after.add(SVC.lock(|s| {
-                s.borrow_mut()
-                    .scale16_slice(&mut hi, i * SLICE, (i + 1) * SLICE, k)
-            }));
+            let (first, last) = slice(i);
+            after = after.add(SVC.lock(|s| s.borrow_mut().scale16_slice(&mut hi, first, last, k)));
+            part(led_part::CAP, &mut since);
             yield_now().await;
+            since = cortex_m::peripheral::DWT::cycle_count();
         }
         // the burst of what the cap left: rarely over, and then the whole frame is scaled
         let k = SVC.lock(|s| s.borrow_mut().burst16());
         if k < steno_leds::power::FULL {
             after = Load::default();
             for i in 0..SLICES {
-                after = after.add(SVC.lock(|s| {
-                    s.borrow_mut()
-                        .burst_slice(&mut hi, i * SLICE, (i + 1) * SLICE, k)
-                }));
+                let (first, last) = slice(i);
+                after =
+                    after.add(SVC.lock(|s| s.borrow_mut().burst_slice(&mut hi, first, last, k)));
+                part(led_part::CAP, &mut since);
                 yield_now().await;
+                since = cortex_m::peripheral::DWT::cycle_count();
             }
         }
         let (ma, burst_nc, burst_limited, limit) = SVC.lock(|s| {
@@ -519,9 +561,11 @@ async fn send(
     sync: Sync,
 ) {
     for i in 0..SLICES {
-        let (first, last) = ((i * SLICE).min(LED_COUNT), ((i + 1) * SLICE).min(LED_COUNT));
+        let mut since = cortex_m::peripheral::DWT::cycle_count();
+        let (first, last) = slice(i);
         dither.step(hi, frame, first, last);
         encode_range(frame, buf, first, last);
+        part(led_part::SEND, &mut since);
         yield_now().await;
     }
     if sync == Sync::Gapped {

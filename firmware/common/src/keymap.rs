@@ -934,6 +934,19 @@ impl Keyboard {
         self.engine.all_up()
     }
 
+    /// Nothing happens here until a key goes down or up: `tick` would change nothing at any time (no report step
+    /// pending or being counted out, no tap dance or one-shot in flight), nothing waits to be taken (`take_event`,
+    /// `take_toggle`, `take_knobs`), and no mouse or knob key is held (those are read by depth every scan).
+    pub fn calm(&self) -> bool {
+        self.out.queue.settled()
+            && self.engine.time_idle()
+            && self.out.events.is_empty()
+            && !self.out.toggle
+            && self.out.mouse_held == 0
+            && self.out.knob_held == 0
+            && self.out.knob_pressed == KnobInput::IDLE
+    }
+
     /// Something is still to be shown (taps, ordered events): reports may change without a key edge.
     pub const fn busy(&self) -> bool {
         self.out.queue.busy()

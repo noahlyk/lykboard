@@ -265,3 +265,86 @@ fn release_all_drops_everything_in_flight() {
     assert_eq!(usages(&b.kb.reports().keyboard), [] as [u8; 0]);
     assert!(b.kb.all_up() && !b.kb.busy());
 }
+
+/// `Keyboard::calm`: nothing happens there until a key goes down or up. On the typing keymap (home-row mods, layer
+/// taps, one-shots, tap dances, layers), keys pressed and released at every pace: whenever the keyboard says it is
+/// calm, a tick changes nothing but its clock, now or an hour later, the report stays, and nothing waits to be taken.
+#[test]
+fn a_calm_keyboard_does_nothing_on_a_tick() {
+    use steno_common::keytable::NUM_KEYS;
+    let map = Keymap::default_for_slot(1);
+    let mut kb = Keyboard::new();
+    kb.configure(&map);
+    let mut seed = 0x0BAD_CAFE_DEAD_BEEFu64;
+    let mut next = |n: u32| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((seed >> 33) as u32) % n
+    };
+    // the state without the clock `tick` sets
+    let state = |kb: &Keyboard| {
+        let s = format!("{kb:?}");
+        let (at, end) = (
+            s.rfind(", now: ").unwrap(),
+            s.rfind(", scan_div: ").unwrap(),
+        );
+        format!("{}{}", &s[..at], &s[end..])
+    };
+    let mut down = [false; NUM_KEYS];
+    let (mut calm, mut not) = (0, 0);
+    for scan in 0..60_000u32 {
+        let now = scan / 8;
+        kb.tick(&map, now);
+        if next(60) == 0 {
+            let k = next(NUM_KEYS as u32) as usize;
+            down[k] = !down[k];
+            if down[k] {
+                kb.press_in(&map, k);
+            } else {
+                kb.release_in(&map, k);
+            }
+        }
+        // now and then every key comes up for a while
+        if next(4000) == 0 {
+            for (k, d) in down.iter_mut().enumerate() {
+                if core::mem::take(d) {
+                    kb.release_in(&map, k);
+                }
+            }
+        }
+        while kb.take_event().is_some() {}
+        let _ = kb.take_toggle();
+        let _ = kb.take_knobs(&[0; NUM_KEYS]);
+        if !kb.calm() {
+            not += 1;
+            continue;
+        }
+        calm += 1;
+        assert!(!kb.busy() && kb.next_deadline().is_none() && !kb.pending());
+        assert!(!kb.mouse_active() && !kb.knob_active());
+        let before = state(&kb);
+        let reports = kb.reports();
+        for later in [now, now + 1, now + 200, now + 3_600_000] {
+            let mut k = kb.clone();
+            k.tick(&map, later);
+            let after = state(&k);
+            if after != before {
+                let at = after
+                    .bytes()
+                    .zip(before.bytes())
+                    .position(|(x, y)| x != y)
+                    .unwrap_or(0);
+                let cut = |s: &str| s[at.saturating_sub(200)..(at + 200).min(s.len())].to_owned();
+                panic!(
+                    "scan {scan}, a tick at {later} changed a calm keyboard:\n  before ...{}...\n  after  ...{}...",
+                    cut(&before),
+                    cut(&after)
+                );
+            }
+            assert_eq!(k.reports(), reports);
+            assert!(k.take_event().is_none() && !k.take_toggle());
+        }
+    }
+    assert!(calm > 5_000 && not > 5_000, "{calm} calm, {not} not");
+}

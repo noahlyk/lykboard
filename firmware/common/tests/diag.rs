@@ -25,8 +25,8 @@
 )]
 
 use steno_common::diag::{
-    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, DiagScan, DiagTasks, ResetCause, SLOW_WAKE_US,
-    SelfTest, StopReason, TASK_SLOTS, scan_phase, task,
+    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, DiagPass, DiagScan, DiagTasks, ResetCause,
+    SLOW_WAKE_US, SelfTest, StopReason, TASK_SLOTS, cache_kb, cpu_flags, scan_phase, task,
 };
 use steno_common::protocol::{PROTOCOL_VERSION, Request, Response, Status, cmd};
 use steno_common::suspend::Policy;
@@ -101,6 +101,61 @@ const fn scan() -> DiagScan {
     }
 }
 
+const fn pass() -> DiagPass {
+    DiagPass {
+        rested: 7_900_000,
+        full: 100_123,
+        max_us: [14, 9, 4, 120, 90, 6, 31, 260],
+        mean_q4: [
+            9 * 16 + 5,
+            4 * 16,
+            2 * 16 + 1,
+            70 * 16,
+            60 * 16,
+            3 * 16,
+            17 * 16 + 8,
+            190 * 16,
+        ],
+        cpu: cpu_flags::ICACHE | cpu_flags::DCACHE,
+        flash_latency: 7,
+        icache_kb: 8,
+        dcache_kb: 8,
+        hclk_mhz: 216,
+        cycles_per_ms: 216_004,
+        led_max_us: [41, 38, 44, 12, 0xFFFF],
+    }
+}
+
+#[test]
+fn the_pass_page_round_trips_and_fits() {
+    let p = Response::DiagPass(pass());
+    let b = p.encode();
+    assert_eq!(b[3], 6);
+    assert_eq!(Response::decode(cmd::DIAG, &b), Some(p));
+    // page 6 fills the report: the LED task's stretches are its last ten bytes
+    assert_eq!(b.len(), 64);
+    assert_eq!(&b[54..], [41, 0, 38, 0, 44, 0, 12, 0, 0xFF, 0xFF]);
+    assert_eq!(
+        Request::decode(&Request::Diag { page: 6 }.encode()),
+        Some(Request::Diag { page: 6 })
+    );
+    let mut b = Request::Diag { page: 6 }.encode();
+    b[1] = 7;
+    assert_eq!(Request::decode(&b), None);
+}
+
+#[test]
+fn cache_sizes_from_ccsidr() {
+    // 8 KB, 2 ways, 32-byte lines, 128 sets (the F72x instruction cache) and 4 ways of 64 sets (its data cache)
+    let ccsidr = |sets: u32, ways: u32, line_log2: u32| {
+        ((sets - 1) << 13) | ((ways - 1) << 3) | (line_log2 - 4)
+    };
+    assert_eq!(cache_kb(ccsidr(128, 2, 5)), 8);
+    assert_eq!(cache_kb(ccsidr(64, 4, 5)), 8);
+    assert_eq!(cache_kb(ccsidr(256, 4, 5)), 32);
+    assert_eq!(cache_kb(ccsidr(32768, 1024, 5)), 255);
+}
+
 fn tasks() -> DiagTasks {
     let mut t = DiagTasks::default();
     for n in 0..TASK_SLOTS {
@@ -154,6 +209,7 @@ fn diag_requests_round_trip() {
         Request::Diag { page: 3 },
         Request::Diag { page: 4 },
         Request::Diag { page: 5 },
+        Request::Diag { page: 6 },
         Request::SuspendPolicy { policy: None },
         Request::SuspendPolicy {
             policy: Some(Policy::KeepSensors),
@@ -166,7 +222,7 @@ fn diag_requests_round_trip() {
     }
     assert_eq!(Request::Diag { page: 0 }.encode()[0], cmd::DIAG);
     let mut b = Request::Diag { page: 0 }.encode();
-    b[1] = 6;
+    b[1] = 7;
     assert_eq!(Request::decode_checked(&b), Err(Status::BadArgument));
     let mut b = Request::SuspendPolicy { policy: None }.encode();
     b[1] = 7;

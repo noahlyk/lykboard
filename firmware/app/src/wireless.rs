@@ -217,6 +217,11 @@ pub fn calibration_changed() {
     CAL_CHANGED.store(true, Ordering::Relaxed);
 }
 
+/// The bench flag `FULL_PASSES`: the scan runs every pass in full (`steno_common::rest`).
+pub fn full_passes() -> bool {
+    BENCH.load(Ordering::Relaxed) & u32::from(bench::FULL_PASSES) != 0
+}
+
 /// The radio link is connected and running next to the sensors now (wireless, or the bench flag): a calibration
 /// taken now has the radio's noise in it.
 pub fn radio_streaming() -> bool {
@@ -295,6 +300,8 @@ pub fn wired() -> bool {
 /// whatever the keymap says. `Fn+Space` acts in `Confirm` (on release, or as the gesture).
 struct RadioKeys {
     taken: [bool; NUM_KEYS],
+    /// Some key is taken (kept by `filter`, for `Rig::radio_calm`).
+    any_taken: bool,
     host: HostKeys,
     passkey: u32,
     digits: u8,
@@ -303,6 +310,7 @@ struct RadioKeys {
 impl RadioKeys {
     const NONE: Self = Self {
         taken: [false; NUM_KEYS],
+        any_taken: false,
         host: HostKeys::new(),
         passkey: 0,
         digits: 0,
@@ -380,6 +388,7 @@ impl RadioKeys {
         for (d, &t) in down.iter_mut().zip(&self.taken) {
             *d &= !t;
         }
+        self.any_taken = self.taken.contains(&true);
         if !passkey {
             (self.passkey, self.digits) = (0, 0);
         }
@@ -612,6 +621,20 @@ impl Rig {
         }
     }
 
+    /// [`Self::radio_keys`] would do nothing on this scan, whatever keys are down: the physical Fn key is up
+    /// (`travel`: how deep each key is), no passkey is being typed, no key is taken, and neither the dongle gesture
+    /// nor the Bluetooth chords wait for a key to come up or for time to pass. One of the conditions of a rest pass
+    /// (`steno_common::rest`): while Fn is held every pass runs in full.
+    pub fn radio_calm(&self, travel: &[u16; NUM_KEYS]) -> bool {
+        !Confirm::fn_down(travel)
+            && !PASSKEY_WANTED.load(Ordering::Relaxed)
+            && !self.keys.any_taken
+            && self.keys.host.idle()
+            && self.keys.passkey == 0
+            && self.keys.digits == 0
+            && CONFIRM.lock(Cell::get).idle()
+    }
+
     /// Fn + thumb radio keys and the passkey: taken out of `down`. `travel`: how deep each physical key is.
     ///
     /// `raw_tap`: the Fn + Space press of this scan was the raw profile's gesture (enter or leave, `rawgesture`): it
@@ -647,7 +670,9 @@ impl Rig {
         steno: bool,
         ms: u32,
     ) -> bool {
-        let moving = activity || shared.distance.iter().any(|&d| d >= WAKE_DEPTH);
+        // the deepest key of this scan's depths (`Frontend::deepest`: no pass over the keys here, on every scan)
+        let deepest = shared.front.deepest();
+        let moving = activity || deepest >= WAKE_DEPTH;
         // the cable to plan by: what the chip booted with until a change is certain (`steno_common::vbus`)
         let host = crate::leds::USB_CONFIGURED.load(Ordering::Relaxed)
             && !super::SUSPENDED.load(Ordering::Relaxed);
@@ -709,7 +734,7 @@ impl Rig {
             .profiles
             .engine
             .set_confirm(wireless && plan.tier == Tier::Active);
-        self.idle = !moving && shared.distance.iter().all(|&d| d < TRAVEL_FULL / 50);
+        self.idle = !moving && deepest < TRAVEL_FULL / 50;
         if self.restart.step(ms, cable.restart, flash_busy) == Go::Now {
             return true;
         }

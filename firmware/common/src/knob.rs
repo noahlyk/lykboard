@@ -495,7 +495,7 @@ impl KnobInput {
 }
 
 /// The depths of the last `KNOB_STAB_BASE_MS` milliseconds, one snapshot each: where a stroke started.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct History {
     depths: [[u16; NUM_KEYS]; KNOB_STAB_BASE_MS],
     next: usize,
@@ -595,7 +595,7 @@ pub struct KnobOut {
 }
 
 /// A press whose speed is still being read.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stab {
     end: usize,
     key: usize,
@@ -605,7 +605,7 @@ struct Stab {
 }
 
 /// The extra weight of a key from its last fast downstroke, in 1/1024.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Boost {
     peak: u32,
     at: u32,
@@ -651,7 +651,7 @@ impl Boost {
 }
 
 /// The running state of one pair.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Pair {
     /// The sum towards the next repeat step of each end. With the ends netted only one of them runs.
     sum: [u32; 2],
@@ -681,6 +681,18 @@ impl Pair {
         owed: [0; 2],
         stab: None,
     };
+
+    /// As `IDLE`: what a step with nothing pressed or held leaves it as, and leaves alone.
+    fn is_idle(&self) -> bool {
+        self.sum == [0; 2]
+            && self.due == [None; 2]
+            && self.boost.iter().all(|b| b.peak == 0 && b.at == 0)
+            && self.lifting.is_none()
+            && self.held == [false; 2]
+            && self.entered == [None; 2]
+            && self.owed == [0; 2]
+            && self.stab.is_none()
+    }
 
     fn owe(&mut self, end: usize) {
         self.owed[end] = (self.owed[end] + 1).min(MAX_OWED);
@@ -842,7 +854,7 @@ impl Pair {
 }
 
 /// Turns the held knob keys into steps. One `step` per scan.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Knobs {
     history: History,
     pairs: [Pair; NUM_KNOBS],
@@ -888,6 +900,17 @@ impl Knobs {
         } else {
             KNOB_PULSE_MS
         };
+    }
+
+    /// No knob key is held and no step is owed, due, down or being spaced: a `step` with `KnobInput::IDLE` only takes
+    /// the depths into the history and returns `KnobOut::default()` (`rest` is that step).
+    pub fn idle(&self) -> bool {
+        self.down.is_none() && self.up_since.is_none() && self.pairs.iter().all(Pair::is_idle)
+    }
+
+    /// `step` for a scan with no knob key pressed or held, while `idle`: the depths go into the history, nothing else.
+    pub const fn rest(&mut self, engine: &Engine, now: u32) {
+        self.history.push(engine.scaled(), now);
     }
 
     /// One scan at time `now` (milliseconds), after the engine's, with Shift held or not.

@@ -71,7 +71,7 @@ impl State {
 
 /// After a scan: takes over the keys the frontend locked in or unlocked.
 pub fn on_scan(s: &mut Shared) {
-    if s.front.keys_in_press() > 0 || s.pressed.iter().any(|&p| p) {
+    if s.front.keys_in_press() > 0 || s.any_pressed {
         s.autocal.last_active = Some(now_ms());
     }
     let mut changed = false;

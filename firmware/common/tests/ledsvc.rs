@@ -521,18 +521,22 @@ fn the_depth_view_follows_the_sampled_depth_through_the_service() {
     assert!(g.0[other].b > g.0[other].r, "{:?}", g.0[other]);
 }
 
-/// The firmware's path (`render16` and `load_slice` in four slices, `cap16`, `scale16_slice`, `done`) gives the
-/// frame, the burst and the cap of the one-call path (`finish16`): the slices' counts add up to the frame's.
+/// The firmware's path (`render16` and `load_slice` in slices, `cap16`, `scale16_slice`, `done`) gives the
+/// frame, the burst and the cap of the one-call path (`finish16`): the slices' counts add up to the frame's. In
+/// the firmware's 19 slices of 4 LEDs, in the four of 19 it had before, and in slices that do not divide the chain.
 #[test]
 fn the_sliced_cap_matches_the_one_call_cap_burst_included() {
     use steno_leds::color::Frame16;
     use steno_leds::power::{BURST_NC, Load};
-    for (brightness, mode, pressed) in [
-        (192u8, Mode::Solid, 0u128),
-        (192, Mode::Reactive, !0u128),
-        (100, Mode::Reactive, 0xFF00),
-        (24, Mode::Breathe, 0),
-    ] {
+    for (slices, (brightness, mode, pressed)) in [19usize, 4, 7, 76].into_iter().flat_map(|n| {
+        [
+            (192u8, Mode::Solid, 0u128),
+            (192, Mode::Reactive, !0u128),
+            (100, Mode::Reactive, 0xFF00),
+            (24, Mode::Breathe, 0),
+        ]
+        .map(|c| (n, c))
+    }) {
         let mut cfg = LedConfig::DEFAULT;
         cfg.brightness = brightness;
         cfg.mode = mode;
@@ -555,28 +559,36 @@ fn the_sliced_cap_matches_the_one_call_cap_burst_included() {
             let mut one = Frame16::BLACK;
             a.render16(0, LED_COUNT, &mut one);
             let ma_one = a.finish16(&mut one);
-            let slice = LED_COUNT.div_ceil(4);
+            let size = LED_COUNT.div_ceil(slices);
+            // as the LED task cuts them: the last slice ends with the chain
+            let slice = |i: usize| ((i * size).min(LED_COUNT), ((i + 1) * size).min(LED_COUNT));
             let mut sliced = Frame16::BLACK;
             let (mut load, mut base) = (Load::default(), Load::default());
-            for i in 0..4 {
-                b.render16(i * slice, (i + 1) * slice, &mut sliced);
-                let (l, u) = b.load_slice(&sliced, i * slice, (i + 1) * slice);
+            for i in 0..slices {
+                let (first, last) = slice(i);
+                b.render16(first, last, &mut sliced);
+                let (l, u) = b.load_slice(&sliced, first, last);
                 (load, base) = (load.add(l), base.add(u));
             }
             let k = b.cap16(load, base);
             let mut after = Load::default();
-            for i in 0..4 {
-                after = after.add(b.scale16_slice(&mut sliced, i * slice, (i + 1) * slice, k));
+            for i in 0..slices {
+                let (first, last) = slice(i);
+                after = after.add(b.scale16_slice(&mut sliced, first, last, k));
             }
             let k = b.burst16();
             if k < steno_leds::power::FULL {
                 after = Load::default();
-                for i in 0..4 {
-                    after = after.add(b.burst_slice(&mut sliced, i * slice, (i + 1) * slice, k));
+                for i in 0..slices {
+                    let (first, last) = slice(i);
+                    after = after.add(b.burst_slice(&mut sliced, first, last, k));
                 }
             }
             let ma_sliced = b.done(after.peak_ua());
-            assert_eq!(sliced, one, "{brightness} {mode:?} at {now}");
+            assert_eq!(
+                sliced, one,
+                "{slices} slices, {brightness} {mode:?} at {now}"
+            );
             assert_eq!(ma_sliced, ma_one);
             assert_eq!(b.engine.last_burst_nc, a.engine.last_burst_nc);
             assert_eq!(b.engine.last_limit, a.engine.last_limit);

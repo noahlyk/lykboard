@@ -206,6 +206,12 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
         self.down == 0 && self.dt.is_idle() && self.osm.armed().next().is_none()
     }
 
+    /// `tick` has nothing to do at any time: no tap dance in flight (held ones included) and no one-shot waiting on
+    /// its timeout. It stays so until a key goes down or up.
+    pub fn time_idle(&self) -> bool {
+        self.dt.is_idle() && self.osm.next_deadline().is_none()
+    }
+
     /// When the engine next needs `tick` for time to decide something (tap-dance term or window, one-shot timeout).
     pub fn next_deadline(&self) -> Option<Ms> {
         match (self.dt.next_deadline(), self.osm.next_deadline()) {

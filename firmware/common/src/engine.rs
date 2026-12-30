@@ -35,6 +35,12 @@ use crate::rt::{KeyState, RtConfig, Scaler};
 use crate::socd::{MAX_SOCD_PAIRS, PairState, SocdPair};
 use crate::strokecfg::DepthStrokeCfg;
 
+/// A second rapid trigger step on the same depth does nothing with these thresholds (`rt::KeyState::update_scaled`:
+/// with a zero sensitivity a key at its extreme would flip on every step).
+const fn steady_cfg(c: &RtConfig) -> bool {
+    c.release_hysteresis != 0 && c.rt_press_sensitivity != 0 && c.rt_release_sensitivity != 0
+}
+
 /// Which keys a `set_key_params` call covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyTarget<'a> {
@@ -90,6 +96,18 @@ pub struct Engine {
     any_held_over: bool,
     /// Pressed and confirmed (confirm mode), what SOCD sees.
     conf: [bool; NUM_KEYS],
+    /// The depths the last `process` ran on, valid while `memo`: a key whose depth is the same is not looked at again
+    /// (its scaler step and rapid trigger step are functions of the depth and of state that only they change).
+    last_depths: [u16; NUM_KEYS],
+    /// `last_depths` is the last scan's and nothing since has changed what a key's step works with (`compile` and
+    /// `set_confirm` clear it, `apply_allow` and `apply_held_over` when they change a key).
+    memo: bool,
+    /// Every key's hysteresis and sensitivities in force are non-zero (a validated profile's are): what makes a
+    /// repeated rapid trigger step a no-op. Without it no key is ever skipped.
+    steady: bool,
+    /// What the last `process` did (`moved`, `scaled_moved`).
+    moved: bool,
+    scaled_moved: bool,
 }
 
 impl Engine {
@@ -127,6 +145,11 @@ impl Engine {
             conf: [false; NUM_KEYS],
             held_over: [false; NUM_KEYS],
             any_held_over: false,
+            last_depths: [0; NUM_KEYS],
+            memo: false,
+            steady: false,
+            moved: true,
+            scaled_moved: true,
         };
         e.compile(None);
         e
@@ -149,6 +172,32 @@ impl Engine {
     /// Output of the last `process`: which keys are down after rapid trigger and SOCD.
     pub const fn outputs(&self) -> &[bool; NUM_KEYS] {
         &self.out
+    }
+
+    /// The last `process` changed something a reader of `outputs`, `actuated`, `actuation`, `rt_active` or
+    /// `held_over` can see: a key went down or up (by its own thresholds or after SOCD, binds and WASD), a slot
+    /// switch or an edit was applied, or a key took another configuration (the auto rapid trigger mask, a
+    /// held-over key that came up). False: all of those read as they did after the `process` before. Depths alone
+    /// (`scaled`, the stick, the bind taps) are `scaled_moved`.
+    pub const fn moved(&self) -> bool {
+        self.moved
+    }
+
+    /// The last `process` gave some key another scaled depth than the one before (`scaled`), or `moved`.
+    pub const fn scaled_moved(&self) -> bool {
+        self.scaled_moved || self.moved
+    }
+
+    /// The next `process` looks at every key again, whether its depth stood still or not. Nothing needs this: it is
+    /// what the tests compare the skipping against.
+    pub const fn forget_depths(&mut self) {
+        self.memo = false;
+    }
+
+    /// Nothing waits for the next `process` but the depths: no switch or edit to apply, no auto rapid trigger change
+    /// or held-over key to retry.
+    pub const fn settled(&self) -> bool {
+        self.pending_slot.is_none() && !self.dirty && !self.allow_dirty && !self.any_held_over
     }
 
     /// Key `i` actuated at the last `process` by its own thresholds (rapid trigger, the noise floor, the confirm scan),
@@ -353,8 +402,10 @@ impl Engine {
         }
     }
 
-    fn apply_allow(&mut self) {
+    /// Returns whether any key's rapid trigger was switched.
+    fn apply_allow(&mut self) -> bool {
         let mut left = false;
+        let mut changed = false;
         for i in 0..NUM_KEYS {
             // a held-over key takes its whole configuration, rapid trigger included, once it is up
             if self.held_over[i] {
@@ -364,12 +415,15 @@ impl Engine {
             if self.cfg[i].rapid_trigger != want {
                 if self.rt[i].idle() {
                     self.cfg[i].rapid_trigger = want;
+                    changed = true;
                 } else {
                     left = true;
                 }
             }
         }
         self.allow_dirty = left;
+        self.memo &= !changed;
+        changed
     }
 
     /// Key `i`'s configuration in the active slot as things are now: its parameters, the noise floor, its rapid
@@ -388,8 +442,10 @@ impl Engine {
 
     /// The held-over keys that are up again, and back above the active slot's release point, take its
     /// configuration (so the new thresholds cannot press a key on its way up). Before the scan's samples.
-    fn apply_held_over(&mut self, depths: &[u16; NUM_KEYS]) {
+    /// Returns whether any key took the active slot's configuration.
+    fn apply_held_over(&mut self, depths: &[u16; NUM_KEYS]) -> bool {
         let mut left = false;
+        let mut changed = false;
         for i in 0..NUM_KEYS {
             if !self.held_over[i] {
                 continue;
@@ -399,19 +455,24 @@ impl Engine {
             let d = scaler.apply(depths[i]);
             if self.rt[i].idle() && d <= new.reset_point() {
                 self.held_over[i] = false;
+                self.steady &= steady_cfg(&new);
                 self.cfg[i] = new;
                 self.scaler[i] = scaler;
                 self.rt[i].resync(&new, d);
+                changed = true;
             } else {
                 left = true;
             }
         }
         self.any_held_over = left;
+        self.memo &= !changed;
+        changed
     }
 
     /// Compiles the active slot into the running configuration. With `reseed = Some((depths, all))`, keys and pairs
     /// that differ from the old configuration (every one if `all`) get their state re-seeded from `depths`.
     fn compile(&mut self, reseed: Option<(&[u16; NUM_KEYS], bool)>) {
+        self.memo = false;
         self.allow_dirty = false;
         let switched = reseed.is_some_and(|(_, all)| all);
         self.any_held_over = false;
@@ -435,6 +496,7 @@ impl Engine {
                 self.rt[i].resync(&new, d);
             }
         }
+        self.steady = self.cfg.iter().all(steady_cfg);
         let slot = &self.slots[self.active];
         self.n_active = 0;
         for p in 0..MAX_SOCD_PAIRS {
@@ -483,25 +545,63 @@ impl Engine {
 
     /// Runs one scan on calibrated depths (0..=`TRAVEL_FULL`, before dead zones) and returns which keys are down.
     pub fn process(&mut self, depths: &[u16; NUM_KEYS]) -> &[bool; NUM_KEYS] {
-        if self.pending_slot.is_some() || self.dirty {
+        // a switch or an edit, or a key that took another configuration at last (the auto rapid trigger mask, a
+        // held-over key that is up): readers must look again. The retries that changed nothing are not that.
+        self.moved = self.pending_slot.is_some() || self.dirty;
+        self.scaled_moved = false;
+        if self.moved {
             self.apply_pending(depths);
         }
         if self.allow_dirty {
-            self.apply_allow();
+            self.moved |= self.apply_allow();
         }
         if self.any_held_over {
-            self.apply_held_over(depths);
+            self.moved |= self.apply_held_over(depths);
         }
+        // Rapid trigger alone decides the outputs (no confirm scan, no SOCD pair, digital WASD with no key still
+        // masked, no bind): `out[i]` is `rt[i].pressed()` for every key, and stays so for a key that is skipped.
+        let plain = self.steady
+            && !self.confirm
+            && self.n_active == 0
+            && self.n_binds == 0
+            && !self.any_masked
+            && self.extras.mode == WasdMode::Digital;
+        if plain && self.memo {
+            // Only the keys whose depth moved: for the others the scaler gives the same scaled depth, and a rapid
+            // trigger step on the depth it has already seen changes nothing (`rt` tests: `update_is_idempotent`).
+            for i in 0..NUM_KEYS {
+                let depth = depths[i];
+                if depth == self.last_depths[i] {
+                    continue;
+                }
+                self.last_depths[i] = depth;
+                let d = self.scaler[i].apply(depth);
+                if d == self.scaled[i] {
+                    continue;
+                }
+                self.scaled[i] = d;
+                self.scaled_moved = true;
+                if self.rt[i].update_scaled(&self.cfg[i], d).is_some() {
+                    self.out[i] = self.rt[i].pressed();
+                    self.moved = true;
+                }
+            }
+            return &self.out;
+        }
+        let before = self.out;
         if self.confirm {
             self.scan_confirmed(depths);
         } else {
             for i in 0..NUM_KEYS {
                 let d = self.scaler[i].apply(depths[i]);
+                self.scaled_moved |= d != self.scaled[i];
                 self.scaled[i] = d;
-                self.rt[i].update_scaled(&self.cfg[i], d);
+                self.moved |= self.rt[i].update_scaled(&self.cfg[i], d).is_some();
                 self.out[i] = self.rt[i].pressed();
             }
         }
+        self.last_depths = *depths;
+        self.memo = plain;
         // Rapid trigger said when; SOCD only picks which key of a pair goes through. Nothing runs without pairs.
         for n in 0..self.n_active {
             let p = self.active_pairs[n] as usize;
@@ -518,6 +618,7 @@ impl Engine {
             self.out[b] = ob;
         }
         self.process_extras();
+        self.moved |= before != self.out;
         &self.out
     }
 
@@ -527,11 +628,15 @@ impl Engine {
     fn scan_confirmed(&mut self, depths: &[u16; NUM_KEYS]) {
         for i in 0..NUM_KEYS {
             let d = self.scaler[i].apply(depths[i]);
+            self.scaled_moved |= d != self.scaled[i];
             self.scaled[i] = d;
             self.rt[i].update_scaled(&self.cfg[i], d);
             let now = self.rt[i].pressed();
-            self.conf[i] = now && self.seen[i];
-            self.out[i] = self.conf[i];
+            let conf = now && self.seen[i];
+            // a press is confirmed a scan after rapid trigger saw it: that scan moves something too
+            self.moved |= conf != self.conf[i] || now != self.seen[i];
+            self.conf[i] = conf;
+            self.out[i] = conf;
             self.seen[i] = now;
         }
     }
@@ -556,6 +661,7 @@ impl Engine {
         if on == self.confirm {
             return;
         }
+        self.memo = false;
         for i in 0..NUM_KEYS {
             let down = self.rt[i].pressed();
             self.seen[i] = down;

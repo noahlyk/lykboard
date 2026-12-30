@@ -211,6 +211,18 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
         self.keymap_page
     }
 
+    /// Nothing of a switch or an edit is still on its way through the scan: none asked for or unreported, the
+    /// `Keyboard` and the auto rapid trigger mask have the running keymap. With that, `sync_keyboard`, `on_scan`
+    /// and `take_profile_event` do nothing, and `sync_rt` only compares layers. (What the engine still has to
+    /// apply it applies in its next `process`, which says so: `Engine::moved`.)
+    pub const fn settled(&self) -> bool {
+        let synced = self.synced_gen == self.keymap_gen
+            && self.rt_gen == self.keymap_gen
+            && self.rt_n != u8::MAX;
+        let asked = self.layer.is_some() || !self.switch.idle();
+        synced && !asked
+    }
+
     /// Once per scan: applies a profile switch that was asked for (keys that are down are not waited for).
     pub const fn on_scan(&mut self) {
         self.apply_switch();

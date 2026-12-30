@@ -314,6 +314,11 @@ impl Capture {
         Some((stroke, repeat::AGAIN))
     }
 
+    /// `tick` has nothing to do at any time (no double tap armed, no stroke repeating) and no first-up question waits.
+    pub const fn timers_idle(&self) -> bool {
+        self.arming.is_none() && self.repeating.is_none() && self.question.is_none()
+    }
+
     /// Abandon the stroke in progress: the keys still down send nothing, and a repeat or a first-up question is
     /// forgotten. The last stroke (for a double tap) stays.
     pub const fn discard(&mut self) {
