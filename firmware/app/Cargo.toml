@@ -26,7 +26,8 @@ steno-common = { workspace = true }
 steno-leds = { workspace = true }
 lykboard-board = { workspace = true }
 embassy-stm32 = { workspace = true }
-embassy-executor = { workspace = true }
+# executor-interrupt: the keyboard report's task runs on an executor of its own in an interrupt (`hid_exec`, main.rs)
+embassy-executor = { workspace = true, features = ["executor-interrupt"] }
 embassy-time = { workspace = true }
 embassy-sync = { workspace = true }
 embassy-futures = { workspace = true }

@@ -1,7 +1,8 @@
 //! How long each executor task holds the CPU per poll, for `Diag` page 5 (`steno_common::diag::DiagTasks`).
 //!
-//! Every task of the app shares one cooperative thread-mode executor, so one task's long poll is the next scan's late
-//! start (and the LED task's late wake-up). embassy-executor's `trace` feature calls the hooks below around every
+//! Every task of the app but one shares one cooperative thread-mode executor, so one task's long poll is the next
+//! scan's late start (and the LED task's late wake-up); the keyboard report's task is polled in an interrupt and is
+//! not timed here (`thread_mode`). embassy-executor's `trace` feature calls the hooks below around every
 //! poll; these time the poll with the cycle counter and keep, per named task, the longest one and how many reached
 //! `LONG_POLL_US`. Interrupts that run during a poll count in it.
 //!
@@ -47,6 +48,16 @@ pub fn name(id: u32, code: u8) {
     }
 }
 
+/// The poll is the thread-mode executor's. A task polled in an interrupt (the app's keyboard report task, on an
+/// executor of its own) preempts a thread-mode poll: timing it here would lose the poll it interrupted, and its time
+/// counts in that poll like any interrupt's.
+fn thread_mode() -> bool {
+    matches!(
+        cortex_m::peripheral::SCB::vect_active(),
+        cortex_m::peripheral::scb::VectActive::ThreadMode
+    )
+}
+
 fn slot(task: u32) -> u8 {
     for (n, i) in IDS.iter().enumerate() {
         let v = i.load(Relaxed);
@@ -74,6 +85,9 @@ pub fn snapshot(hz: u32) -> DiagTasks {
 
 #[unsafe(no_mangle)]
 extern "Rust" fn _embassy_trace_task_exec_begin(_executor_id: u32, task_id: u32) {
+    if !thread_mode() {
+        return;
+    }
     let s = slot(task_id);
     CURRENT.store(s, Relaxed);
     if s != NO_SLOT {
@@ -83,6 +97,9 @@ extern "Rust" fn _embassy_trace_task_exec_begin(_executor_id: u32, task_id: u32)
 
 #[unsafe(no_mangle)]
 extern "Rust" fn _embassy_trace_task_exec_end(_executor_id: u32, _task_id: u32) {
+    if !thread_mode() {
+        return;
+    }
     let s = CURRENT.swap(NO_SLOT, Relaxed);
     if s == NO_SLOT {
         return;

@@ -76,7 +76,7 @@ use embassy_futures::select::{Either4, select4};
 use embassy_stm32::bind_interrupts;
 use embassy_stm32::flash::Flash;
 use embassy_sync::blocking_mutex::Mutex;
-use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
+use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, ThreadModeRawMutex};
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
@@ -138,11 +138,6 @@ use steno_leds::engine::Alert;
 
 bind_interrupts!(struct Irqs {
     OTG_HS => InterruptHandler;
-});
-
-// The scan's timer (`sampler`): TIM8's compare interrupt, above every other.
-bind_interrupts!(struct SamplerIrqs {
-    TIM8_CC => sampler::InterruptHandler;
 });
 
 // The brown-out guard (`lykboard_board::pvd`, `steno_common::pvd`).
@@ -220,7 +215,13 @@ fn refresh_refs(s: &mut Shared) {
 static SHARED: Mutex<ThreadModeRawMutex, RefCell<Option<&'static mut Shared>>> =
     Mutex::new(RefCell::new(None));
 /// Latest keyboard report (latest wins: a host poll sees the state, not the history).
-static REPORTS: Signal<ThreadModeRawMutex, Reports> = Signal::new();
+///
+/// Taken by `hid_task`, which runs on an executor of its own in an interrupt (`hid_exec`), so the report is in the
+/// endpoint's FIFO a few microseconds after the pass signals it, whatever task has the CPU: hence the mutex.
+static REPORTS: Signal<CriticalSectionRawMutex, Reports> = Signal::new();
+/// Measurement mode: the reports `hid_task` has written (scan number, scan end, cycle counter at the write), for
+/// the scan task to record (`debug_scan`): the measurement's state is thread mode's.
+static REPORTS_WRITTEN: Channel<CriticalSectionRawMutex, (u32, u32, u32), 4> = Channel::new();
 /// Latest consumer usage; its own task so a host that never polls that interface cannot block key reports.
 static CONSUMER: Signal<ThreadModeRawMutex, ConsumerReport> = Signal::new();
 /// Latest left stick (analog WASD). Only the newest matters: a stick is a state, not a stream of events.
@@ -557,11 +558,12 @@ async fn main(spawner: Spawner) {
         let stop = diag::boot_stop().0;
         sampler::init(
             p.TIM8,
-            SamplerIrqs,
             diag::boot_reset().unexpected()
                 || stop == StopReason::PANIC
                 || stop == StopReason::FAULT,
         );
+        // (it lowered every other line to one level: the keyboard report's executor goes back to the lowest)
+        hid_exec::lowest();
     }
     #[cfg(feature = "wireless")]
     spawn_named(
@@ -813,7 +815,9 @@ fn start_usb(
     USB_TASKS.store(true, Ordering::Relaxed);
 
     spawn_named(spawner, task::USB, usb_task(usb).unwrap());
-    spawn_named(spawner, task::HID, hid_task(kb).unwrap());
+    // not named: its polls are an interrupt's, inside whatever task it preempts (`lykboard_board::tasktime`); the
+    // report's latency is timed by itself (`diag`, pages 8 and 9)
+    hid_exec::start().spawn(hid_task(kb).unwrap());
     spawn_named(spawner, task::CONSUMER, consumer_task(consumer).unwrap());
     spawn_named(spawner, task::GAMEPAD, gamepad_task(pad).unwrap());
     spawn_named(spawner, task::STREAM, stream_task(depth_stream).unwrap());
@@ -890,7 +894,13 @@ impl Handler for UsbEvents {
 /// Runs the USB device; while the bus is suspended, a key press asks the host to wake up (if it enabled remote
 /// wakeup).
 #[embassy_executor::task]
-async fn usb_task(mut usb: UsbDevice<'static, UsbDriver>) -> ! {
+async fn usb_task(usb: UsbDevice<'static, UsbDriver>) -> ! {
+    // With the keyboard report's interrupt held off during every poll (`hid_exec::apart`): the USB driver's
+    // thread-side code (resets, endpoint 0, `stop_ep0_in`) was written with no other task beside it.
+    hid_exec::apart(usb_run(usb)).await
+}
+
+async fn usb_run(mut usb: UsbDevice<'static, UsbDriver>) -> ! {
     loop {
         usb.run_until_suspend().await;
         WAKE.reset();
@@ -933,12 +943,13 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
         KEYBOARD.set_current(&r.keyboard);
         // The report before this one: when the host took it (`lykboard_board::usb::keyboard_sent`). Not timed when it
         // is still in the endpoint (this report came within the same microframe).
-        if let Some((t0, sent)) = timed.take() {
+        if let Some((Some(t0), sent)) = timed.take() {
             let (n, at) = lykboard_board::usb::keyboard_sent();
             if n.wrapping_sub(sent) == 1 {
                 diag::report_at(latency::HOST, t0, at);
             }
         }
+        // (only a report of a pass that ran in full is timed: the typer's have no scan that saw their key)
         let t0 = diag::report_t0();
         if r.bootloader {
             // Let the host see every key released before the device disappears, but never wait for a host that
@@ -957,7 +968,9 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
         let wrote = kb.write(&out[..n]).await;
         // Every report taken is counted on its way out: one that is in no counter never left the board
         if wrote.is_ok() {
-            diag::report_at(latency::FIFO, t0, cortex_m::peripheral::DWT::cycle_count());
+            if let Some(t0) = t0 {
+                diag::report_at(latency::FIFO, t0, cortex_m::peripheral::DWT::cycle_count());
+            }
             timed = Some((t0, sent_before));
             diag::REPORTS_SENT.fetch_add(1, Ordering::Relaxed);
         } else {
@@ -969,8 +982,72 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
                 REPORT_SEQ.load(Ordering::Relaxed),
                 REPORT_END.load(Ordering::Relaxed),
             );
-            scan_shared(|s| s.debug.on_report_sent(seq, end, sent));
+            // (a full queue: the scan task is four reports behind, and the measurement loses one)
+            let _ = REPORTS_WRITTEN.try_send((seq, end, sent));
         }
+    }
+}
+
+/// The keyboard report's own executor: `hid_task` alone, polled in an interrupt of the lowest priority.
+///
+/// Every other task shares the thread-mode executor, where a woken task waits for whichever task holds the CPU and
+/// for every task woken after it (the run queue is a stack). Read on the board (`bc6df27`): a report was in the
+/// endpoint's FIFO about 95 us on average after the pass had handed it over. Here the hand-over
+/// (`REPORTS.signal`) pends this interrupt, which preempts thread mode at once: the report is encoded and written
+/// to the FIFO (about 10 us) before the pass that made it goes on. Every interrupt handler still comes first
+/// (the scan's timer above all), and nothing here touches what thread mode owns (`SHARED`: `hid_task` reads
+/// atomics, `REPORTS` and its endpoint, whose FIFO write is a critical section). The USB task alone is never
+/// preempted by it (`apart`).
+///
+/// It also means a report can no longer be replaced unsent because the scan task did not let the USB task run
+/// (the lost mod-tap letters of 2026-12-30): the scan task's wait after every pass stays, for the other tasks.
+mod hid_exec {
+    use core::future::Future;
+    use core::sync::atomic::{AtomicBool, Ordering};
+
+    use embassy_executor::{InterruptExecutor, SendSpawner};
+    use embassy_stm32::interrupt;
+    use embassy_stm32::interrupt::{InterruptExt, Priority};
+
+    static EXECUTOR: InterruptExecutor = InterruptExecutor::new();
+    static STARTED: AtomicBool = AtomicBool::new(false);
+
+    /// CAN1's status-change line: the board has no CAN, the peripheral's clock is never enabled, so nothing but the
+    /// executor ever pends it.
+    #[interrupt]
+    unsafe fn CAN1_SCE() {
+        // SAFETY: this is the handler of the interrupt the executor was started with, and only it calls this.
+        unsafe { EXECUTOR.on_interrupt() }
+    }
+
+    /// Starts the executor (once). Its interrupt is the lowest of all: it preempts thread mode only.
+    pub fn start() -> SendSpawner {
+        lowest();
+        STARTED.store(true, Ordering::Relaxed);
+        EXECUTOR.start(interrupt::CAN1_SCE)
+    }
+
+    /// Runs `f` with the executor's interrupt held off during each of its polls: the keyboard report's task never
+    /// runs in the middle of one (a report signalled meanwhile is taken when the poll ends). For the USB task,
+    /// whose driver code (bus resets, the endpoints' set-up, endpoint 0 and its stop) shares the OTG core with the
+    /// report's write and was only ever interleaved with it at an `await`.
+    pub async fn apart<F: Future>(f: F) -> F::Output {
+        let mut f = core::pin::pin!(f);
+        core::future::poll_fn(|cx| {
+            interrupt::CAN1_SCE.disable();
+            let r = f.as_mut().poll(cx);
+            if STARTED.load(Ordering::Relaxed) {
+                // SAFETY: the executor was started with this interrupt; its handler is above.
+                unsafe { interrupt::CAN1_SCE.enable() };
+            }
+            r
+        })
+        .await
+    }
+
+    /// The interrupt's priority, again: `sampler::init` puts every line but its own one level below the top.
+    pub fn lowest() {
+        interrupt::CAN1_SCE.set_priority(Priority::P15);
     }
 }
 
@@ -1259,6 +1336,10 @@ async fn scan_task(
             }
         }
         let t_wake = cortex_m::peripheral::DWT::cycle_count();
+        if plan.is_some() {
+            // from the interrupt that woke this task to the task running: the executor's and the other tasks' share
+            diag::woke_after(t_wake.wrapping_sub(sampler::word_at()));
+        }
         // the one clock reading of the wake: the lateness, the watchdog's healthy mark, the cycle counter's rate
         let woke = Instant::now().as_micros();
         // a scan that begins more than half a period late (a long flash erase, a stalled task)
@@ -1402,7 +1483,18 @@ async fn scan_task(
                 continue;
             }
         }
-        let cycles = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0);
+        // The ADC scan itself (`info`'s "measured", the faults page's longest scan): the loop's from its first select
+        // write to its last reading in, the filter of each step inside its wait; the timer's from its first interrupt
+        // to the end of its last (`sampler::scan_cycles`: the recent mean and the longest; 0 before its second scan),
+        // whenever this task got to it. How old the scan was when its pass began is another number
+        // (`diag::sample_age`, page 9).
+        let (cycles, longest) = if timed {
+            diag::sample_age(t_adc.wrapping_sub(t0));
+            sampler::scan_cycles()
+        } else {
+            let c = t_adc.wrapping_sub(t0);
+            (c, c)
+        };
         // The pass's clock, read once. The radio board's work after a good scan (the cell's gated scans, the analog
         // readings when due) is asked for first: on nearly every pass there is none (`Rig::after_scan_due`), and
         // when there was, it may have waited, so the clock is read again.
@@ -1415,8 +1507,10 @@ async fn scan_task(
             (ms, us) = pass_time(&mut clock, Instant::now().as_micros());
         }
         // Stored as cycles: turning them into nanoseconds is a 64-bit division, which belongs to whoever asks.
-        SCAN_CYCLES.store(cycles, Ordering::Relaxed);
-        diag::MAX_SCAN_CYCLES.fetch_max(cycles, Ordering::Relaxed);
+        if cycles != 0 {
+            SCAN_CYCLES.store(cycles, Ordering::Relaxed);
+            diag::MAX_SCAN_CYCLES.fetch_max(longest, Ordering::Relaxed);
+        }
         let stamps = Stamps {
             // a timer scan began before this task woke: no stretch between the wake and the scan
             wake: if timed { t0 } else { t_wake },
@@ -1448,6 +1542,9 @@ struct FullOut {
     gesture_keys: (bool, bool),
     mouse_input: Option<steno_common::mouse::MouseInput>,
     knob: knob::KnobOut,
+    /// The cycle counter at the end of the stages before the keymap and at the end of the keymap's (`diag`).
+    t_keys: u32,
+    t_keymap: u32,
 }
 
 /// What a full pass is given by the part of the pass before it (`scan_pass`).
@@ -1736,6 +1833,8 @@ fn full_stages(
         gesture_keys,
         mouse_input,
         knob,
+        t_keys,
+        t_keymap,
     }
 }
 
@@ -1745,6 +1844,10 @@ fn full_stages(
 #[inline(never)]
 fn debug_scan(s: &mut Shared, t0: u32) -> (u32, u32) {
     let end = cortex_m::peripheral::DWT::cycle_count();
+    // the reports written since the last pass (`hid_task` runs in an interrupt and may not touch `s`)
+    while let Ok((seq, scan_end, sent)) = REPORTS_WRITTEN.try_receive() {
+        s.debug.on_report_sent(seq, scan_end, sent);
+    }
     let (front, out) = (&s.front, s.profiles.engine.outputs());
     let seq = s.debug.on_scan(t0, end, |i| (front.filtered(i), out[i]));
     (seq, end)
@@ -1851,6 +1954,9 @@ fn scan_pass(
     // A rest pass part by part (`diag::record_rest`, `rest_part`): the cycle counter at the end of each
     let mut marks = [0u32; rest_part::COUNT];
     let mut rested = false;
+    // A full pass's marks for the report's latency (`diag::report_given`): the gate, the stages before the keymap,
+    // the keymap. All the same on a rest pass.
+    let mut edge = [0u32; 3];
     let (calibrating, reports, unsettled, gesture_keys) = scan_shared(|s| {
         let dwt = cortex_m::peripheral::DWT::cycle_count;
         let t_in = dwt();
@@ -1946,6 +2052,7 @@ fn scan_pass(
             );
             mouse_input = full.mouse_input;
             knob = full.knob;
+            edge = [t_gate, full.t_keys, full.t_keymap];
             (full.reports, full.any_down, full.gesture_keys)
         };
         let t_stages = dwt();
@@ -2084,7 +2191,7 @@ fn scan_pass(
         }
         reported = Some(cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0));
         diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
-        diag::report_given(t0);
+        diag::report_given(t0, t_adc, &edge);
         REPORTS.signal(r);
     }
     if (wake || r != p.last)
@@ -2133,6 +2240,7 @@ fn release_all() {
         diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
     }
     diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
+    diag::report_untimed();
     REPORTS.signal(Reports::default());
     CONSUMER.signal(ConsumerReport::default());
     GAMEPAD.signal(GamepadReport::ZERO);
@@ -2363,6 +2471,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 6 => Response::DiagPass(diag::pass()),
                 7 => Response::DiagRest(diag::rest()),
                 8 => Response::DiagSampler(diag::sampler()),
+                9 => Response::DiagEdge(diag::edge()),
                 5 => Response::DiagTasks(lykboard_board::tasktime::snapshot(
                     lykboard_board::leds::hclk_hz(),
                 )),
@@ -2423,7 +2532,12 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 num_mux: NUM_MUX as u8,
                 table_hash: TABLE_HASH,
                 page_error,
-                scan_ns_calc: full_scan_ns(),
+                // the timer's scan by its own arithmetic, or the loop's
+                scan_ns_calc: if sampler::running() {
+                    steno_common::sampler::CHAIN_NS
+                } else {
+                    full_scan_ns()
+                },
                 scan_ns_measured: (SCAN_CYCLES.load(Ordering::Relaxed) as u64 * 1_000_000_000
                     / clocks::SYSCLK_HZ as u64) as u32,
                 scan_errors: SCAN_ERRORS.load(Ordering::Relaxed),

@@ -14,6 +14,10 @@
 //! was in the ring, so from a key edge to the first rest pass after it the USB task never ran, and every report but
 //! the last of that stretch was replaced unseen. `Reader::must_wait` is the fix; the consumer without it is kept here
 //! to show what it does.
+//!
+//! Since 2026-12-30 (`hid_exec` in `app/src/main.rs`) the keyboard report's task runs in an interrupt and takes a
+//! report as the pass signals it, so the board is better off than this model, which still lets the USB side run
+//! only while the scan task waits: what holds here holds there.
 
 use super::*;
 use steno_common::hid::key as k;

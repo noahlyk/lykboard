@@ -167,7 +167,56 @@ fn the_sampler_page_round_trips_and_fits() {
         Request::decode(&Request::Diag { page: 8 }.encode()),
         Some(Request::Diag { page: 8 })
     );
-    assert!(Request::decode(&[cmd::DIAG, 9]).is_none());
+    assert!(Request::decode(&[cmd::DIAG, 10]).is_none());
+}
+
+/// Page 9: a key edge's stages, the latency's spread, the scan task's lateness.
+#[test]
+fn the_edge_page_round_trips_and_its_histogram_finds_the_median() {
+    use steno_common::diag::{DiagEdge, FIFO_HIST_US, edge_stage, fifo_bucket};
+    let d = DiagEdge {
+        fifo_hist: [3, 40, 30, 20, 4, 2, 1, 0xFFFF],
+        stage_max_us: [80, 60, 200, 221, 40],
+        stage_mean_q4: [1040, 420, 1760, 1380, 300],
+        age_max_us: 330,
+        age_mean_q4: 1050,
+        wake_max_us: 95,
+        wake_mean_q4: 52,
+    };
+    let p = Response::DiagEdge(d);
+    let b = p.encode();
+    assert_eq!(b[3], 9);
+    assert_eq!(Response::decode(cmd::DIAG, &b), Some(p));
+    assert_eq!(&b[46..48], 52u16.to_le_bytes());
+    assert!(b[48..].iter().all(|&x| x == 0));
+    assert_eq!(edge_stage::NAMES.len(), edge_stage::COUNT);
+    assert_eq!(
+        Request::decode(&Request::Diag { page: 9 }.encode()),
+        Some(Request::Diag { page: 9 })
+    );
+    // the buckets: below each edge, the last one from the last edge on
+    assert_eq!(fifo_bucket(0), 0);
+    assert_eq!(fifo_bucket(99), 0);
+    assert_eq!(fifo_bucket(100), 1);
+    assert_eq!(fifo_bucket(149), 1);
+    assert_eq!(fifo_bucket(599), 6);
+    assert_eq!(fifo_bucket(600), 7);
+    assert_eq!(fifo_bucket(u32::MAX), FIFO_HIST_US.len());
+    // the median of 100 reports spread 3 / 47 / 30 / 20: the 50th is the last of the second bucket
+    let h = DiagEdge {
+        fifo_hist: [3, 47, 30, 20, 0, 0, 0, 0],
+        ..DiagEdge::default()
+    };
+    assert_eq!(h.reports(), 100);
+    assert_eq!(h.median_bucket(), Some(1));
+    assert_eq!(h.fraction_bucket(51, 100), Some(2));
+    assert_eq!(h.fraction_bucket(1, 1), Some(3), "the slowest report");
+    assert_eq!(DiagEdge::default().median_bucket(), None);
+    let one = DiagEdge {
+        fifo_hist: [0, 0, 0, 0, 0, 0, 0, 1],
+        ..DiagEdge::default()
+    };
+    assert_eq!(one.median_bucket(), Some(7));
 }
 
 /// Page 7: a rest pass part by part, the ITCM, the scans filtered in steps.
@@ -212,7 +261,7 @@ fn the_pass_page_round_trips_and_fits() {
         Some(Request::Diag { page: 6 })
     );
     let mut b = Request::Diag { page: 6 }.encode();
-    b[1] = 9;
+    b[1] = 10;
     assert_eq!(Request::decode(&b), None);
 }
 
@@ -296,7 +345,7 @@ fn diag_requests_round_trip() {
     }
     assert_eq!(Request::Diag { page: 0 }.encode()[0], cmd::DIAG);
     let mut b = Request::Diag { page: 0 }.encode();
-    b[1] = 9;
+    b[1] = 10;
     assert_eq!(Request::decode_checked(&b), Err(Status::BadArgument));
     let mut b = Request::SuspendPolicy { policy: None }.encode();
     b[1] = 7;
@@ -390,7 +439,7 @@ fn a_page_with_another_layout_version_is_not_misread() {
     b[2] = DIAG_VERSION + 1;
     assert_eq!(Response::decode(cmd::DIAG, &b), None);
     let mut b = Response::DiagBus(bus()).encode();
-    b[3] = 9;
+    b[3] = 10;
     assert_eq!(Response::decode(cmd::DIAG, &b), None);
 }
 

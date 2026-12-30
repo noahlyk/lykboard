@@ -457,7 +457,12 @@ pub struct DiagPower {
 
 /// Phases of one scan loop pass, the index into [`DiagScan::max_us`] and [`DiagScan::mean_q4`].
 pub mod scan_phase {
-    /// The ADC scan (the busy conversion of every key, as `Info`'s measured scan time).
+    /// From the scan's start to its last key through the filter.
+    ///
+    /// The loop: the ADC scan itself (the busy conversion of every key, each step's keys filtered inside its wait).
+    /// The timer: from the scan's first interrupt, so the
+    /// scan plus whatever the scan task was late by (a pass before it that ran long; `DiagEdge` has it apart);
+    /// `Info`'s measured scan time and `DiagSampler::chain_mean_q4` are the scan alone.
     pub const ADC: usize = 0;
     /// From the readings to the keys down: filter, calibration, rapid trigger, steno capture, keymap, knobs, power.
     pub const ENGINE: usize = 1;
@@ -468,7 +473,7 @@ pub mod scan_phase {
     pub const WORK: usize = 3;
     pub const COUNT: usize = 4;
     /// Short names, in index order, for the host tool.
-    pub const NAMES: [&str; COUNT] = ["adc", "engine", "output", "work"];
+    pub const NAMES: [&str; COUNT] = ["scan start to filtered", "engine", "output", "work"];
 }
 
 /// Page 4: the scan loop's timing (`app/src/main.rs` `scan_task`), since boot.
@@ -792,6 +797,94 @@ impl DiagSampler {
         } else {
             (u64::from(self.samples) * 1000 / u64::from(self.since_ms)) as u32
         }
+    }
+}
+
+/// The stages of [`DiagEdge::stage_max_us`].
+///
+/// A pass that handed a keyboard report over, in order, from the start of its scan to the report in the USB task's
+/// hands. Their means add up to the latency page's "pass done".
+pub mod edge_stage {
+    /// The scan's first interrupt (the loop's first select write) to its last key through the filter: the scan
+    /// itself, plus whatever the scan task was late by.
+    pub const SAMPLE: usize = 0;
+    /// Then to the gate: the front end's last step, the rapid-trigger engine, the steno prelude, the rest check.
+    pub const ENGINE: usize = 1;
+    /// Then the stages before the keymap (gestures, the radio's chords, the steno capture, the layers' clock).
+    pub const KEYS: usize = 2;
+    /// Then the keymap's presses and releases, profile keys, the reports built, mouse and knobs.
+    pub const KEYMAP: usize = 3;
+    /// Then to the report handed over: the stream, the power plan, dry mode, the typer.
+    pub const OUT: usize = 4;
+    pub const COUNT: usize = 5;
+    pub const NAMES: [&str; COUNT] = ["sample", "engine", "keys", "keymap", "out"];
+}
+
+/// The upper edges of [`DiagEdge::fifo_hist`]'s buckets but the last, microseconds.
+///
+/// From the start of the scan that saw the key to its report in the endpoint's FIFO. The last bucket is everything
+/// from the last edge on.
+pub const FIFO_HIST_US: [u16; 7] = [100, 150, 200, 250, 300, 400, 600];
+
+/// The bucket of [`DiagEdge::fifo_hist`] for a latency of `us` microseconds.
+pub const fn fifo_bucket(us: u32) -> usize {
+    let mut n = 0;
+    while n < FIFO_HIST_US.len() {
+        if us < FIFO_HIST_US[n] as u32 {
+            return n;
+        }
+        n += 1;
+    }
+    n
+}
+
+/// Page 9: where a key edge's time goes (the passes that handed a keyboard report over), the spread of the report's
+/// latency into the USB FIFO, and how late the scan task is at its samples.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiagEdge {
+    /// Keyboard reports written into the endpoint's FIFO since power-up, by their latency from the start of the scan
+    /// that saw the key ([`FIFO_HIST_US`]); each count stops at 65535.
+    pub fifo_hist: [u16; FIFO_HIST_US.len() + 1],
+    /// Per [`edge_stage`], over the passes that handed a keyboard report over: the longest, microseconds, and the
+    /// recent mean in 1/16 microseconds.
+    pub stage_max_us: [u16; edge_stage::COUNT],
+    pub stage_mean_q4: [u16; edge_stage::COUNT],
+    /// Every pass of a timer scan: from the scan's first interrupt to its last key through the filter (the scan,
+    /// plus what the scan task was late by): the longest, microseconds, and the recent mean, 1/16 us.
+    pub age_max_us: u16,
+    pub age_mean_q4: u16,
+    /// From the interrupt that woke the scan task to the task running: the longest, microseconds, and the recent
+    /// mean, 1/16 us.
+    pub wake_max_us: u16,
+    pub wake_mean_q4: u16,
+}
+
+impl DiagEdge {
+    /// Reports in the histogram (a bucket that stopped at 65535 counts as that).
+    pub fn reports(&self) -> u32 {
+        self.fifo_hist.iter().map(|&n| u32::from(n)).sum()
+    }
+
+    /// The bucket the median report fell into; `None` without reports.
+    pub fn median_bucket(&self) -> Option<usize> {
+        self.fraction_bucket(1, 2)
+    }
+
+    /// The bucket below whose upper edge `num / den` of the reports fell; `None` without reports.
+    pub fn fraction_bucket(&self, num: u32, den: u32) -> Option<usize> {
+        let total = self.reports();
+        if total == 0 || den == 0 {
+            return None;
+        }
+        let want = (u64::from(total) * u64::from(num)).div_ceil(u64::from(den)) as u32;
+        let mut seen = 0;
+        for (n, &c) in self.fifo_hist.iter().enumerate() {
+            seen += u32::from(c);
+            if seen >= want.max(1) {
+                return Some(n);
+            }
+        }
+        Some(self.fifo_hist.len() - 1)
     }
 }
 

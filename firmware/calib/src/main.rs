@@ -883,6 +883,14 @@ impl Board {
         }
     }
 
+    /// A key edge's pass stage by stage and the report latency's spread; `None` from a firmware without the page.
+    fn diag_edge(&self) -> Option<steno_common::diag::DiagEdge> {
+        match self.call(Request::Diag { page: 9 }) {
+            Ok(Response::DiagEdge(p)) => Some(p),
+            _ => None,
+        }
+    }
+
     /// A rest pass part by part; `None` from a firmware without the page.
     fn diag_rest(&self) -> Option<steno_common::diag::DiagRest> {
         match self.call(Request::Diag { page: 7 }) {
@@ -995,7 +1003,11 @@ fn format_diag(f: &steno_common::diag::DiagFaults, u: &steno_common::diag::DiagB
         f.late_scans,
         f.report_drops
     );
-    let _ = writeln!(s, "longest scan  {:.1} us", cyc(f.max_scan_cycles));
+    let _ = writeln!(
+        s,
+        "longest scan  {:.1} us (first mux state to last reading)",
+        cyc(f.max_scan_cycles)
+    );
     let _ = writeln!(
         s,
         "stack         {} of {} bytes used at most ({:.1} %)",
@@ -1138,6 +1150,77 @@ fn format_diag_scan(d: &steno_common::diag::DiagScan) -> String {
     s
 }
 
+/// The edge page as text: the spread of a key report's latency into the USB FIFO, the pass that made it stage by
+/// stage, and how late the scan task is at the timer's scans.
+fn format_diag_edge(d: &steno_common::diag::DiagEdge) -> String {
+    use steno_common::diag::{FIFO_HIST_US, edge_stage};
+    let mut s = String::new();
+    let q4 = |v: u16| f64::from(v) / 16.0;
+    let buckets: Vec<String> = d
+        .fifo_hist
+        .iter()
+        .enumerate()
+        .map(|(n, c)| {
+            let count = if *c == u16::MAX {
+                "65535+".to_string()
+            } else {
+                c.to_string()
+            };
+            FIFO_HIST_US.get(n).map_or_else(
+                || format!("more: {count}"),
+                |edge| format!("<{edge}: {count}"),
+            )
+        })
+        .collect();
+    let _ = writeln!(
+        s,
+        "key edge      {} reports of passes that ran in full, by us from the scan's start to the USB FIFO: {}",
+        d.reports(),
+        buckets.join("  ")
+    );
+    let under = |bucket: Option<usize>| {
+        bucket.map_or_else(
+            || "-".to_string(),
+            |n| {
+                FIFO_HIST_US.get(n).map_or_else(
+                    || format!("over {}", FIFO_HIST_US[FIFO_HIST_US.len() - 1]),
+                    |e| format!("under {e}"),
+                )
+            },
+        )
+    };
+    let _ = writeln!(
+        s,
+        "              half of them {} us, all of them {} us   (the aim: half under 150, all under 250)",
+        under(d.median_bucket()),
+        under(d.fraction_bucket(1, 1))
+    );
+    let stages: Vec<String> = (0..edge_stage::COUNT)
+        .map(|n| {
+            format!(
+                "{} {} / {:.1}",
+                edge_stage::NAMES[n],
+                d.stage_max_us[n],
+                q4(d.stage_mean_q4[n])
+            )
+        })
+        .collect();
+    let _ = writeln!(
+        s,
+        "              the pass that made one, in order, longest / mean us: {}   (sample: scan start to the last key filtered; the means add up to \"pass done\")",
+        stages.join("  ")
+    );
+    let _ = writeln!(
+        s,
+        "              every timer scan: its age when its last key is filtered {} / {:.1}   the scan task running after the timer's word {} / {:.1}",
+        d.age_max_us,
+        q4(d.age_mean_q4),
+        d.wake_max_us,
+        q4(d.wake_mean_q4)
+    );
+    s
+}
+
 /// The sampler page as text: the timer-driven scan (rate, periods without a sample, the ring) and the keyboard
 /// report's latency. `pass`: the pass page, for what a full pass costs.
 fn format_diag_sampler(
@@ -1224,7 +1307,7 @@ fn format_diag_sampler(
         .collect();
     let _ = writeln!(
         s,
-        "latency       {} keyboard reports, from the start of the scan that saw the key to, longest / mean us: {}",
+        "latency       {} keyboard reports of passes that ran in full (the typer's own are not timed), from the start of the scan that saw the key to, longest / mean us: {}",
         d.lat_reports,
         lat.join("  ")
     );
@@ -1471,7 +1554,7 @@ fn format_info(i: &Info) -> String {
     );
     let _ = writeln!(
         s,
-        "scan          {:.1} us measured, {:.1} us calculated, 125 us budget",
+        "scan          {:.1} us measured (first mux state to last reading), {:.1} us calculated, 125 us budget",
         i.scan_ns_measured as f64 / 1000.0,
         i.scan_ns_calc as f64 / 1000.0
     );
@@ -2199,6 +2282,9 @@ fn run(cmd_: Command) -> Result<(), String> {
                 let pass = b.diag_pass();
                 if let Some(d) = b.diag_sampler() {
                     print!("{}", format_diag_sampler(&d, pass.as_ref()));
+                }
+                if let Some(e) = b.diag_edge() {
+                    print!("{}", format_diag_edge(&e));
                 }
                 if let Some(p) = pass {
                     print!("{}", format_diag_pass(&p));
@@ -3269,7 +3355,9 @@ mod tests {
             "{sc}"
         );
         assert!(
-            sc.contains("adc 77 / 67.0  engine 400 / 300.5  output 60 / 26.0  work 430 / 393.0"),
+            sc.contains(
+                "scan start to filtered 77 / 67.0  engine 400 / 300.5  output 60 / 26.0  work 430 / 393.0"
+            ),
             "{sc}"
         );
         let ps = format_diag_pass(&steno_common::diag::DiagPass {
@@ -3365,6 +3453,49 @@ mod tests {
             assert!(
                 format_diag_sampler(&DiagSampler::default(), None)
                     .contains("on the cable only, after the first scan")
+            );
+            let e = steno_common::diag::DiagEdge {
+                fifo_hist: [2, 60, 30, 8, 0, 0, 0, 0],
+                stage_max_us: [70, 40, 90, 95, 30],
+                stage_mean_q4: [16 * 47, 16 * 20, 16 * 30, 16 * 28, 16 * 12],
+                age_max_us: 131,
+                age_mean_q4: 16 * 48,
+                wake_max_us: 86,
+                wake_mean_q4: 16 * 3 + 8,
+            };
+            let es = format_diag_edge(&e);
+            assert!(
+                es.contains("key edge      100 reports")
+                    && es.contains(
+                        "<100: 2  <150: 60  <200: 30  <250: 8  <300: 0  <400: 0  <600: 0  more: 0"
+                    ),
+                "{es}"
+            );
+            assert!(
+                es.contains("half of them under 150 us, all of them under 250 us"),
+                "{es}"
+            );
+            assert!(
+                es.contains("sample 70 / 47.0  engine 40 / 20.0  keys 90 / 30.0  keymap 95 / 28.0  out 30 / 12.0"),
+                "{es}"
+            );
+            assert!(
+                es.contains("is filtered 131 / 48.0") && es.contains("timer's word 86 / 3.5"),
+                "{es}"
+            );
+            let slow = steno_common::diag::DiagEdge {
+                fifo_hist: [0, 0, 0, 0, 0, 0, 1, 2],
+                ..Default::default()
+            };
+            assert!(
+                format_diag_edge(&slow)
+                    .contains("half of them over 600 us, all of them over 600 us"),
+                "{}",
+                format_diag_edge(&slow)
+            );
+            assert!(
+                format_diag_edge(&steno_common::diag::DiagEdge::default())
+                    .contains("half of them - us")
             );
         }
         let mut rest = steno_common::diag::DiagRest {

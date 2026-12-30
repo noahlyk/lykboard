@@ -36,8 +36,8 @@ use steno_common::keytable::{
     ADC_SEQ, ADC_SEQ_LEN, KEY_SLOTS, MUX_INPUTS, NUM_KEYS, SCAN_MATRIX, SCAN_STEPS,
 };
 use steno_common::sampler::{
-    CHAIN_NS, Chain, GAP_TICKS, Hw, MAX_BACKLOG, Next, PERIOD_TICKS, QUIET_TICKS, RING, Reader,
-    TIMER_HZ, WAKE_STEPS, intact, next_compare, periods, quiet, slot_of,
+    CHAIN_NS, Chain, GAP_TICKS, Hw, MAX_BACKLOG, MIN_AHEAD_TICKS, Next, PERIOD_TICKS, QUIET_TICKS,
+    RING, Reader, TIMER_HZ, WAKE_STEPS, intact, next_compare, periods, quiet, slot_of,
 };
 use steno_common::scan::{DMA_LEN, DmaBuffers, KEY_SRC, keys_from_dma, step_keys_of};
 
@@ -366,17 +366,56 @@ fn a_reader_on_time_passes_every_scan_and_merges_none() {
 fn timer_arithmetic() {
     assert_eq!(TIMER_HZ, 216_000_000);
     assert_eq!(PERIOD_TICKS, 27_000, "125 us");
-    // 4 conversions of 1 us and the margin
+    // 4 conversions of 1 us, counted from the step's SWSTART: no margin on top
     let seq = ADC_SEQ_LEN.iter().copied().max().unwrap() as u32;
-    assert_eq!(GAP_TICKS, (seq * 1000 + 250) * 216 / 1000);
-    assert!(CHAIN_NS < 70_000, "{CHAIN_NS}");
-    assert_eq!(next_compare(0), GAP_TICKS);
+    assert_eq!(GAP_TICKS, seq * 1000 * 216 / 1000);
+    // 8 x (the interrupt's own work + the settle time + the conversions) + the last interrupt
+    assert_eq!(CHAIN_NS, 8 * (650 + 1000 + seq * 1000) + 1000);
+    assert!(CHAIN_NS < 47_000, "{CHAIN_NS}");
+    // the usual case: the handler is done long before its step has converted
+    assert_eq!(next_compare(300, 420), 300 + GAP_TICKS);
+    assert_eq!(next_compare(0, 0), GAP_TICKS);
+    // a handler that ran to the end of its step's conversions, or past it: a little ahead of the counter, never
+    // at or behind it (that compare would not match before the next period)
     assert_eq!(
-        next_compare(PERIOD_TICKS - 1),
-        GAP_TICKS - 1,
-        "around the period's end"
+        next_compare(300, 300 + GAP_TICKS - MIN_AHEAD_TICKS),
+        300 + GAP_TICKS
     );
-    assert!((0..PERIOD_TICKS).all(|c| next_compare(c) < PERIOD_TICKS));
+    assert_eq!(
+        next_compare(300, 300 + GAP_TICKS - MIN_AHEAD_TICKS + 1),
+        300 + GAP_TICKS + 1
+    );
+    assert_eq!(
+        next_compare(300, 300 + 3 * GAP_TICKS),
+        300 + 3 * GAP_TICKS + MIN_AHEAD_TICKS
+    );
+    // around the period's end
+    assert_eq!(
+        next_compare(PERIOD_TICKS - 1, PERIOD_TICKS - 1),
+        GAP_TICKS - 1
+    );
+    assert_eq!(
+        next_compare(PERIOD_TICKS - 10, 5),
+        GAP_TICKS - 10,
+        "the counter wrapped since the step started"
+    );
+    for started in (0..PERIOD_TICKS).step_by(7) {
+        for late in [0, 1, 100, GAP_TICKS - 1, GAP_TICKS, GAP_TICKS + 500, 20_000] {
+            let now = (started + late) % PERIOD_TICKS;
+            let c = next_compare(started, now);
+            assert!(c < PERIOD_TICKS);
+            let ahead = (c + PERIOD_TICKS - now) % PERIOD_TICKS;
+            assert!(
+                ahead >= MIN_AHEAD_TICKS && ahead <= GAP_TICKS.max(MIN_AHEAD_TICKS),
+                "{started} {late}: {ahead}"
+            );
+            let from_start = (c + PERIOD_TICKS - started) % PERIOD_TICKS;
+            assert!(
+                from_start >= GAP_TICKS,
+                "{started} {late}: never before the step is over"
+            );
+        }
+    }
     assert_eq!(periods(27_000, 27_000), (1, 0));
     assert_eq!(periods(27_050, 27_000), (1, 50));
     assert_eq!(periods(26_900, 27_000), (1, 100));

@@ -5,12 +5,12 @@
 //! loop's hot path but the `fetch_add` / `fetch_max` of a fault or a maximum. UNVERIFIED on hardware: every register
 //! read here (the reference-voltage address and sample time, the OTG core ID, the PHY registers, the stack symbols).
 
-use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
 use embassy_stm32::pac;
 use steno_common::diag::{
-    self, DiagBus, DiagFaults, DiagPass, DiagRest, DiagSampler, DiagScan, ResetCause, STACK_PAINT,
-    SelfTest, SelfTestInput, StopReason, cpu_flags, latency, pass_phase, rest_part, sat16,
-    scan_phase,
+    self, DiagBus, DiagEdge, DiagFaults, DiagPass, DiagRest, DiagSampler, DiagScan, FIFO_HIST_US,
+    ResetCause, STACK_PAINT, SelfTest, SelfTestInput, StopReason, cpu_flags, edge_stage, latency,
+    pass_phase, rest_part, sat16, scan_phase,
 };
 use steno_common::flash_layout::RESET_CAUSE_ADDR;
 
@@ -498,17 +498,52 @@ static LAT_T0: AtomicU32 = AtomicU32::new(0);
 static LAT_MAX: [AtomicU32; latency::COUNT] = [const { AtomicU32::new(0) }; latency::COUNT];
 static LAT_AVG: [AtomicU32; latency::COUNT] = [const { AtomicU32::new(0) }; latency::COUNT];
 
+/// The report last handed over came from a pass that ran in full (a key edge, or the keymap's own timing): only
+/// those are timed. A report the typer made on a rest pass (text typed for the brain) has no scan that saw its key.
+static LAT_KEYED: AtomicBool = AtomicBool::new(false);
+/// Page 9 (`steno_common::diag::DiagEdge`): a full pass that handed a keyboard report over, stage by stage (as
+/// `PHASE_MAX` and `PHASE_AVG`); the reports by their latency into the FIFO; a timer scan's age when its pass
+/// begins; the scan task's wake after the timer's word.
+static EDGE_MAX: [AtomicU32; edge_stage::COUNT] = [const { AtomicU32::new(0) }; edge_stage::COUNT];
+static EDGE_AVG: [AtomicU32; edge_stage::COUNT] = [const { AtomicU32::new(0) }; edge_stage::COUNT];
+static FIFO_HIST: [AtomicU16; FIFO_HIST_US.len() + 1] =
+    [const { AtomicU16::new(0) }; FIFO_HIST_US.len() + 1];
+static AGE: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+static WOKE: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+
 /// A keyboard report is handed to the USB task by the pass of the scan that started at `t0` (cycle counter).
+/// `t_adc`: the scan's last key through the filter; `marks`: the gate, the end of the stages before the keymap, the
+/// end of the keymap's (all three the gate's on a pass that rested: the report is the typer's, and is not timed).
 #[inline(never)]
-pub fn report_given(t0: u32) {
+pub fn report_given(t0: u32, t_adc: u32, marks: &[u32; 3]) {
+    let now = cortex_m::peripheral::DWT::cycle_count();
+    let keyed = marks[2] != marks[0];
+    LAT_KEYED.store(keyed, Relaxed);
+    if !keyed {
+        return;
+    }
     LAT_T0.store(t0, Relaxed);
     LAT_REPORTS.store(LAT_REPORTS.load(Relaxed).wrapping_add(1), Relaxed);
-    report_at(latency::GIVEN, t0, cortex_m::peripheral::DWT::cycle_count());
+    report_at(latency::GIVEN, t0, now);
+    let ends = [t_adc, marks[0], marks[1], marks[2], now];
+    let mut from = t0;
+    for (n, end) in ends.into_iter().enumerate() {
+        let c = end.wrapping_sub(from);
+        EDGE_MAX[n].fetch_max(c, Relaxed);
+        average(&EDGE_AVG[n], c);
+        from = end;
+    }
 }
 
-/// The scan start of the report last handed over (the USB task reads it as it takes the report).
-pub fn report_t0() -> u32 {
-    LAT_T0.load(Relaxed)
+/// A keyboard report is handed over that no scan's pass made (every key released after scans kept failing): not
+/// timed.
+pub fn report_untimed() {
+    LAT_KEYED.store(false, Relaxed);
+}
+
+/// The scan start of the report last handed over, when it is timed (the USB task reads it as it takes the report).
+pub fn report_t0() -> Option<u32> {
+    LAT_KEYED.load(Relaxed).then(|| LAT_T0.load(Relaxed))
 }
 
 /// The report of the scan that started at `t0` reached `stretch`'s end at `now` (both the cycle counter).
@@ -516,6 +551,41 @@ pub fn report_at(stretch: usize, t0: u32, now: u32) {
     let c = now.wrapping_sub(t0);
     LAT_MAX[stretch].fetch_max(c, Relaxed);
     average(&LAT_AVG[stretch], c);
+    if stretch == latency::FIFO {
+        let us = c / (lykboard_board::leds::hclk_hz() / 1_000_000).max(1);
+        let bucket = &FIFO_HIST[diag::fifo_bucket(us)];
+        let n = bucket.load(Relaxed);
+        if n != u16::MAX {
+            bucket.store(n + 1, Relaxed);
+        }
+    }
+}
+
+/// A timer scan was `cycles` old (from its first interrupt) when its last key was through the filter.
+pub fn sample_age(cycles: u32) {
+    AGE[0].fetch_max(cycles, Relaxed);
+    average(&AGE[1], cycles);
+}
+
+/// The scan task ran `cycles` after the entry of the interrupt that woke it.
+pub fn woke_after(cycles: u32) {
+    WOKE[0].fetch_max(cycles, Relaxed);
+    average(&WOKE[1], cycles);
+}
+
+/// The edge page: a key edge's pass stage by stage, the latency's spread, the scan task's lateness.
+pub fn edge() -> DiagEdge {
+    let per_us = (lykboard_board::leds::hclk_hz() / 1_000_000).max(1);
+    let sat = |v: u32| v.min(u32::from(u16::MAX)) as u16;
+    DiagEdge {
+        fifo_hist: core::array::from_fn(|n| FIFO_HIST[n].load(Relaxed)),
+        stage_max_us: core::array::from_fn(|n| sat(EDGE_MAX[n].load(Relaxed) / per_us)),
+        stage_mean_q4: core::array::from_fn(|n| sat(EDGE_AVG[n].load(Relaxed) / per_us)),
+        age_max_us: sat(AGE[0].load(Relaxed) / per_us),
+        age_mean_q4: sat(AGE[1].load(Relaxed) / per_us),
+        wake_max_us: sat(WOKE[0].load(Relaxed) / per_us),
+        wake_mean_q4: sat(WOKE[1].load(Relaxed) / per_us),
+    }
 }
 
 /// The sampler page: the timer-driven scan's counters and the report latency.

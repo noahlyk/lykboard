@@ -51,18 +51,38 @@ pub const TIMER_HZ: u32 = if APB2_DIV == 1 {
 };
 /// One scan period in timer ticks.
 pub const PERIOD_TICKS: u32 = ticks(REPORT_PERIOD_NS);
-/// Margin over the longest ADC sequence before the next compare.
+/// Margin over the longest ADC sequence before the next compare: none.
 ///
-/// Counted from the end of a handler's work (the step started, the step before copied). A step that has not finished
-/// by then is waited for in the handler (bounded), as the loop waited.
-pub const START_MARGIN_NS: u32 = 250;
+/// The compare is counted from the step's SWSTART (the counter read right after the three start bits are written),
+/// not from the end of the handler's work: the copy of the step before runs while this step converts, so it costs
+/// the scan nothing. The interrupt's entry (12 cycles and the handler's first instructions, about 0.2 us) comes on
+/// top by itself and covers the DMA's last transfer; a step that has not finished by then is polled for in the
+/// handler (bounded), as the loop polled. Until 2026-12-30 the gap was the sequence + 250 ns counted from the end of
+/// the copy, and the settle wait ran 2.0 us on this core (`app/src/scan.rs`): 7.6 us a step read on the board (60.8 us
+/// a scan) for the 5 us of settle time and conversions asked for.
+pub const START_MARGIN_NS: u32 = 0;
 pub const GAP_TICKS: u32 = ticks(max_seq_len() * conversion_ns() + START_MARGIN_NS);
-/// What a handler takes besides the settle time, at most (entry, the checks, the copy, exit): for the budget only.
-pub const HANDLER_NS: u32 = 1_500;
-/// A whole scan by this arithmetic, start to the last handler's end.
+/// The least the compare is set ahead of the counter.
+///
+/// For a handler that ran past its step's conversions: a compare behind the counter would not match until the next
+/// period. 48 ticks: the arithmetic and the register write between the counter's read and the compare taking effect
+/// are under 20.
+pub const MIN_AHEAD_TICKS: u32 = 48;
+/// What a step takes besides its settle time and its conversions.
+///
+/// The interrupt's entry, the flag, the check of the step before, the select write, and the three start bits. For
+/// the budget and the calculated scan time only. About 140 cycles, counted in the release image (`TIM8_CC`: 12 cycles of exception entry, about 30 instructions and
+/// three DMA counters read to the select write, nine instructions for the start bits).
+pub const STEP_NS: u32 = 650;
+/// The last handler (the check and the copy of the last step, the flags): for the same.
+pub const LAST_NS: u32 = 1_000;
+/// A whole scan by this arithmetic, its first interrupt to the end of its last.
+///
+/// Per step the handler's own work, the settle time and the longest ADC sequence. 8 x (0.65 + 1 + 4 x 1.0) + 1 = 46.2 us; the settle time and the
+/// conversions alone are 40 us (`firmware/README.md`, "The scan's ceiling").
 pub const CHAIN_NS: u32 = SCAN_STEPS as u32
-    * (MUX_SETTLE_NS + max_seq_len() * conversion_ns() + START_MARGIN_NS + HANDLER_NS)
-    + HANDLER_NS;
+    * (STEP_NS + MUX_SETTLE_NS + max_seq_len() * conversion_ns() + START_MARGIN_NS)
+    + LAST_NS;
 /// The other use of ADC1 (the radio board's injected conversion of the cell or the reference, about 18 us,
 /// `board/src/wireless.rs`) may start only with this much of the period left and no scan in flight.
 pub const QUIET_NS: u32 = 30_000;
@@ -82,12 +102,21 @@ const fn ticks(ns: u32) -> u32 {
     (TIMER_HZ as u64 * ns as u64).div_ceil(1_000_000_000) as u32
 }
 
-/// The compare value for the next step: [`GAP_TICKS`] after `cnt`, the counter at the end of the handler's work.
+/// The compare value for the next step.
+///
+/// [`GAP_TICKS`] after `started`, the counter at the step's SWSTART, and never less than [`MIN_AHEAD_TICKS`] after
+/// `now`, the counter at the end of the handler's work (both below [`PERIOD_TICKS`]).
 ///
 /// Around the period's end if need be (a chain that started very late runs on into the next period, which then has
 /// no scan).
-pub const fn next_compare(cnt: u32) -> u32 {
-    (cnt + GAP_TICKS) % PERIOD_TICKS
+pub const fn next_compare(started: u32, now: u32) -> u32 {
+    let elapsed = (now + PERIOD_TICKS - started % PERIOD_TICKS) % PERIOD_TICKS;
+    let ahead = if elapsed + MIN_AHEAD_TICKS > GAP_TICKS {
+        elapsed + MIN_AHEAD_TICKS
+    } else {
+        GAP_TICKS
+    };
+    (started + ahead) % PERIOD_TICKS
 }
 
 /// The other ADC work may start: no scan in flight and [`QUIET_TICKS`] left before the next one starts.

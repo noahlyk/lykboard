@@ -125,6 +125,12 @@ const SELECT_SET: [u32; SCAN_STEPS] = {
     set
 };
 
+/// [`SELECT_SET`] for the timer's chain, in the DTCM (`.data`): the interrupt reads it between its entry and the
+/// select write, where a miss of the data cache on the table in flash would be part of every step.
+#[cfg(not(feature = "poc"))]
+#[unsafe(link_section = ".data.chain_select")]
+static CHAIN_SELECT: [u32; SCAN_STEPS] = SELECT_SET;
+
 #[cfg(not(feature = "poc"))]
 /// A step of a timer-driven scan is waited for this many polls at most (the loop's `STEP_TIMEOUT_SPINS` would hold an
 /// interrupt for milliseconds): about ten times a step.
@@ -134,14 +140,24 @@ const CHAIN_STEP_SPINS: u32 = 2_000;
 /// register writes in the same order as [`Scanner::scan_stepped`], one step an interrupt. Only the chain's handler
 /// makes one, and only while the scan task leaves the [`Scanner`] alone (`crate::sampler::start` takes it `&mut`).
 #[cfg(not(feature = "poc"))]
-pub struct ChainHw(());
+pub struct ChainHw {
+    /// The timer's counter right after the last step's SWSTART (`steno_common::sampler::next_compare`).
+    started: u32,
+}
 
 #[cfg(not(feature = "poc"))]
 impl ChainHw {
     /// # Safety
     /// The caller is the timer chain's interrupt handler, started through `crate::sampler::start`.
     pub const unsafe fn new() -> Self {
-        Self(())
+        Self { started: 0 }
+    }
+
+    /// The timer's counter when the step last started began to convert.
+    #[allow(clippy::inline_always)] // compiled into the chain's handler, which is linked into the ITCM
+    #[inline(always)]
+    pub const fn started(&self) -> u32 {
+        self.started
     }
 }
 
@@ -166,13 +182,29 @@ impl steno_common::sampler::Hw for ChainHw {
     fn convert(&mut self, step: usize) {
         gpio(SELECT_PINS[0].port)
             .bsrr()
-            .write_value(pac::gpio::regs::Bsrr(SELECT_SET[step % SCAN_STEPS]));
-        cortex_m::asm::delay(SETTLE_CYCLES);
-        for (n, &len) in ADC_SEQ_LEN.iter().enumerate() {
-            if len != 0 {
-                adc(n).cr2().modify(|w| w.set_swstart(true));
+            .write_value(pac::gpio::regs::Bsrr(CHAIN_SELECT[step % SCAN_STEPS]));
+        // The settle time by the cycle counter: `timing::MUX_SETTLE_NS`, 1.0 us, and a few cycles. The loop's
+        // `asm::delay` below is 217 turns of a two-instruction loop, which this core runs at two cycles a turn: 2.0 us
+        // (read on the board: 49 us a scan by the loop, 8 x (2 + 4 x 1.0 + 0.1)). Bounded by turns too: a cycle
+        // counter that stood still ends the wait after about 4 us, not never.
+        let t = cortex_m::peripheral::DWT::cycle_count();
+        for _ in 0..SETTLE_CYCLES {
+            if cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t) >= SETTLE_CYCLES {
+                break;
             }
         }
+        // the three start bits one after the other, nothing between them (the loop over `ADC_SEQ_LEN` read a table
+        // in flash and built the three ADCs' addresses on the stack between the settle time and each start)
+        if ADC_SEQ_LEN[0] != 0 {
+            pac::ADC1.cr2().modify(|w| w.set_swstart(true));
+        }
+        if ADC_SEQ_LEN[1] != 0 {
+            pac::ADC2.cr2().modify(|w| w.set_swstart(true));
+        }
+        if ADC_SEQ_LEN[2] != 0 {
+            pac::ADC3.cr2().modify(|w| w.set_swstart(true));
+        }
+        self.started = crate::sampler::count();
     }
 
     #[inline(always)]

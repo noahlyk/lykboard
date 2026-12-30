@@ -3,8 +3,9 @@
 //!
 //! TIM8 counts the core clock (216 MHz) with a period of exactly one scan period (27,000 ticks = 125 us). Compare 1
 //! fires at the start of every period and the handler starts a scan; each handler then moves the compare to where the
-//! step it started will have converted (`sampler::next_compare`), so a scan is nine short interrupts (about 1.5 us
-//! each, 1 us of that the mux settle time) instead of 50 us of polling in the scan task. The handler has the highest
+//! step it started will have converted, counted from that step's SWSTART (`sampler::next_compare`), so a scan is nine
+//! short interrupts (about 1.7 us each, 1 us of that the mux settle time) instead of 50 us of polling in the scan
+//! task, and lasts 8 x (settle + conversions + the interrupt's own work): about 46 us (`sampler::CHAIN_NS`). The handler has the highest
 //! priority: every other interrupt is put one level below it (`init`), so no task's poll and no other handler delays
 //! a sample; only code that masks interrupts does (the short critical sections of the executor and the drivers; a
 //! flash erase stalls the whole chip, as before).
@@ -23,8 +24,8 @@ use core::mem::MaybeUninit;
 use core::ptr::{addr_of, addr_of_mut};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
 
-use embassy_stm32::interrupt::Priority;
-use embassy_stm32::interrupt::typelevel::{Binding, Handler, Interrupt, TIM8_CC};
+use embassy_stm32::interrupt;
+use embassy_stm32::interrupt::{InterruptExt, Priority};
 use embassy_stm32::pac;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
@@ -113,20 +114,22 @@ static LAST_START: AtomicU32 = AtomicU32::new(0);
 static STARTED: AtomicBool = AtomicBool::new(false);
 /// The cycle counter at the last scan's last interrupt.
 static LAST_END: AtomicU32 = AtomicU32::new(0);
+/// The cycle counter at the entry of the interrupt that last woke the scan task (`WAKE`).
+static WORD_AT: AtomicU32 = AtomicU32::new(0);
 
-/// Bind with `bind_interrupts!(struct Irqs { TIM8_CC => sampler::InterruptHandler; })`.
-pub struct InterruptHandler;
-
-impl Handler<TIM8_CC> for InterruptHandler {
-    unsafe fn on_interrupt() {
-        on_compare();
-    }
+/// TIM8's compare interrupt. The vector points into the ITCM: no stub in flash and no long call between the
+/// compare match and the handler (two cache lines of flash that every one of a scan's nine interrupts fetched, each
+/// a line fill at 7 wait states whenever another task had pushed them out of the 8 KB instruction cache).
+#[interrupt]
+#[unsafe(link_section = ".itcm.scan")]
+#[allow(unsafe_code)]
+unsafe fn TIM8_CC() {
+    on_compare();
 }
 
 /// One compare interrupt: a step of the chain. In the ITCM with the chain's steps inlined into it.
-#[unsafe(link_section = ".itcm.scan")]
-#[inline(never)]
-#[allow(unsafe_code)]
+#[allow(clippy::inline_always, unsafe_code)] // compiled into the vector's function, which is linked into the ITCM
+#[inline(always)]
 fn on_compare() {
     reg_write(SR, 0);
     let t = cortex_m::peripheral::DWT::cycle_count();
@@ -141,16 +144,20 @@ fn on_compare() {
             &mut *addr_of_mut!(RING_BUF).cast::<[u16; NUM_KEYS]>().add(row),
         )
     };
-    if !chain.in_flight() {
-        scan_started(t, row);
-    }
+    let first = !chain.in_flight();
     // SAFETY: this is the chain's handler (`ChainHw::new`).
     let mut hw = unsafe { ChainHw::new() };
     match chain.on_compare(&mut hw, slot) {
         Next::Step { taken } => {
-            reg_write(CCR1, next_compare(reg_read(CNT)));
+            // from the step's SWSTART, not from here: the copy above ran while the step converts
+            reg_write(CCR1, next_compare(hw.started(), reg_read(CNT)));
+            if first {
+                // the scan's bookkeeping (in flash), while its first step converts: nothing waits for it
+                scan_started(t, row);
+            }
             STEPS.store(taken, Relaxed);
             if taken == WAKE_STEPS {
+                WORD_AT.store(t, Relaxed);
                 WAKE.signal(());
             }
         }
@@ -160,6 +167,7 @@ fn on_compare() {
             STEPS.store(0, Relaxed);
             IN_FLIGHT.store(false, Relaxed);
             LAST_END.store(cortex_m::peripheral::DWT::cycle_count(), Relaxed);
+            WORD_AT.store(t, Relaxed);
             WAKE.signal(());
         }
         Next::Fault(adc) => stopped_on(adc),
@@ -208,7 +216,6 @@ fn stopped_on(adc: usize) {
 #[allow(unsafe_code)]
 pub fn init(
     _tim: embassy_stm32::Peri<'static, embassy_stm32::peripherals::TIM8>,
-    _irq: impl Binding<TIM8_CC, InterruptHandler>,
     after_reset: bool,
 ) {
     // SAFETY: nothing reads or writes the ring yet (the timer is off until `start`); all-zero is a valid value.
@@ -231,7 +238,7 @@ pub fn init(
         // SAFETY: the NVIC's priority byte of an interrupt line; a handler's priority may change at any time.
         unsafe { NVIC_IPR.add(line).write_volatile(PRIORITY_BELOW) };
     }
-    TIM8_CC::set_priority(Priority::P0);
+    interrupt::TIM8_CC.set_priority(Priority::P0);
     OFF.store(
         if after_reset {
             sampler_flags::AFTER_RESET
@@ -282,11 +289,11 @@ pub fn start(scanner: &mut Scanner, now_ms: u32) {
     reg_write(EGR, EGR_UG);
     reg_write(CNT, 1);
     reg_write(SR, 0);
-    TIM8_CC::unpend();
+    interrupt::TIM8_CC.unpend();
     RUNNING.store(true, Relaxed);
     reg_write(DIER, DIER_CC1IE);
-    // SAFETY: the handler is bound (`init`) and its state was set up above.
-    unsafe { TIM8_CC::enable() };
+    // SAFETY: the handler is this module's (`TIM8_CC`) and its state was set up above.
+    unsafe { interrupt::TIM8_CC.enable() };
     reg_write(CR1, CR1_CEN);
 }
 
@@ -312,8 +319,8 @@ pub fn stop(scanner: &mut Scanner) {
     }
     reg_write(DIER, 0);
     reg_write(CR1, 0);
-    TIM8_CC::disable();
-    TIM8_CC::unpend();
+    interrupt::TIM8_CC.disable();
+    interrupt::TIM8_CC.unpend();
     IN_FLIGHT.store(false, Relaxed);
     if !scanner.aligned() {
         scanner.recover();
@@ -381,6 +388,25 @@ pub async fn next_word() {
         Poll::Pending
     })
     .await;
+}
+
+/// TIM8's counter (the chain's clock: `steno_common::sampler::next_compare`).
+#[allow(clippy::inline_always)] // compiled into the chain's handler, which is linked into the ITCM
+#[inline(always)]
+pub fn count() -> u32 {
+    reg_read(CNT)
+}
+
+/// A scan, its first interrupt to the end of its last, in cycles: the recent mean and the longest of the timer's
+/// run (0 before its second scan). The ADC scan itself, whatever the scan task was doing (`lykboard-calib info`,
+/// "scan ... measured"; the faults page's longest scan).
+pub fn scan_cycles() -> (u32, u32) {
+    (CHAIN_AVG.load(Relaxed) / 16, CHAIN_MAX.load(Relaxed))
+}
+
+/// The cycle counter at the entry of the interrupt that last woke the scan task.
+pub fn word_at() -> u32 {
+    WORD_AT.load(Relaxed)
 }
 
 /// The cycle counter at scan `seq`'s first interrupt.
