@@ -216,6 +216,12 @@ impl<D: Dictionary + Spellings, R: Reader> Engine<D, R> {
             .is_some_and(|exempt| released & !exempt != 0)
     }
 
+    /// The stroke's `{:firstup}` rule: `None` without the marker, else the stroke bits whose coming up does not send
+    /// it (`Translator::first_up_exempt`).
+    pub fn first_up(&self, stroke: u32) -> Option<u32> {
+        self.translator.first_up_exempt(stroke)
+    }
+
     pub fn options(&self) -> Options {
         self.translator.options()
     }

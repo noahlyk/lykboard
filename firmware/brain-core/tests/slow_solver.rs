@@ -357,8 +357,9 @@ impl Board {
             } => {
                 self.typer.combo(text).unwrap();
             }
-            Event::SendEarly { stroke, send } => {
-                self.keys.send_early(&mut self.link, stroke, send, self.ms);
+            Event::SendEarly { stroke, send, rule } => {
+                self.keys
+                    .send_early(&mut self.link, stroke, send, rule, self.ms);
             }
             _ => {}
         }

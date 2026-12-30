@@ -219,6 +219,10 @@ impl Board {
         self.link.next_frame(self.ms, &mut hands_tx);
         self.session
             .on_frame(&mut self.brain, &mut self.flash, &ID, self.ms, &hands_tx);
+        // As the brain's glue, between transfers: a slice of what is owed (a stroke read slowly, a lookup searched)
+        if self.brain.reading_slow() {
+            self.session.work(&mut self.brain, self.ms);
+        }
         let event = self.link.on_frame(self.ms, &brain_tx);
         match event {
             Event::Output {
@@ -234,8 +238,9 @@ impl Board {
             } => {
                 self.typer.combo(text).unwrap();
             }
-            Event::SendEarly { stroke, send } => {
-                self.keys.send_early(&mut self.link, stroke, send, self.ms);
+            Event::SendEarly { stroke, send, rule } => {
+                self.keys
+                    .send_early(&mut self.link, stroke, send, rule, self.ms);
             }
             _ => {}
         }

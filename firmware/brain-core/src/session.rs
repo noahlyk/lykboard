@@ -78,6 +78,8 @@ pub struct Session {
     /// twice
     recent: [(u32, u32); RECENT],
     recent_at: usize,
+    /// The F723 reads a first-up answer's rule (`link::hello::FIRST_UP_RULE` in its Hello)
+    first_up_rule: bool,
 }
 
 /// Strokes remembered against a replay ([`Session::on_frame`]): more than the F723 can have in flight and queued
@@ -100,6 +102,20 @@ const fn cause_of(message: &In<'_>, owed: bool) -> u8 {
         In::ResetContext | In::Host { .. } | In::Options { .. } => Holds::SETUP,
         In::None | In::OffloadAnswer { .. } => Holds::IDLE,
     }
+}
+
+/// Whether a frame brings something that must be read after what is still owed (a stroke, keys typed by hand, a
+/// setting): not a first-up question, whose answer is one entry of the dictionary whatever is still being read, nor
+/// a frame with nothing in it.
+fn brings(frame: &[u8; FRAME_LEN]) -> bool {
+    use steno_protocol::link::Message;
+    !matches!(
+        steno_protocol::link::decode(frame),
+        Ok((
+            _,
+            Message::KeyUp { .. } | Message::Heartbeat { .. } | Message::Idle
+        ))
+    )
 }
 
 impl Session {
@@ -218,8 +234,29 @@ impl Session {
         self.link.set_text_entry(brain.text_entry());
     }
 
+    /// A first-up question: the answer (and the entry's rule, for an F723 that reads it), and the chord is read ahead
+    /// when it is not sent now.
+    fn key_up(&mut self, brain: &mut Brain<'_>, stroke: u32, released: u32) {
+        let reads = self.updater.part() != Some(Part::Dict);
+        let send = reads && brain.sends_early(released, stroke);
+        let rule = if reads && self.first_up_rule {
+            brain.first_up(stroke)
+        } else {
+            steno_protocol::link::FirstUp::Unknown
+        };
+        self.link.send(Out::SendEarly { stroke, send, rule });
+        // The chord's keys are coming up: read it on the time until the last one is (unless it is sent now)
+        if reads && !send {
+            brain.set_solver_paused(
+                self.updater.part() == Some(Part::Lexicon) || self.lexicon_rewritten,
+            );
+            brain.read_ahead(stroke);
+        }
+    }
+
     /// The F723's Hello: a new session. An update of the old one is over (its host is gone or starting again).
     fn hello(&mut self, brain: &mut Brain<'_>, id: &Identity<'_>, caps: u32, now: u32) {
+        self.first_up_rule = caps & steno_protocol::link::hello::FIRST_UP_RULE != 0;
         self.updater.reset();
         self.commit_seq = None;
         let reply = Out::HelloReply {
@@ -300,7 +337,11 @@ impl Session {
         // Not while keymux's race answer may come any moment: a slice here is read with no frame armed, and the
         // answer the F723 clocks meanwhile would be lost (sent again only after the F723's patient 100 ms). The wait
         // loop reads the slice instead, armed
-        if brain.busy() && !brain.awaits_keymux(now) {
+        // Nor before a first-up question: its answer is one entry of the dictionary, whatever is still being read,
+        // and the keys of the F723's chord wait for it. Nor before a frame that brings nothing (a heartbeat, the
+        // ack of the answer): there is nothing to keep in order, and the F723 may be asking for its next frame (the
+        // stroke that answer sent) while the slice ran. The wait loop reads the slice, armed
+        if brain.busy() && !brain.awaits_keymux(now) && brings(frame) {
             self.work(brain, now);
         }
         // Race questions keymux did not answer in time are counted (nothing waits for them)
@@ -324,18 +365,7 @@ impl Session {
             In::Keys { text } => {
                 brain.keys(&mut self.link, core::str::from_utf8(text).unwrap_or(""));
             }
-            In::KeyUp { stroke, released } => {
-                let reads = self.updater.part() != Some(Part::Dict);
-                let send = reads && brain.sends_early(released, stroke);
-                self.link.send(Out::SendEarly { stroke, send });
-                // The chord's keys are coming up: read it on the time until the last one is (unless it is sent now)
-                if reads && !send {
-                    brain.set_solver_paused(
-                        self.updater.part() == Some(Part::Lexicon) || self.lexicon_rewritten,
-                    );
-                    brain.read_ahead(stroke);
-                }
-            }
+            In::KeyUp { stroke, released } => self.key_up(brain, stroke, released),
             In::ResetContext => brain.reset(),
             // What keymux agreed to: the solver's questions are raced while it reads them too
             In::Host { caps } => brain.set_host(&mut self.link, caps, now),

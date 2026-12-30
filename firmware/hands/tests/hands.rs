@@ -716,13 +716,13 @@ fn a_silent_brain_is_lost_and_unsent_strokes_come_back() {
 }
 
 #[test]
-fn a_stroke_waits_behind_at_most_one_first_up_question() {
+fn a_first_up_question_goes_before_what_waits_and_only_the_newest() {
     let mut l = HandsLink::new(b"x", 0);
     let mut out = [0u8; FRAME_LEN];
     l.next_frame(0, &mut out);
     let h = decode(&out).unwrap().0;
     let hello = Message::HelloReply {
-        caps: 0,
+        caps: steno_protocol::link::caps::ENGINE,
         slot: 0,
         blob_id: 0,
         dict_version: 0,
@@ -740,14 +740,29 @@ fn a_stroke_waits_behind_at_most_one_first_up_question() {
             released: 3
         }
     );
-    // A question still waiting when the stroke is made is dropped
-    assert!(l.key_up(9, 1));
-    assert!(l.stroke(9, 0, 2));
     l.on_frame(2, &reply(2, h.seq, &Message::Heartbeat { uptime_ms: 2 }));
+    // It goes before a stroke that was made first (the answer does not depend on what the brain has read)
+    assert!(l.stroke(5, 0, 2));
+    assert!(l.key_up(9, 1));
+    assert_eq!(l.asking(), Some((9, 1)));
     l.next_frame(3, &mut out);
+    let (h, m) = decode(&out).unwrap();
+    assert_eq!(
+        m,
+        Message::KeyUp {
+            stroke: 9,
+            released: 1
+        }
+    );
+    l.on_frame(3, &reply(3, h.seq, &Message::Heartbeat { uptime_ms: 3 }));
+    // A question still waiting when its chord is a stroke is dropped
+    assert!(l.key_up(9, 2));
+    assert!(l.stroke(9, 0, 4));
+    assert_eq!(l.asking(), None);
+    l.next_frame(4, &mut out);
     assert!(matches!(
         decode(&out).unwrap().1,
-        Message::Stroke { bits: 9, .. }
+        Message::Stroke { bits: 5, .. }
     ));
 }
 

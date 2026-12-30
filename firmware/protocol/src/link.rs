@@ -124,6 +124,22 @@ pub mod hello {
     /// typed what the brain sent before. A brain that has nothing left undelivered keeps its text and modes; one that
     /// restarted has none anyway. Without it (the F723's first Hello, an older F723) the brain starts fresh.
     pub const RESUME: u32 = 1 << 31;
+    /// The F723 reads the entry's rule in a [`super::Message::SendEarly`] ([`super::FirstUp`]); to an F723 without
+    /// it (an older one, which takes no longer message) the brain sends the answer alone.
+    pub const FIRST_UP_RULE: u32 = 1 << 30;
+}
+
+/// What the dictionary says of a stroke's `{:firstup}` marker, with the answer to a first-up question
+/// ([`Message::SendEarly`]): the F723 then knows for every other key of that chord whether its coming up sends it,
+/// and asks once a chord, not once a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstUp {
+    /// Not said (a brain from before, or one whose dictionary is being rewritten): every key is asked about.
+    Unknown,
+    /// The stroke's entry has no marker (or there is no entry): no key coming up sends it.
+    No,
+    /// It has: any key outside these stroke bits sends it when it comes up (0: any key, plain `{:firstup}`).
+    Except(u32),
 }
 
 /// The partitions a [`Message::PartBegin`] can write.
@@ -286,7 +302,11 @@ pub enum Message<'a> {
     /// The brain's answer to a [`Message::DictRequest`]: the whole 64-byte report for the host.
     DictReply { report: &'a [u8] },
     /// The answer to [`Message::KeyUp`]: `send` the stroke now, with keys still down.
-    SendEarly { stroke: u32, send: bool },
+    SendEarly {
+        stroke: u32,
+        send: bool,
+        rule: FirstUp,
+    },
     /// Answer to [`Message::Hello`]: capabilities, the brain's firmware version, the running slot, the solver blob
     /// id and the dictionary version.
     HelloReply {
@@ -529,9 +549,17 @@ impl Message<'_> {
                 w.u32(stroke)?;
                 w.u32(released)?;
             }
-            Self::SendEarly { stroke, send } => {
+            Self::SendEarly { stroke, send, rule } => {
                 w.u32(stroke)?;
                 w.u8(u8::from(send))?;
+                match rule {
+                    FirstUp::Unknown => {}
+                    FirstUp::No => w.u8(0)?,
+                    FirstUp::Except(keys) => {
+                        w.u8(1)?;
+                        w.u32(keys)?;
+                    }
+                }
             }
             Self::Options {
                 spaces_after,
@@ -713,6 +741,15 @@ pub fn decode(frame: &[u8; FRAME_LEN]) -> Result<(Header, Message<'_>), Error> {
         kind::SEND_EARLY => Message::SendEarly {
             stroke: r.u32()?,
             send: r.u8()? != 0,
+            rule: if r.end().is_ok() {
+                FirstUp::Unknown
+            } else {
+                match r.u8()? {
+                    0 => FirstUp::No,
+                    1 => FirstUp::Except(r.u32()?),
+                    _ => return Err(Error::Malformed),
+                }
+            },
         },
         kind::OPTIONS => {
             let f = r.u8()?;

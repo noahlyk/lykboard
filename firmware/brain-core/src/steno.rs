@@ -1156,9 +1156,18 @@ impl<'a> Brain<'a> {
         }
     }
 
-    /// Whether the chord held (`stroke`, with `released` already up) is sent now (`{:firstup}`).
+    /// Whether the chord held (`stroke`) is sent now that the keys `released` came up (`{:firstup}`).
     pub fn sends_early(&self, released: u32, stroke: u32) -> bool {
         self.engine.sends_early(released, stroke)
+    }
+
+    /// The rule that answer came from, for the F723 to judge the chord's other keys by: the stroke's entry has no
+    /// `{:firstup}`, or which keys do not send it.
+    pub fn first_up(&self, stroke: u32) -> steno_protocol::link::FirstUp {
+        use steno_protocol::link::FirstUp;
+        self.engine
+            .first_up(stroke)
+            .map_or(FirstUp::No, FirstUp::Except)
     }
 
     /// What reached the PC outside steno (`link::keys`): keymux's journal of hand typing.

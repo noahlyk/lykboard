@@ -57,6 +57,7 @@ pub enum Out {
     SendEarly {
         stroke: u32,
         send: bool,
+        rule: steno_protocol::link::FirstUp,
     },
     /// The answer to a dictionary overlay request, for the host.
     DictReply {
@@ -329,9 +330,10 @@ impl BrainLink {
                         detail: *detail,
                         uptime_ms: *uptime_ms,
                     },
-                    Out::SendEarly { stroke, send } => Message::SendEarly {
+                    Out::SendEarly { stroke, send, rule } => Message::SendEarly {
                         stroke: *stroke,
                         send: *send,
+                        rule: *rule,
                     },
                     Out::DictReply { report } => Message::DictReply { report },
                     Out::Ack { of_seq, code } => Message::Ack {

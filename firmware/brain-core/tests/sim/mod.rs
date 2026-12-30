@@ -370,6 +370,13 @@ pub struct Sim<'a> {
     // The F723's link task
     link_free_at: u64,
     link_checked: u64,
+    /// The brain's IRQ line as its loop drives it (`steno_brain_core::turn`), when its hello offers the ready line
+    /// (`link::caps::READY_LINE` in [`Identity::caps`]): the F723 then clocks a frame of its own only on the grant
+    line: steno_brain_core::turn::Line,
+    /// The line was low at the brain's last look (the F723's task wakes on that edge, also when a slice lets it go)
+    pulled: bool,
+    /// Since when the F723 has asked for a transfer of its own
+    asking: Option<u64>,
     // USB
     signal: Option<NkroReport>,
     endpoint: Option<NkroReport>,
@@ -384,6 +391,12 @@ pub struct Sim<'a> {
     pub trace: Option<Vec<String>>,
     /// Strokes the F723 queued for the brain (repeats of a held stroke too)
     pub strokes: usize,
+    /// Every stroke the F723 sent the brain, once, in order: when its frame first went out (us), its bits, its
+    /// `link::repeat` kind
+    pub sent: Vec<(u64, u32, u8)>,
+    sent_seq: Option<u16>,
+    /// When the F723 made each of them (us): its capture had the stroke and queued it for the brain
+    pub made: Vec<u64>,
 }
 
 impl<'a> Sim<'a> {
@@ -419,6 +432,9 @@ impl<'a> Sim<'a> {
             stroke_up: VecDeque::new(),
             link_free_at: 0,
             link_checked: 0,
+            line: steno_brain_core::turn::Line::new(),
+            pulled: false,
+            asking: None,
             signal: None,
             endpoint: None,
             last_report: NkroReport::default(),
@@ -430,6 +446,9 @@ impl<'a> Sim<'a> {
             was_alive: false,
             trace: None,
             strokes: 0,
+            sent: Vec::new(),
+            sent_seq: None,
+            made: Vec::new(),
         };
         s.run_for(40_000);
         assert!(s.link.alive(s.ms()), "the link comes up");
@@ -439,6 +458,11 @@ impl<'a> Sim<'a> {
 
     pub const fn ms(&self) -> u32 {
         (self.us / 1000) as u32
+    }
+
+    /// The brain's line is also its ready line.
+    const fn turn(&self) -> bool {
+        self.id.caps & steno_protocol::link::caps::READY_LINE != 0
     }
 
     const fn coin(&mut self, every: u64) -> bool {
@@ -497,31 +521,82 @@ impl<'a> Sim<'a> {
             let mut frame = [0u8; FRAME_LEN];
             self.session.link.next_frame(self.ms(), &mut frame);
             self.armed = Some(frame);
+            self.line.armed();
         }
-        // While it waits for the F723 to clock: the next slice of a slow stroke
+        let turn = self.turn();
+        if turn {
+            // A look at the pads: the line is pulled for a frame of its own or for the F723's request
+            let wants = self.session.link.wants_irq();
+            self.pulled = self.line.look(self.us, wants, self.asking.is_some(), false);
+        }
+        // While it waits for the F723 to clock: the next slice of a slow stroke (a frame that is asked for first)
         if self.brain.reading_slow() {
+            if turn && !self.line.may_work(self.us) {
+                return;
+            }
             self.brain_runs(50, |s, b, now| s.work(b, now));
         }
     }
 
+    /// Whether the F723's link task clocks a frame now.
+    fn link_due(&mut self, ms: u32) -> bool {
+        let turn = self.turn();
+        // The F723's own line: low from the moment it has a frame of its own to send, also while it still clocks the
+        // one before
+        let due = turn && self.link.wants_transfer(ms);
+        let asks = due && self.link.handshake();
+        if turn {
+            if asks {
+                self.asking.get_or_insert(self.us);
+            } else {
+                self.asking = None;
+            }
+        }
+        if self.us < self.link_free_at {
+            return false;
+        }
+        if turn {
+            // The brain's line asks, or grants a frame of the F723's own; a brain that never grants is clocked after
+            // `GRANT_MS`
+            let low = (std::mem::take(&mut self.pulled) || self.line.low()) && self.armed.is_some();
+            let waited = self.asking.is_some_and(|since| {
+                self.us - since >= u64::from(steno_protocol::link::GRANT_MS) * 1000
+            });
+            if !(low || (due && !asks) || waited) {
+                return false;
+            }
+            self.asking = None;
+            self.line.done();
+        } else {
+            let irq = self.armed.is_some() && self.session.link.wants_irq();
+            let looked = self.us - self.link_checked >= 1_000;
+            if !irq && !looked {
+                return false;
+            }
+            self.link_checked = self.us;
+            if !irq && !self.link.wants_transfer(ms) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// The F723's link task: a transfer when one is due or the brain's IRQ asks (it looks at least every millisecond).
     fn link_step(&mut self) {
-        if self.us < self.link_free_at {
-            return;
-        }
         let ms = self.ms();
-        let irq = self.armed.is_some() && self.session.link.wants_irq();
-        let looked = self.us - self.link_checked >= 1_000;
-        if !irq && !looked {
-            return;
-        }
-        self.link_checked = self.us;
-        if !irq && !self.link.wants_transfer(ms) {
+        if !self.link_due(ms) {
             return;
         }
         self.link_free_at = self.us + TRANSFER_US;
         let mut hands_tx = [0u8; FRAME_LEN];
         self.link.next_frame(ms, &mut hands_tx);
+        if let Ok((h, steno_protocol::link::Message::Stroke { bits, repeat, .. })) =
+            steno_protocol::link::decode(&hands_tx)
+            && self.sent_seq != Some(h.seq)
+        {
+            self.sent_seq = Some(h.seq);
+            self.sent.push((self.us, bits, repeat));
+        }
         let corrupt = self.inject.corrupt_every;
         if self.coin(corrupt) {
             hands_tx[40] ^= 0x55;
@@ -562,8 +637,16 @@ impl<'a> Sim<'a> {
                     self.faults.typer_full += 1;
                 }
             }
-            Event::SendEarly { stroke, send } => {
-                self.keys.send_early(&mut self.link, stroke, send, ms);
+            Event::SendEarly { stroke, send, rule } => {
+                let pending = self.link.pending();
+                self.keys.send_early(&mut self.link, stroke, send, rule, ms);
+                if self.link.pending() > pending {
+                    self.stroke_up.push_back(self.us);
+                    self.strokes += self.link.pending() - pending;
+                }
+                for _ in pending..self.link.pending() {
+                    self.made.push(self.us);
+                }
             }
             _ => {}
         }
@@ -658,6 +741,9 @@ impl<'a> Sim<'a> {
         if self.link.pending() > pending {
             self.stroke_up.push_back(self.us);
             self.strokes += self.link.pending() - pending;
+            for _ in pending..self.link.pending() {
+                self.made.push(self.us);
+            }
         }
         self.brain_step();
         self.link_step();
@@ -695,6 +781,8 @@ impl<'a> Sim<'a> {
             && self.endpoint.is_none()
             && self.keymux_due.is_empty()
             && !self.held.iter().any(|&h| h)
+            // no key waits behind a first-up question
+            && self.keys.calm()
     }
 
     /// What is still going on (for a run that never got quiet).
@@ -774,6 +862,27 @@ impl<'a> Sim<'a> {
                 self.run_for(next - self.us);
             }
         }
+    }
+
+    /// When the scan sees a key event of [`Self::play`] that is `us` after `start`: the scan after that time, as the
+    /// F723's millisecond clock reads then (us).
+    pub const fn seen_at(&self, start: u64, us: u64) -> u64 {
+        let scan = self.timing.scan_us;
+        ((start + us).div_ceil(scan) * scan + scan) / 1000 * 1000
+    }
+
+    /// Keys down and up at their own times: `(us after now, key, down)`, in time order.
+    pub fn play(&mut self, events: &[(u64, usize, bool)]) {
+        let start = self.us;
+        for &(at, key, down) in events {
+            let at = start + at;
+            if self.us < at {
+                self.run_for(at - self.us);
+            }
+            self.held[key] = down;
+        }
+        // The scan that sees the last of them
+        self.tick();
     }
 
     /// Tap `bits`, then press it again and hold it `hold_us` (hold to repeat: `steno_hands::capture`), and let go.

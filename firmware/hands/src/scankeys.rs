@@ -35,7 +35,7 @@ use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::plover::{self, Mode as PloverMode, Reporter};
 use steno_common::refs::Refs;
 use steno_common::strokecfg::DepthStrokeCfg;
-use steno_protocol::link::{keys as typed, repeat};
+use steno_protocol::link::{FirstUp, keys as typed, repeat};
 
 const fn at(id: &str) -> usize {
     match key_index(id) {
@@ -518,6 +518,18 @@ impl ScanKeys {
         if self.quiet || machine || steno_mode != Mode::Steno {
             // No strokes: plain keys (no brain, not the steno profile, or a window takes typed text), the steno keys
             // taken out (machine), or quiet
+            // (the strokes of keys that still waited for a first-up answer are made first: their keys are up)
+            if self.capture.waits() {
+                let ready = !self.output_busy;
+                let Self {
+                    capture, dropped, ..
+                } = self;
+                capture.settle(ms, ready, &mut |stroke, kind, at| {
+                    if !link.stroke(stroke, kind, at) {
+                        *dropped += 1;
+                    }
+                });
+            }
             self.capture.clear();
             self.down = [false; NUM_KEYS];
             self.esc_down = false;
@@ -718,16 +730,45 @@ impl ScanKeys {
         }
     }
 
-    /// One steno key changed to `down`.
+    /// One steno key changed to `down`: the capture reads it in its turn ([`Self::flush`]).
     fn edge(&mut self, link: &mut HandsLink, i: usize, down: bool, leaving: bool, ms: u32) {
-        if down {
-            if !leaving {
-                self.capture.press_at(i, ms);
+        if down && leaving {
+            return;
+        }
+        let Self {
+            capture, dropped, ..
+        } = self;
+        capture.key(i, down, ms, &mut |stroke, kind, at| {
+            if !link.stroke(stroke, kind, at) {
+                *dropped += 1;
             }
-        } else if let Some(stroke) = self.capture.release_at(i, ms)
-            && !link.stroke(stroke, repeat::NO, ms)
-        {
-            self.dropped += 1;
+        });
+    }
+
+    /// The capture reads the keys that wait and runs its clock: the strokes go to the link, and so does a first-up
+    /// question, which the capture then waits on ([`Self::send_early`]). With no brain to ask the answer is no.
+    fn flush(&mut self, link: &mut HandsLink, ms: u32) {
+        let ready = !self.output_busy;
+        let Self {
+            capture, dropped, ..
+        } = self;
+        // A brain that is gone answers nothing
+        if !link.alive(ms) {
+            capture.unanswered();
+        }
+        loop {
+            capture.pump(ms, ready, &mut |stroke, kind, at| {
+                if !link.stroke(stroke, kind, at) {
+                    *dropped += 1;
+                }
+            });
+            let Some((stroke, released)) = capture.take_question() else {
+                return;
+            };
+            if link.key_up(stroke, released) {
+                return;
+            }
+            let _ = capture.answer(stroke, false, FirstUp::Unknown);
         }
     }
 
@@ -738,25 +779,26 @@ impl ScanKeys {
         any_down: bool,
         ms: u32,
     ) -> Scan {
-        if let Some((stroke, released)) = self.capture.take_question() {
-            link.key_up(stroke, released);
-        }
-        if let Some((stroke, kind)) = self.capture.tick(ms, !self.output_busy)
-            && !link.stroke(stroke, kind, ms)
-        {
-            self.dropped += 1;
-        }
+        self.flush(link, ms);
         Scan { keys, any_down }
     }
 
-    /// The brain's answer to a first-up question.
-    pub fn send_early(&mut self, link: &mut HandsLink, stroke: u32, send: bool, ms: u32) {
+    /// The brain's answer to a first-up question: the stroke goes now if it says so, and the keys that waited for
+    /// the answer are read.
+    pub fn send_early(
+        &mut self,
+        link: &mut HandsLink,
+        stroke: u32,
+        send: bool,
+        rule: FirstUp,
+        ms: u32,
+    ) {
         self.touched = true;
-        if send
-            && let Some(stroke) = self.capture.send_early(stroke, ms)
-            && !link.stroke(stroke, repeat::NO, ms)
+        if let Some((stroke, at)) = self.capture.answer(stroke, send, rule)
+            && !link.stroke(stroke, repeat::NO, at)
         {
             self.dropped += 1;
         }
+        self.flush(link, ms);
     }
 }

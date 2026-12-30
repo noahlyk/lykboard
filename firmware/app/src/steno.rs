@@ -787,8 +787,8 @@ mod task {
                 } => {
                     let _ = typer.combo(text);
                 }
-                Event::SendEarly { stroke, send } => {
-                    keys.send_early(hands, stroke, send, now);
+                Event::SendEarly { stroke, send, rule } => {
+                    keys.send_early(hands, stroke, send, rule, now);
                 }
                 _ => {}
             }

@@ -178,7 +178,11 @@ pub enum Event<'a> {
         fw: &'a str,
     },
     /// The answer to a first-up question ([`HandsLink::key_up`]).
-    SendEarly { stroke: u32, send: bool },
+    SendEarly {
+        stroke: u32,
+        send: bool,
+        rule: link::FirstUp,
+    },
     /// Delete `backspaces` characters, then type `text`; `more` when another piece of the same answer follows.
     Output {
         backspaces: u16,
@@ -266,6 +270,10 @@ pub struct HandsLink {
     lost_at: Option<u32>,
     /// Strokes stay queued, not sent ([`HandsLink::set_hold_strokes`]): the typer has a backlog
     hold: bool,
+    /// The first-up question to ask ([`HandsLink::key_up`]): it goes before everything that waits
+    question: Option<(u32, u32)>,
+    /// The brain has a dictionary to answer it from (`link::caps::ENGINE` in its hello reply)
+    engine: bool,
     /// The frame number the update step last queued went out with ([`HandsLink::step_seq`]), once it has
     step_seq: Option<u16>,
     /// The brain's line grants (`link::caps::READY_LINE` in its hello reply)
@@ -422,6 +430,8 @@ impl HandsLink {
             resumed: false,
             lost_at: None,
             hold: false,
+            question: None,
+            engine: false,
             step_seq: None,
             ready_line: false,
             carried: false,
@@ -628,24 +638,26 @@ impl HandsLink {
         self.push(Item::Key { len, text })
     }
 
-    /// Ask whether the chord held is sent now (`{:firstup}`).
+    /// Ask whether the chord held is sent now (`{:firstup}`): `released` are the keys that just came up. False
+    /// with no brain to ask, or one without a dictionary (it has no entry to go by). The question goes with the next frame, before the strokes and whatever else waits (the
+    /// keys after it wait for the answer, and the answer does not depend on what the brain has read so far: it is
+    /// the entry of this stroke alone). One at a time: a newer one takes the place of one not sent yet.
     pub const fn key_up(&mut self, stroke: u32, released: u32) -> bool {
-        // Only the newest question matters (its keys up include the older one's), so a stroke waits behind one at
-        // most
-        self.drop_question();
-        self.up && self.push(Item::KeyUp { stroke, released })
+        let ask = self.up && self.engine;
+        if ask {
+            self.question = Some((stroke, released));
+        }
+        ask
     }
 
-    /// Take a question still waiting at the end of the queue.
+    /// The question waiting to be sent, if one is.
+    pub const fn asking(&self) -> Option<(u32, u32)> {
+        self.question
+    }
+
+    /// Take back a question not sent yet.
     const fn drop_question(&mut self) {
-        if self.queue_len > 0
-            && matches!(
-                self.queue[(self.queue_head + self.queue_len - 1) % STROKES],
-                Item::KeyUp { .. }
-            )
-        {
-            self.queue_len -= 1;
-        }
+        self.question = None;
     }
 
     /// Strokes waiting or in flight.
@@ -722,6 +734,7 @@ impl HandsLink {
         }
         self.up = false;
         self.ready_line = false;
+        self.engine = false;
         self.brain_busy = false;
         self.brain_text = false;
         self.last_uptime = None;
@@ -729,6 +742,7 @@ impl HandsLink {
         // `heard_seq` stays: the Hello's ack tells a brain that did not restart which of its frames arrived, so it
         // sends again only what never did (`link::hello::RESUME`)
         // Keys typed and questions were for the old session; the strokes are kept
+        self.question = None;
         let strokes = self.queue_len;
         for _ in 0..strokes {
             if let Some(item) = self.pop()
@@ -837,7 +851,9 @@ impl HandsLink {
                 .is_none_or(|t| now_ms.wrapping_sub(t) >= HELLO_MS);
         }
         (self.in_flight.is_none()
-            && (self.extras_len > 0 || (self.queue_len > 0 && !self.front_held())))
+            && (self.question.is_some()
+                || self.extras_len > 0
+                || (self.queue_len > 0 && !self.front_held())))
             || self
                 .in_flight
                 .is_some_and(|f| now_ms.wrapping_sub(f.sent_ms) >= self.resend_after(&f))
@@ -905,13 +921,19 @@ impl HandsLink {
                 seq = self.seq.last();
             }
         } else {
-            let next = self.take_extra().map(Carried::Extra).or_else(|| {
-                if self.front_held() {
-                    None
-                } else {
-                    self.pop().map(Carried::Item)
-                }
-            });
+            let question = self
+                .question
+                .take()
+                .map(|(stroke, released)| Carried::Item(Item::KeyUp { stroke, released }));
+            let next = question
+                .or_else(|| self.take_extra().map(Carried::Extra))
+                .or_else(|| {
+                    if self.front_held() {
+                        None
+                    } else {
+                        self.pop().map(Carried::Item)
+                    }
+                });
             if let Some(w) = next {
                 seq = self.seq.next();
                 if let Carried::Item(Item::Stroke { bits, .. }) = w {
@@ -945,7 +967,9 @@ impl HandsLink {
         let typed;
         let message = match what {
             None if !self.up => Message::Hello {
-                caps: self.caps | if self.resumed { link::hello::RESUME } else { 0 },
+                caps: self.caps
+                    | link::hello::FIRST_UP_RULE
+                    | if self.resumed { link::hello::RESUME } else { 0 },
                 fw: self.fw,
             },
             None => {
@@ -1085,6 +1109,7 @@ impl HandsLink {
             } => {
                 self.up = true;
                 self.ready_line = caps & link::caps::READY_LINE != 0;
+                self.engine = caps & link::caps::ENGINE != 0;
                 self.resumed = true;
                 self.lost_at = None;
                 Event::Up {
@@ -1097,7 +1122,7 @@ impl HandsLink {
             }
             // Anything but a hello reply before the brain is up: it restarted and must hear a Hello first
             _ if !self.up => Event::None,
-            Message::SendEarly { stroke, send } => Event::SendEarly { stroke, send },
+            Message::SendEarly { stroke, send, rule } => Event::SendEarly { stroke, send, rule },
             Message::Output {
                 backspaces,
                 text: t,

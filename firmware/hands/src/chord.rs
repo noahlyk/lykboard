@@ -62,15 +62,6 @@ impl ChordState {
         Some(stroke)
     }
 
-    /// (board) [`Self::send_early`] for an answer that came a moment after the question: `stroke` (asked about) is
-    /// sent, and keys that went down since start the next chord with the ones still held.
-    pub const fn send_early_as(&mut self, stroke: u32) -> u32 {
-        let new = self.stroke & !stroke;
-        self.stroke = self.held;
-        self.fresh = self.held & new != 0;
-        stroke
-    }
-
     /// The stroke in progress was already sent some other way (a repeat), so letting go of its
     /// keys must not send it again.
     pub const fn mark_sent(&mut self) {
