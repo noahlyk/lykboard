@@ -833,7 +833,7 @@ function makeLib(K) {
       case k.FN: return part('Fn', '', 'Fn (hold)');
       case k.MOUSE_LAYER: return part('Mouse', 'hold', 'Mouse layer (hold)');
       case k.BOOTLOADER: return part('Boot', 'loader', 'Bootloader (for flashing)');
-      case k.TOGGLE_WASD: return part('WASD', 'stick', 'WASD as analog stick on/off');
+      case k.TOGGLE_WASD: return part('WASD', 'stick', 'WASD mode: off, analog stick, Rocket League (one step a press)');
       case k.MOUSE: return a[1] > 0x10 ? table(BUTTONS, a[1] - 0x11, 'Mouse button') : table(MOUSE, a[1], 'Mouse');
       case k.MO: return part(layerName(a[1]), 'hold', layerName(a[1]) + ' layer (hold)');
       case k.TG: return part(layerName(a[1]), 'toggle', layerName(a[1]) + ' layer (toggle)');

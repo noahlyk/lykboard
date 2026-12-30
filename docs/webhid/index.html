@@ -988,7 +988,7 @@ function makeLib(K) {
       case k.FN: return part('Fn', '', 'Fn (hold)');
       case k.MOUSE_LAYER: return part('Mouse', 'hold', 'Mouse layer (hold)');
       case k.BOOTLOADER: return part('Boot', 'loader', 'Bootloader (for flashing)');
-      case k.TOGGLE_WASD: return part('WASD', 'stick', 'WASD as analog stick on/off');
+      case k.TOGGLE_WASD: return part('WASD', 'stick', 'WASD mode: off, analog stick, Rocket League (one step a press)');
       case k.MOUSE: return a[1] > 0x10 ? table(BUTTONS, a[1] - 0x11, 'Mouse button') : table(MOUSE, a[1], 'Mouse');
       case k.MO: return part(layerName(a[1]), 'hold', layerName(a[1]) + ' layer (hold)');
       case k.TG: return part(layerName(a[1]), 'toggle', layerName(a[1]) + ' layer (toggle)');
@@ -1578,15 +1578,15 @@ function renderSettings() {
   const rowsS = [];
   if (infoNow) rowsS.push(['calibration page', K.page_error_text[infoNow.page_error] || 'unknown']);
   if (profile) rowsS.push(['active profile', (K.slot_names[profile.info.active] || profile.info.active) + ', boot profile ' + (K.slot_names[profile.info.boot] || profile.info.boot)]);
-  // analog WASD is per profile: the active one's (Fn+G flips it in RAM, `profile save` keeps it)
+  // analog WASD is per profile: the active one's (Fn+G steps off -> analog -> Rocket League in RAM, `profile save` keeps it)
   const rocketMap = K.wasd_map.presets.find((p) => p.name === 'rocket');
   const analogNow = extras && K.wasd_modes[extras.mode] === 'analog';
   if (extras) rowsS.push(['analog WASD (' + lib.slotName(extras.slot) + ')', (analogNow && rocketMap && (extras.map & 255) === rocketMap.map
-    ? 'ROCKET LEAGUE: A D steer on the stick (they glow purple), W S type; Fn+G leaves it'
+    ? 'ROCKET LEAGUE: A D steer on the stick (they glow purple), W S type; the next Fn+G turns it off'
     : analogNow ? 'ON: the keys on the pad are a gamepad (they glow gold)' : 'off: W A S D type letters') +
     ', map ' + lib.wasdMapText(extras.map || 0) +
     (analogNow && extras.stick !== null && extras.stick !== undefined ? ', stick SOCD ' + K.stick_socd[extras.stick] : '') +
-    '; Fn+G toggles it, profile save keeps it; tap-hold ' + extras.tap_hold + ' ms']);
+    '; Fn+G steps off, analog, Rocket League, profile save keeps it; tap-hold ' + extras.tap_hold + ' ms']);
   if (ploverNow !== undefined) rowsS.push(['Plover HID', ploverNow ? ploverNow.mode : 'not in this firmware']);
   if (ploverNow) rowsS.push(['crack assist (steno)', lib.crackText(ploverNow.crack)]);
   if (layerNow) rowsS.push(['layers on', String(layerNow.on.toString(2).padStart(K.num_layers, '0'))]);

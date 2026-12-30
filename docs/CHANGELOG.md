@@ -2,6 +2,15 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits, from `private/purchased.md` and from re-running the checks on the dates named; current status and open items are in `STATUS.md`. The keyboard PCB and the FR4 plate are ordered and shipped (12-13, 12-16); nothing has been assembled and no firmware has run on a board. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-30 (Fn+G cycles off, analog, Rocket League; the Fn + ROBGT chord is gone)
+
+- **Why:** the owner did not want a steno chord for Rocket League mode, and the chord held Fn+K, Fn+L, Fn+P, Fn+F and Fn+Enter back for up to 80 ms.
+- **Now:** every Fn+G press steps the active profile's WASD at once, no counting and no window: **off (digital) -> analog (the profile's map, `stick` by default) -> Rocket League -> off ...** (`extras::WasdState`, `Engine::cycle_wasd`, in place of `toggle_wasd` and `enter_rocket`). Leaving Rocket League puts back the map from before (`stick` after a reboot in rocket); digital with the `rocket` map left on steps to the stick, never straight to Rocket League. RAM only; `profile save` keeps it. keymux's host WASD (0x6F) on the slot ends at a press, which steps on from what the keys did (keymux's Rocket: to off; its stick: to Rocket League). `wasd set <slot> rocket` unchanged.
+- **Removed:** `steno_common::rocket` (the chord and its hold-back), its gate in the app's pass, `HostKeys::consume_ble` and `Rig::radio_chord_used` (only the chord's Fn+Enter used them). Fn+F/K/L/P/Enter are in the report on their own press scan again. ITCM 14,672 of 16,352 bytes (1,680 free).
+- **Host:** `ToggleWasd` (0x4C) is one step; its ack detail is the new state (0 digital, 1 analog, 2 rocket). `calib wasd toggle` says `WASD is now analog|rocket|digital`; help updated. WebHID page text regenerated.
+- **LEDs** (unchanged engine, now reached by Fn+G): to analog the four keys pulse gold twice, to Rocket League A and D pulse purple twice, to off one white flash; held Fn, G is the current mode (dim white, gold, purple).
+- **Tests:** `common/tests/fn_g_cycle.rs` (each press steps at 1-5000 ms gaps, seven presses, G held is one press, other Fn keys between neither count nor reset, Fn+F/K/L/P/T2 on their own scan one by one and all five), `extras.rs` (the cycle from digital, analog, rocket, racing and digital+rocket map; the ack detail; save and boot), `host_wasd.rs` (steps from the host's analog, digital and rocket), `leds.rs` (three Fn+G presses with Fn held), calib `wasd toggle` and heartbeat. Not run on the board.
+
 ## 2026-12-30 (stick SOCD: direction by the SOCD rule, magnitude by the deeper key)
 
 - **Why:** each stick axis was right minus left, so rolling from D to A sagged through the middle and holding both centred the stick. The owner wants SOCD with the controller: direction by the SOCD rule, magnitude by the deepest key, a fast switch when holding one way and pressing the other.

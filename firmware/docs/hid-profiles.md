@@ -107,7 +107,7 @@ All SOCD pairs off (the gaming keymap does SOCD itself, `socd:` actions). These 
 | 0x49 | SetExtras | `[1] slot, [2] mode, [3..6] W A S D keys, [7..8] tap length, [9] WASD map (0 = stick)` | ack |
 | 0x4A | GetBind | `[1] slot, [2] index (0..11)` | `[2] slot, [3] index, [4] key, [5..6] depth, [7] usage, [8] flags` |
 | 0x4B | SetBind | `[1] slot, [2] index, [3] key, [4..5] depth, [6] usage, [7] flags` | ack |
-| 0x4C | ToggleWasd | none | ack, detail = the new mode of the active slot |
+| 0x4C | ToggleWasd | none | the active slot's WASD one Fn+G step on (digital -> analog -> rocket -> digital); ack, detail = the new state (0 digital, 1 analog, 2 rocket: `extras::WasdState`) |
 | 0x4D | GetStroke | `[1] slot` | `[2] slot, [3..18] the 16 parameter bytes` (below) |
 | 0x4E | SetStroke | `[1] slot, [2..17] the 16 parameter bytes, [18] 1 = forget what was learned` | ack (the reach is never touched; RAM only) |
 | 0x4F | GetReach | `[1] slot, [2] first key` | `[2] slot, [3] first, [4] count (up to 40), [5..44] reach in percent of travel` |
@@ -279,7 +279,7 @@ and the **depth stream** (interface 5, below); interfaces 0 to 3 are unchanged. 
 - Where they go (analog): the slot's **WASD map** (`extras::WasdMap`), 2 bits a key (W bits 0-1, A 2-3, S 4-5, D 6-7):
   0 its own stick direction, 1 right trigger, 2 left trigger, 3 not on the pad (the key types as a normal key). Presets
   `stick` (0x00), `racing` (0x21: W right trigger, S left trigger, A/D the stick's X) and `rocket` (0x33: A/D the
-  stick's X, W/S type; analog + `rocket` is Rocket League mode, Fn + ROBGT, `steno_common::rocket`). Two keys on one trigger give the deeper; a trigger is the depth on
+  stick's X, W/S type; analog + `rocket` is Rocket League mode, the third Fn+G step, `Engine::cycle_wasd`). Two keys on one trigger give the deeper; a trigger is the depth on
   the same line as the stick (`gamepad::trigger`). Wire: `SetExtras` byte 9, the `GetExtras` answer's byte 11 (0 from
   a tool or a board before the map: `stick`). Page: byte 7 of the slot's extras (reserved and 0 before, so no page
   version change; a firmware from before the map refuses a page with a non-`stick` map and boots the defaults).
@@ -288,7 +288,7 @@ and the **depth stream** (interface 5, below); interfaces 0 to 3 are unchanged. 
   as `lefttrigger`/`righttrigger` (SDL2 `LINUX_JoystickGetGamepadMapping`); Steam and Proton use SDL. Windows
   DirectInput: Z axis and Z rotation; no automatic SDL mapping there (Steam asks for a one-time setup).
 - **Switching**: `Fn + G` (a latched Fn-layer action, it fires at key-down and types nothing), or `ToggleWasd` over HID,
-  flips the mode of the active slot in RAM; `profile save` keeps it. The change is applied between scans. Going analog
+  steps the active slot in RAM: digital -> analog (the slot's map) -> Rocket League (analog, map `rocket`) -> digital; `profile save` keeps it. The change is applied between scans. Going analog
   drops the key output at once; going digital keeps a key that is still held silent until it is released, so the switch
   itself never types a stray press. Changing profile changes the mode with it (a stick held at the moment of the switch
   returns to neutral). The board has no LEDs: `lykboard-calib wasd get <slot>` or the stream's `analog` flag shows the mode.
