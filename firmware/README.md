@@ -508,6 +508,36 @@ Read on the board (`0450ee4`): a rest pass is 53 us of ADC, 55 us of engine phas
 - **`lykboard-calib diag`, "rest pass" lines** (page 7, `DiagRest`): a rest pass in 12 parts, the scans filtered in
   steps, the ITCM's bytes. Gate, tail and output (42 us together) are not touched yet: read these lines first.
 
+## Round four: the whole pass in the ITCM (2026-12-29; host-tested, never run)
+
+Read on the board (`facc84c`, 1564 s of use): 4,156 scans a second; a rest pass is 49.5 us of ADC and 71.6 us of
+everything else (top 0.8, after 6.2, front 11.5, rapid trigger 5.9, prelude 4.6, gate 6.6, notes 2.3, stream 3.1,
+power 9.6, dry 7.7, typer 9.2, reports 4.1), 121 us against a 125 us slot. The rapid-trigger engine, already in the
+ITCM, runs its 76 keys at about a cycle an instruction; the parts around it do a few hundred instructions each and take
+1,000 to 2,500 cycles. They were pieces of two functions of 23 KB and 15 KB (the scan task's poll and its closure,
+everything inlined), run from flash at 7 wait states through an 8 KB instruction cache: every pass fetched its own
+code again.
+
+- **`scan_pass`** (`app/src/main.rs`) is everything a pass does after its ADC scan, as one function linked into the
+  ITCM; the scan task's poll keeps the wait, the scan and its failures. What a rest pass never runs is in functions of
+  its own in flash, so that the pass fits: `full_stages` (the stages of a pass that does not rest, 16 KB),
+  `stream_frame`, `debug_scan`, `front_whole`, `mouse_step`, `Calibrator::measure`, `Typist::changed`,
+  `Typer::advance`. The same statements in the same order: only where the code is linked changed. 10.1 KB; the ITCM
+  holds 14,860 of 16,352 bytes. A rest pass still calls into flash for `Frontend::finish` (the one key visited,
+  3.9 KB with the learner), `Typer::advance` and about fifteen functions of 50 to 180 bytes (`nm` as above, and the
+  `LongThunk` symbols are the calls out).
+- **One clock reading a pass** (`pass_time`, `steno_common::timing::MsClock`): the pass read the time driver six
+  times and divided 64 bits by 1000 twice (a library call on this core). Now three times (before its wait, at its
+  wake, after its scan), milliseconds by a 32-bit step from the last whole one (`common/tests/timing.rs`).
+- **`Rig::after_scan`** is asked for only when it has work (`after_scan_due`: gated scans, or the analog readings
+  due); it was an `await` on every pass.
+- **The LED task's 0.9 ms** was `ledsvc::roles` on a layer change: every mask its own pass over the keys, each key
+  resolved through the layers about twenty times. `RolesBuild` resolves a key once for all masks and the task runs
+  it 19 keys a slice with an `await` between (`roles_slice`); the roles are in before the tick uses them.
+- **Not done:** a full pass is as long as before (its 16 KB do not fit the ITCM); `Frontend::finish` is in flash; the
+  scan still waits for its conversions by polling (a timer- and DMA-driven scan with the pass running beside it
+  would need the mux selects and the ADC triggers on timers: not something to write without the board on the bench).
+
 ## Fault visibility, SOF lock and suspend (2026-12-18; host-tested, never run)
 
 - **`lykboard-calib diag`** (also the end of `status`, and a `board_diag` section in `lykboard-bench scan`): vendor
