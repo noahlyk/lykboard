@@ -346,6 +346,44 @@ calib wasd get gaming            # mode, keys, map: "map racing (W=RT A=LX- S=LT
     `calib wasd get <profile>` for any profile; the WebHID page's settings list it for the active profile.
 - The LEDs off, the low-power profile or an unconfigured USB show nothing, as for every indicator.
 
+### Stick SOCD (fast switch)
+
+While both keys of one stick axis are down (A and D, or W and S), the axis points the way an SOCD rule says and goes
+**as far as the deeper of the two keys**. Holding D and pressing A jumps straight to full left (D's depth), with no
+sag through the middle: the stick behaves like keyboard SOCD, with the depth of an analog stick. The triggers
+(`racing`) are not paired: each is its own key's depth.
+
+```
+calib wasd set gaming analog --socd last && calib profile save gaming
+calib wasd get gaming            # "... stick SOCD last ..." (auto: "stick SOCD auto (X last, Y last)")
+```
+
+| `--socd` | while both keys are down |
+|---|---|
+| `auto` (default) | the rule of the profile's SOCD pair on those two keys (`calib socd set`), `last` when they are no pair |
+| `last` | the key that took the stick last (below): the switch you want when rolling from one key to the other |
+| `first` | the key that had the stick keeps it while it is down |
+| `neutral` | stick centred while both are past actuation |
+| `depth` | the deeper key; the other must be deeper by more than the band to take over |
+| `classic` | no SOCD, the old way: right minus left (holding both centres, a roll dips through 0) |
+
+How `last` decides, every scan ("down" = past actuation and not let go by rapid trigger):
+
+- **A pressed key beats a touched one.** A key only touched (past the dead zone, short of actuation) never takes the
+  stick from a held key, so brushing A while D is held does not flip it.
+- **A press takes it:** the other key's press past actuation, or its **rapid-trigger re-press** while still held
+  (lift it by the rapid trigger release distance, 4 % in gaming, and push again).
+- **Rising past takes it:** the other key going deeper than the one with the stick by more than the band (it moves;
+  the winner lifting above a still key does not count).
+- **Letting go hands it back at once:** the key with the stick back at 0, or lifted by its rapid trigger release
+  distance (even if still deep), gives the stick to the other key if it is down, at the deeper key's depth.
+- One key alone is always its own depth, whatever the rule.
+
+The band is the SOCD pair's hysteresis when the two keys are a pair, never under 3 % (30), so two keys at nearly the
+same depth never flicker the stick. A profile saved before this reads as `auto`: `last`, the new behaviour; use
+`--socd classic` for the old one. `calib heartbeat` shows `stick SOCD <rule>` while analog WASD is on (`"stick_socd"`
+with `--json`); the WebHID page lists it in the settings; `calib config` has `socd:` in `wasd: (...)`.
+
 ### Rocket League mode
 
 Rocket League reads the keyboard and a controller at the same time, so the board can drive with W and S as plain keys
@@ -393,8 +431,9 @@ DirectInput pad itself).
   right trigger.
 - Nothing moves at all: the slot is digital (`calib wasd get <slot>`, Fn+G) or another slot is active.
 
-The keys keep rapid trigger and SOCD for typing; in analog mode the keys on the pad send no keyboard output, so neither changes the
-pad (W and S both held is throttle and brake at once: the game decides). The BIOS / boot keyboard path is unchanged.
+The keys keep rapid trigger and SOCD for typing; in analog mode the keys on the pad send no keyboard output. On the stick
+rapid trigger and the SOCD rule pick which way each axis points ([Stick SOCD](#stick-socd-fast-switch)); the triggers
+are not paired (W and S both held in `racing` is throttle and brake at once: the game decides). The BIOS / boot keyboard path is unchanged.
 
 **Per game, with keymux:** a rule in keymux's `config.ron` (`game_mode.apps`, by the game window's app_id) sets the
 gaming profile's WASD while that game is in front, and gives the profile its own back when it is not:
