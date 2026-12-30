@@ -33,7 +33,7 @@ use steno_common::keytable::{KEY_IDS, NUM_KEYS};
 use steno_common::profile::{NUM_SLOTS, SLOT_NAMES};
 use steno_common::protocol::{Status, Target};
 use steno_common::protocol_keymap::{
-    ACTIONS_PER_REPORT, Request, Response, SwitchState, TAP_STATS_PER_REPORT,
+    ACTIONS_PER_REPORT, HostWasdOp, Request, Response, SwitchState, TAP_STATS_PER_REPORT,
 };
 
 /// A connection that answers one protocol 5 request with one response.
@@ -872,11 +872,18 @@ pub fn run(link: &dyn KeyLink, cmd: &Cmd, json: bool) -> Result<String, String> 
         }
         Cmd::Heartbeat => {
             let s = switch_state(link)?;
-            // analog WASD is per slot: the active one's (Fn+G flips it, `profile save` keeps it)
-            let wasd = link.wasd(s.active);
+            // analog WASD is per slot: the active one's (Fn+G flips it, `profile save` keeps it), or keymux's for the
+            // game in front while it has one on that slot (`HostWasd`; an older firmware has none)
+            let host = match link.call5(Request::HostWasd(HostWasdOp::Ask)) {
+                Ok(Response::HostWasd(Some(w))) if w.slot == s.active => Some(w),
+                _ => None,
+            };
+            let wasd = host
+                .map(|w| (w.mode, w.map))
+                .or_else(|| link.wasd(s.active));
             o = if json {
                 format!(
-                    "{{\"ok\":true,\"active\":{},\"override\":{},\"raw_on\":{},\"pending\":{},\"keymap_page\":{},\"analog_wasd\":{},\"wasd_mode\":{}}}",
+                    "{{\"ok\":true,\"active\":{},\"override\":{},\"raw_on\":{},\"pending\":{},\"keymap_page\":{},\"analog_wasd\":{},\"wasd_mode\":{},\"host_wasd\":{}}}",
                     s.active,
                     s.override_on,
                     s.raw_on,
@@ -889,11 +896,12 @@ pub fn run(link: &dyn KeyLink, cmd: &Cmd, json: bool) -> Result<String, String> 
                     wasd.map_or_else(
                         || "null".into(),
                         |(m, map)| format!("\"{}\"", show_name(m, map))
-                    )
+                    ),
+                    host.is_some()
                 )
             } else {
                 format!(
-                    "active slot {} ({}){}{}{}{}, keymap page {}",
+                    "active slot {} ({}){}{}{}{}{}, keymap page {}",
                     s.active,
                     SLOT_NAMES.get(s.active as usize).unwrap_or(&"?"),
                     match wasd {
@@ -905,6 +913,11 @@ pub fn run(link: &dyn KeyLink, cmd: &Cmd, json: bool) -> Result<String, String> 
                         }
                         Some((WasdMode::Digital, _)) => ", analog WASD off",
                         None => "",
+                    },
+                    if host.is_some() {
+                        " (keymux's for the game in front, RAM only)"
+                    } else {
+                        ""
                     },
                     if s.override_on {
                         ", on-board override"
@@ -1126,6 +1139,34 @@ mod tests {
         f.svc.borrow_mut().engine.toggle_wasd();
         let hb = go(&f, "heartbeat", "", false).unwrap();
         assert!(hb.contains(", analog WASD off"), "{hb}");
+        // keymux's WASD for the game in front: shown for its slot only, in place of the slot's own
+        let host = steno_common::engine::HostWasd {
+            slot: 1,
+            mode: WasdMode::Analog,
+            map: WasdMap::ROCKET,
+        };
+        f.svc.borrow_mut().engine.set_host_wasd(Some(host)).unwrap();
+        let hb = go(&f, "heartbeat", "", false).unwrap();
+        assert!(
+            hb.contains(", analog WASD rocket (Rocket League: A D steer on the stick, W S type) (keymux's for the game in front"),
+            "{hb}"
+        );
+        let j = go(&f, "heartbeat", "", true).unwrap();
+        assert!(
+            j.contains("\"analog_wasd\":true,\"wasd_mode\":\"rocket\",\"host_wasd\":true"),
+            "{j}"
+        );
+        f.svc
+            .borrow_mut()
+            .engine
+            .set_host_wasd(Some(steno_common::engine::HostWasd { slot: 0, ..host }))
+            .unwrap();
+        let j = go(&f, "heartbeat", "", true).unwrap();
+        assert!(
+            j.contains("\"analog_wasd\":false,\"wasd_mode\":\"digital\",\"host_wasd\":false"),
+            "another slot's: {j}"
+        );
+        f.svc.borrow_mut().engine.set_host_wasd(None).unwrap();
         let t = go(&f, "taps", "", true).unwrap();
         assert!(t.contains("\"key\":\"R1C1\""), "{t}");
         go(&f, "keymap", "reset 1", false).unwrap();
