@@ -436,16 +436,23 @@ pub struct DiagLeds {
 pub struct DiagPower {
     /// `usbpower::Phase`.
     pub phase: u8,
-    /// `usbpower::Grant`: 0 not configured yet, 1 the 500 mA configuration, 2 the 100 mA one.
+    /// `usbpower::Grant`: 0 not configured yet, 1 configured. (2: the 100 mA configuration of hub mode, firmware
+    /// 48f0c80 to 0450ee4.)
     pub grant: u8,
     /// A host has sent a SETUP since power-up.
     pub host: u8,
     /// On now: [`power_flags`].
     pub flags: u8,
-    /// bMaxPower of the granted configuration, mA (100 before one is set).
+    /// bMaxPower the board declares, mA (`usbpower::DECLARED_MA`; 500 from firmware before it).
     pub budget_ma: u16,
     /// Estimated draw, not measured, without the cell's charge current, mA.
     pub estimate_ma: u16,
+    /// The plug-in session's profile, `usbpower::Low`: 0 normal, else why it is low (0 from firmware before it).
+    pub session: u8,
+    /// Brown-outs (guard trips, brown-out resets) in this plug-in session.
+    pub brown_outs: u8,
+    /// The latest VDD reading, mV (0: none yet, or firmware before it).
+    pub vdd_mv: u16,
 }
 
 /// Phases of one scan loop pass, the index into [`DiagScan::max_us`] and [`DiagScan::mean_q4`].

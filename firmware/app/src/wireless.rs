@@ -14,7 +14,7 @@
 //! Nothing here has run on hardware.
 
 use core::cell::{Cell, RefCell};
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use embassy_futures::select::select;
 use embassy_stm32::usart::{BufferedUart, Config};
@@ -49,7 +49,7 @@ use steno_common::power::{
     SENSOR_SETTLE_US, Source, Tier, WAKE_DEPTH,
 };
 use steno_common::settings::TRAVEL_FULL;
-use steno_common::usbpower::{Budget, Grant, Phase, Stages};
+use steno_common::usbpower::{Budget, Grant, Low, Phase, Sag, Session, Stages};
 use steno_common::vbus::Cable;
 use steno_leds::engine::{Alert, HostState};
 
@@ -94,6 +94,10 @@ static STAGES: Mutex<ThreadModeRawMutex, Cell<Stages>> = Mutex::new(Cell::new(St
 }));
 /// The last configuration granted (`usbpower::Grant`), for the diagnostics.
 static GRANTED: AtomicU8 = AtomicU8::new(0);
+/// This plug-in session's power profile (`usbpower::Session::word`), for the diagnostics.
+static SESSION: AtomicU32 = AtomicU32::new(0);
+/// The latest VDD reading (VREFINT), mV; 0 before the first.
+static VDD_MV: AtomicU16 = AtomicU16::new(0);
 static STATUS: Mutex<ThreadModeRawMutex, Cell<DeviceStatus>> =
     Mutex::new(Cell::new(DeviceStatus {
         mode: Mode::Ble,
@@ -112,8 +116,6 @@ static STATUS: Mutex<ThreadModeRawMutex, Cell<DeviceStatus>> =
 static BENCH: AtomicU32 = AtomicU32::new(0);
 /// The board flag `store::flag::SWITCH_OFF_WIRED`: the switch out turns the keyboard off on USB too.
 static SWITCH_OFF_WIRED: AtomicBool = AtomicBool::new(false);
-/// The board flag `store::flag::HUB_MODE`: the second, 100 mA USB configuration, from the next power-up.
-static HUB_MODE: AtomicBool = AtomicBool::new(false);
 /// The vendor command changed the board flags: the vendor task stores them (`take_flags_save`).
 static FLAGS_SAVE: AtomicU32 = AtomicU32::new(NO_SAVE);
 const NO_SAVE: u32 = u32::MAX;
@@ -153,7 +155,6 @@ pub fn load_flags(flags: u8) {
         flags & steno_common::store::flag::SWITCH_OFF_WIRED != 0,
         Ordering::Relaxed,
     );
-    HUB_MODE.store(steno_common::usbpower::hub_mode(flags), Ordering::Relaxed);
 }
 
 /// The board flags to store, once, after the vendor command changed them.
@@ -165,10 +166,11 @@ pub fn take_flags_save() -> Option<u8> {
 fn flags() -> u8 {
     use steno_common::store::flag;
     let on = |set: bool, bit: u8| if set { bit } else { 0 };
+    // `flag::RETIRED_HUB_MODE` is never set again: the next save clears it
     on(
         SWITCH_OFF_WIRED.load(Ordering::Relaxed),
         flag::SWITCH_OFF_WIRED,
-    ) | on(HUB_MODE.load(Ordering::Relaxed), flag::HUB_MODE)
+    )
 }
 
 /// Powered up with the switch out (the rules of `power::Power::update`: on USB only when the switch is set to win;
@@ -280,6 +282,7 @@ pub fn diag_power() -> DiagPower {
     let s = staged();
     let flag = |on: bool, bit: u8| if on { bit } else { 0 };
     let grant = Grant::from_u8(GRANTED.load(Ordering::Relaxed));
+    let session = Session::from_word(SESSION.load(Ordering::Relaxed));
     DiagPower {
         phase: s.phase as u8,
         grant: grant as u8,
@@ -288,8 +291,11 @@ pub fn diag_power() -> DiagPower {
             | flag(s.sensors, power_flags::SENSORS)
             | flag(s.brain, power_flags::BRAIN)
             | flag(s.leds, power_flags::LEDS),
-        budget_ma: grant.budget_ma(),
+        budget_ma: steno_common::usbpower::DECLARED_MA,
         estimate_ma: s.estimate_ma(),
+        session: session.low as u8,
+        brown_outs: session.brown_outs,
+        vdd_mv: VDD_MV.load(Ordering::Relaxed),
     }
 }
 
@@ -430,6 +436,10 @@ impl RadioKeys {
 pub struct Rig {
     /// The USB power budget: what may be on, in stages (`usbpower`).
     budget: Budget,
+    /// This plug-in session's power profile, kept across the board's own resets (`usbpower::Session`).
+    session: Session,
+    /// VDD sagging on USB (`usbpower::Sag`).
+    sag: Sag,
     stages: Stages,
     power: Power,
     plan: Plan,
@@ -468,8 +478,21 @@ impl Rig {
         if usb_boot {
             STAGES.lock(|s| s.set(Stages::WAITING));
         }
+        // the power profile of this plug-in session: low after a brown-out, normal on the cell (the cable went)
+        let session = Session::at_boot(
+            usb_boot,
+            Session::from_word(hw::session_word()),
+            crate::diag::boot_stop(),
+            crate::diag::boot_reset(),
+        );
+        hw::keep_session(session.word());
+        SESSION.store(session.word(), Ordering::Relaxed);
+        let mut budget = Budget::new();
+        budget.set_low(session.low);
         Self {
-            budget: Budget::new(),
+            budget,
+            session,
+            sag: Sag::new(),
             stages: if usb_boot {
                 Stages::WAITING
             } else {
@@ -608,6 +631,14 @@ impl Rig {
             self.analog_at = now;
             if let Some(a) = self.analog.step() {
                 self.battery_new = Some(a.battery_mv);
+                VDD_MV.store(a.vdd_mv, Ordering::Relaxed);
+                // the supply giving way on USB: the LEDs off for the rest of the plug-in session
+                if self.usb_boot && self.sag.step(a.vdd_mv) && self.budget.low() == Low::None {
+                    self.session = self.session.sagged();
+                    self.budget.set_low(self.session.low);
+                    hw::keep_session(self.session.word());
+                    SESSION.store(self.session.word(), Ordering::Relaxed);
+                }
             }
             // reported at the usual pace however fast the readings come
             if let Some(mv) = self.battery_new
@@ -892,18 +923,6 @@ pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] 
             // the keyboard's own setting: answered whether a radio is there or not
             if let Some(on) = set {
                 SWITCH_OFF_WIRED.store(on, Ordering::Relaxed);
-                FLAGS_SAVE.store(u32::from(flags()), Ordering::Relaxed);
-                WORK.signal(());
-            }
-            let mut answer = STATUS.lock(Cell::get).encode(buf[0], result::OK);
-            answer[17] = BENCH.load(Ordering::Relaxed) as u8;
-            answer[18] = flags();
-            return answer;
-        }
-        Some(Request::HubMode(set)) => {
-            // stored now; the USB descriptors take it at the next power-up
-            if let Some(on) = set {
-                HUB_MODE.store(on, Ordering::Relaxed);
                 FLAGS_SAVE.store(u32::from(flags()), Ordering::Relaxed);
                 WORK.signal(());
             }

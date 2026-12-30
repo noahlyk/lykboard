@@ -49,7 +49,7 @@ use steno_common::hid as board_hid;
 use steno_common::usbctl::{self, ControlEvents, Ep0};
 use steno_common::usbfs::FS_MAX_PACKET;
 use steno_common::winusb::{self, InterfaceName, Scope};
-use steno_common::{dfu, gamepad, mouse, plover, store, stream, usb_ids, usbpower};
+use steno_common::{dfu, gamepad, mouse, plover, stream, usb_ids, usbpower};
 
 // ---- scripted driver ----
 
@@ -83,8 +83,6 @@ struct Script {
     abandon: bool,
     /// The bus runs at full speed.
     full_speed: bool,
-    /// The board's second, 100 mA configuration is offered.
-    two_configurations: bool,
     /// The interrupt misses what the host does after an abandoned transfer (to show the hang it would be).
     blind: bool,
     aborts: u32,
@@ -180,7 +178,6 @@ impl<'a> Driver<'a> for MockDriver {
         Ok(self.endpoint(Direction::In, ep_type, max_packet_size, interval_ms))
     }
     fn start(self, _control_max_packet_size: u16) -> (MockBus, Pipe) {
-        let two = self.script.borrow().two_configurations;
         (
             MockBus(self.script.clone()),
             usbctl::Control::new(
@@ -188,8 +185,7 @@ impl<'a> Driver<'a> for MockDriver {
                 MockEp0(self.script),
                 self.events,
                 self.big_in,
-            )
-            .offer_low_power(two),
+            ),
         )
     }
 }
@@ -955,7 +951,7 @@ const APP_HID: [(u8, &[u8], u16); 7] = [
 /// subclasses, buffer sizes and registration order. The keyboard's LED report lands in `leds`.
 fn app_device(script: &Shared, leds: Rc<Cell<Option<u8>>>) -> Builder<'static, MockDriver> {
     let mut c = config(usb_ids::PID_APP, usb_ids::RELEASE_APP);
-    c.max_power = 500;
+    c.max_power = usbpower::DECLARED_MA;
     c.supports_remote_wakeup = true;
     let mut builder = Builder::new(
         MockDriver::new(script),
@@ -1172,8 +1168,8 @@ fn windows_enumerates_the_app() {
             config[7],
             config[8]
         ),
-        (209, 209, 8, 1, 0xA0, 250),
-        "wTotalLength 209, 8 interfaces, value 1, bus powered + remote wakeup, 500 mA (as live)"
+        (209, 209, 8, 1, 0xA0, 50),
+        "wTotalLength 209, 8 interfaces, value 1, bus powered + remote wakeup, 100 mA"
     );
     assert_eq!(
         interfaces(&config),
@@ -1425,15 +1421,14 @@ fn windows_composite(device: &[u8], config: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// The app as it starts with its board flags never set: one configuration, so Windows takes it as a composite
-/// device; it fits the app's 256-byte configuration buffer; and setting configuration 1 releases the power-up
-/// (`usbpower`). With hub mode on (the descriptors every app since 5a93cce sent, until hub mode became opt-in) it
-/// fails the single-configuration condition: the board stayed dark on Windows.
+/// The app as it starts: one configuration, so Windows takes it as a composite device; bMaxPower one unit load
+/// (100 mA, `usbpower::DECLARED_MA`), so a bus-powered hub's port has the budget for it on Linux and Windows; it fits
+/// the app's 256-byte configuration buffer; and setting configuration 1 releases the power-up (`usbpower`). The
+/// board flags play no part: a store with the retired hub mode bit set gets the same descriptors (the app never reads
+/// it).
 #[test]
 fn windows_takes_the_app_as_a_composite_device_by_default() {
-    let flags = store::Board::default().flags;
     let script = Shared::default();
-    script.borrow_mut().two_configurations = usbpower::hub_mode(flags);
     let r = run(
         app_device(&script, Rc::default()),
         &script,
@@ -1453,17 +1448,21 @@ fn windows_takes_the_app_as_a_composite_device_by_default() {
     );
     assert_eq!(
         (config[4], config[5], config[8]),
-        (8, 1, 250),
-        "8 interfaces, value 1, 500 mA"
+        (8, 1, 50),
+        "8 interfaces, value 1, 100 mA"
+    );
+    assert!(
+        u16::from(config[8]) * 2 <= usbpower::UNIT_LOAD_MA,
+        "within a bus-powered hub port's budget (Linux mA_per_port = unit_load)"
     );
     assert_eq!(le16(&config[2..]), config.len());
     assert!(config.len() <= 256, "fits CONFIG_DESC in start_usb");
     assert_eq!(r[2], Reply::Ack, "SET_CONFIGURATION(1)");
     assert_eq!(data(&r[3]), [1], "GET_CONFIGURATION");
 
-    // what the board does with that SET_CONFIGURATION: the 500 mA grant, every stage on
+    // what the board does with that SET_CONFIGURATION: configured, every stage on
     let grant = usbpower::Grant::from_setup(set_configuration(1)).expect("a SET_CONFIGURATION");
-    assert_eq!(grant, usbpower::Grant::Full);
+    assert_eq!(grant, usbpower::Grant::Configured);
     let mut budget = usbpower::Budget::new();
     assert_eq!(
         budget.step(0, true, usbpower::Grant::None, true),
@@ -1476,30 +1475,12 @@ fn windows_takes_the_app_as_a_composite_device_by_default() {
         (up.phase, up.sensors, up.brain, up.leds),
         (usbpower::Phase::Up, true, true, true)
     );
-
-    // hub mode: the old descriptor, which Windows has no driver for
-    let script = Shared::default();
-    script.borrow_mut().two_configurations = usbpower::hub_mode(store::flag::HUB_MODE);
-    let r = run(
-        app_device(&script, Rc::default()),
-        &script,
-        &[
-            get_descriptor(DEVICE, 0, 18),
-            get_descriptor(CONFIGURATION, 0, 255),
-        ],
-    );
-    assert_eq!(
-        windows_composite(data(&r[0]), data(&r[1])),
-        Err("bNumConfigurations 2".into())
-    );
 }
 
-/// The second, 100 mA configuration (`usbpower`, hub mode only): two in the device descriptor, the first's interfaces again under
-/// number 2 with bMaxPower 50, and SET_CONFIGURATION(2) accepted. A host with a 100 mA port takes that one.
+/// The other-speed configuration is the same one configuration: number 1, 100 mA, and there is no second to ask for.
 #[test]
-fn a_hundred_milliamp_configuration_is_offered_second() {
+fn the_other_speed_configuration_asks_the_same_hundred_milliamps() {
     let script = Shared::default();
-    script.borrow_mut().two_configurations = true;
     let r = run(
         app_device(&script, Rc::default()),
         &script,
@@ -1507,28 +1488,15 @@ fn a_hundred_milliamp_configuration_is_offered_second() {
             get_descriptor(DEVICE, 0, 64),
             set_address(3),
             get_descriptor(CONFIGURATION, 0, 255),
-            get_descriptor(CONFIGURATION, 1, 9),
-            get_descriptor(CONFIGURATION, 1, 255),
-            get_descriptor(OTHER_SPEED_CONFIGURATION, 1, 255),
-            set_configuration(2),
-            setup(0x80, 8, 0, 0, 1),
-            set_configuration(1),
-            setup(0x80, 8, 0, 0, 1),
+            get_descriptor(OTHER_SPEED_CONFIGURATION, 0, 255),
         ],
     );
-    assert_eq!(data(&r[0])[17], 2, "bNumConfigurations");
-    let full = data(&r[2]).to_vec();
-    let low = data(&r[4]).to_vec();
-    assert_eq!((full[5], full[8]), (1, 250), "500 mA first");
-    assert_eq!((low[5], low[8]), (2, 50), "100 mA second");
-    assert_eq!(data(&r[3]), &low[..9]);
-    let mut same = low;
-    (same[5], same[8]) = (full[5], full[8]);
-    assert_eq!(same, full, "nothing else differs");
-    assert_eq!(data(&r[5])[1], OTHER_SPEED_CONFIGURATION);
-    assert_eq!((data(&r[5])[5], data(&r[5])[8]), (2, 50));
-    assert_eq!(r[6], Reply::Ack, "SET_CONFIGURATION(2)");
-    assert_eq!(data(&r[7]), [2]);
-    assert_eq!(r[8], Reply::Ack);
-    assert_eq!(data(&r[9]), [1]);
+    assert_eq!(data(&r[0])[17], 1, "bNumConfigurations");
+    let config = data(&r[2]);
+    let other = data(&r[3]);
+    assert_eq!((config[1], config[5], config[8]), (CONFIGURATION, 1, 50));
+    assert_eq!(
+        (other[1], other[5], other[8]),
+        (OTHER_SPEED_CONFIGURATION, 1, 50)
+    );
 }

@@ -46,9 +46,8 @@ size=$(stat -c %s "$bin")
 (( size <= 458752 )) || { echo "flash.sh: image is $size bytes, the app slot is 448 KB (sectors 4-7)" >&2; exit 1; }
 
 dfu="${DFU_UTIL:-dfu-util}"
-# -c 1: only needed in hub mode (`lykboard-calib usb hubmode on`), where the app has a second, 100 mA configuration
-# with the same DFU interface and dfu-util would see two devices. By default the app and the bootloader have only
-# configuration 1, so it is harmless there.
+# -c 1: the app and the bootloader have only configuration 1; it was needed for hub mode (firmware 48f0c80 to 0450ee4,
+# a second configuration with the same DFU interface, so dfu-util saw two devices) and is harmless now.
 cmd=("$dfu" -d 1209:0001,1209:0002 -c 1 -w -D "$bin")
 printf 'flash.sh: %s (%d bytes) -> ' "$bin" "$size"; printf '%q ' "${cmd[@]}"; echo
 if [[ "${FLASH_DRY_RUN:-0}" == 1 ]]; then

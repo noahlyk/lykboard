@@ -1,25 +1,34 @@
-//! USB power budget: what may draw current when.
+//! USB power budget: what may draw current when, and the low-power profile after a brown-out.
 //!
 //! A device may draw 100 mA until the host configures it (USB 2.0 7.2.1). Until the host sets a configuration, the
 //! core runs at half clock, the sensor rail and the LED supply are off and the brain is held in reset. Then the stages
 //! come up one after the other, so that the port sees steps and not one jump.
 //!
-//! **One configuration, 500 mA, by default.** Windows treats a device as composite (`USB\COMPOSITE`, the generic
-//! parent driver, then HID per interface) only if bDeviceClass is 0 (or EF/02/01 with IADs), it has several
-//! interfaces **and a single configuration** (Microsoft, "Enumeration of USB composite devices"). With two it loads no
-//! driver, never sets a configuration, and the board stays in the waiting stage: dark and typing nothing.
+//! **One configuration, 100 mA** ([`DECLARED_MA`]). A bus-powered hub budgets one unit load, 100 mA, per downstream
+//! port, and both hosts refuse a configuration that asks more there: Linux sets `mA_per_port = unit_load` for a hub
+//! that is not self-powered and `usb_choose_configuration` skips every configuration whose bMaxPower is over the
+//! port's `bus_mA` ("rejected N configuration due to insufficient available bus power"); Windows enumerates the
+//! device and does not start it (`DeviceNotEnoughPower`, code 28). A 500 mA board stayed dark there. At 100 mA every
+//! host and hub configures it, as with most keyboards. Windows also needs the single configuration to take the board
+//! as a composite device (`USB\COMPOSITE`: bDeviceClass 0, several interfaces, one configuration; Microsoft,
+//! "Enumeration of USB composite devices").
 //!
-//! **Hub mode** ([`hub_mode`], board flag `store::flag::HUB_MODE`, off by default): on a bus-powered hub 100 mA is all
-//! a port gets for good, and Linux rejects a configuration whose bMaxPower is over that (`usb_choose_configuration`),
-//! so the board then offers two (`usbctl`): 500 mA first, 100 mA second. The 100 mA configuration keeps the LEDs
-//! off. Linux and macOS take the first one they can power; Windows takes none.
+//! **The board draws more than it declares**: about 440 mA with the LEDs at their cap, 320 mA without (estimates,
+//! [`Stages::estimate_ma`], not measured), plus the charger's current for a cell that wants charge. A hub does not
+//! limit a port to its budget (the limit is the hub's upstream port and the voltage it loses on the way), so this works
+//! while the hub's own supply has the room; when it does not, the supply sags. Hence the low-power profile.
 //!
-//! What this cannot do (`docs/wireless.md`, "Bus-powered hubs"): the charger takes up to 500 mA on its own for a cell that wants
-//! charge (its input limit is strapped on the board: EN1 to VBUS, EN2 and CE to ground), and the board needs more
-//! than 100 mA to scan and run the brain, so the second configuration declares less than it draws.
+//! **Low-power profile** ([`Session`]): after a trip of the brown-out guard (`pvd`, VDD under about 2.9 V), a
+//! brown-out reset (BOR without power-on), or VDD read under [`SAG_MV`] while running ([`Sag`]), the board keeps the
+//! LEDs off (their supply too: 76 chips idle at about 1 mA each) for the rest of the plug-in session. Sensors, scan rate,
+//! clock and brain stay as they are, so typing is unchanged. The session is kept across the board's own resets in a
+//! backup register (`lykboard_board::wireless::keep_session`) and ends with the cable: a board on a cell restarts when the
+//! cable goes (and its first boot on the cell clears it), one without a cell loses every supply. Plugged in again, it
+//! tries the normal profile.
 //!
-//! Host-tested here; the clock, the pins and the current are the app's.
+//! Host-tested here; the clock, the pins, the register and the current are the app's.
 
+use crate::diag::{ResetCause, StopReason};
 use crate::power::{ENUMERATE_MS, Plan, Source};
 use crate::suspend::POLL_US;
 
@@ -28,17 +37,13 @@ pub const SENSORS_AT_MS: u32 = 20;
 pub const BRAIN_AT_MS: u32 = 200;
 pub const LEDS_AT_MS: u32 = 600;
 
-/// The board flags (`store::flag`) ask for the second, 100 mA configuration: hub mode. Read once at power-up (the
-/// descriptors are fixed then), so a change takes effect at the next one.
-pub const fn hub_mode(board_flags: u8) -> bool {
-    board_flags & crate::store::flag::HUB_MODE != 0
-}
-
-/// bMaxPower of the two configurations, mA.
-pub const FULL_MA: u16 = 500;
-pub const LOW_MA: u16 = 100;
-/// bConfigurationValue of the second, 100 mA configuration (the first is 1).
-pub const LOW_CONFIGURATION: u8 = 2;
+/// bMaxPower of the app's one configuration, mA: one unit load, what a bus-powered hub's port is budgeted (USB 2.0
+/// 7.2.1), so every host configures the board behind any hub.
+pub const DECLARED_MA: u16 = 100;
+/// One unit load of USB 2.0 (7.2.1), mA: what a bus-powered hub's port is budgeted and what an unconfigured device may
+/// draw.
+pub const UNIT_LOAD_MA: u16 = 100;
+const _: () = assert!(DECLARED_MA <= UNIT_LOAD_MA);
 
 /// Current estimates, mA, typical, **not measured**. STM32F723: DS11853 tables 24, 29 (core) and 36 (OTG HS and its
 /// PHY, 50 mA); sensors and brain: `docs/wireless.md` 3.1.
@@ -63,34 +68,168 @@ pub mod estimate {
 pub enum Grant {
     #[default]
     None = 0,
-    /// 500 mA.
-    Full = 1,
-    /// 100 mA.
-    Low = 2,
+    /// Configuration 1, the only one.
+    Configured = 1,
 }
 
 impl Grant {
     pub const fn from_u8(v: u8) -> Self {
         match v {
-            1 => Self::Full,
-            2 => Self::Low,
+            1 => Self::Configured,
             _ => Self::None,
         }
     }
 
-    /// The grant a SETUP packet asks for: `Some` for SET_CONFIGURATION only.
+    /// The grant a SETUP packet asks for: `Some` for SET_CONFIGURATION of 0 or 1 only (the stack refuses any other
+    /// value, and the grant stays as it was).
     pub const fn from_setup(s: [u8; 8]) -> Option<Self> {
-        match (s[0], s[1]) {
-            (0x00, 9) => Some(Self::from_u8(s[2])),
+        match (s[0], s[1], s[2]) {
+            (0x00, 9, 0) => Some(Self::None),
+            (0x00, 9, 1) => Some(Self::Configured),
             _ => None,
         }
     }
+}
 
-    pub const fn budget_ma(self) -> u16 {
-        match self {
-            Self::Full => FULL_MA,
-            Self::Low | Self::None => LOW_MA,
+/// Why this plug-in session runs in the low-power profile (`DiagPower::session`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Low {
+    /// The normal profile.
+    #[default]
+    None = 0,
+    /// The brown-out guard tripped (`pvd`: VDD under about 2.9 V) and reset the board.
+    BrownOut = 1,
+    /// A brown-out reset (BORRSTF without PORRSTF: a BOR level set in the option bytes).
+    BorReset = 2,
+    /// VDD read under [`SAG_MV`] while running ([`Sag`]).
+    Sag = 3,
+}
+
+impl Low {
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::BrownOut,
+            2 => Self::BorReset,
+            3 => Self::Sag,
+            _ => Self::None,
         }
+    }
+}
+
+/// The upper half of a session word: a value the backup register holds by chance (zero after the backup domain lost
+/// its supply) is not a session.
+pub const SESSION_MAGIC: u32 = 0x4C50_0000;
+
+/// The profile of this plug-in session and the brown-outs counted in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Session {
+    pub low: Low,
+    /// Trips of the brown-out guard (and brown-out resets) in this session, at most 255.
+    pub brown_outs: u8,
+}
+
+impl Session {
+    pub const NORMAL: Self = Self {
+        low: Low::None,
+        brown_outs: 0,
+    };
+
+    /// The word kept in the backup register: 0 for the normal profile.
+    pub const fn word(self) -> u32 {
+        match self.low {
+            Low::None => 0,
+            low => SESSION_MAGIC | (self.brown_outs as u32) << 8 | low as u32,
+        }
+    }
+
+    /// The session a kept word says; [`Self::NORMAL`] for anything that is not one.
+    pub const fn from_word(w: u32) -> Self {
+        let low = Low::from_u8(w as u8);
+        if w & 0xFFFF_0000 != SESSION_MAGIC || matches!(low, Low::None) {
+            return Self::NORMAL;
+        }
+        Self {
+            low,
+            brown_outs: (w >> 8) as u8,
+        }
+    }
+
+    /// The session at boot. `usb_boot`: started on USB power. `kept`: the backup register's. `stop` and `cause`:
+    /// why the app stopped itself last time and the reset cause (`diag`).
+    ///
+    /// On the cell: normal (the cable went: the next plug-in starts afresh). On USB: the kept session, made low by a
+    /// trip of the brown-out guard or a brown-out reset (each one counted). A power-on alone, a crash, a DFU detach or
+    /// the cable restart keep what was kept.
+    pub const fn at_boot(usb_boot: bool, kept: Self, stop: StopReason, cause: ResetCause) -> Self {
+        if !usb_boot {
+            return Self::NORMAL;
+        }
+        let tripped = stop.0 == StopReason::BROWN_OUT;
+        let bor = cause.has(ResetCause::BROWN_OUT) && !cause.has(ResetCause::POWER_ON);
+        let mut s = kept;
+        if tripped || bor {
+            if matches!(s.low, Low::None) {
+                s.low = if tripped {
+                    Low::BrownOut
+                } else {
+                    Low::BorReset
+                };
+            }
+            s.brown_outs = s.brown_outs.saturating_add(1);
+        }
+        s
+    }
+
+    /// VDD sagged while running: low from now on (a session already low keeps its first reason).
+    #[must_use]
+    pub const fn sagged(mut self) -> Self {
+        if matches!(self.low, Low::None) {
+            self.low = Low::Sag;
+        }
+        self
+    }
+}
+
+/// VDD under this (VREFINT against its factory reading) is a supply giving way.
+///
+/// The 3.3 V regulator is out of regulation (AP2114H-3.3, 3.3 V +-1.5 %: 3.25 V at the least, `pvd::RAIL_MIN_MV`;
+/// the first board read 3254 mV at boot, `diag` self-test), and the brown-out guard trips at 2.99 V at the most
+/// (`pvd::LEVEL`), so a falling supply passes this first. 150 mV under the lowest good rail, so the reading's error (a
+/// few ADC counts, the reference's drift) does not trip it on a good supply.
+pub const SAG_MV: u16 = 3100;
+/// Readings in a row under [`SAG_MV`] (one every 0.5 s on USB): one reading alone is not a sag.
+pub const SAG_READINGS: u8 = 2;
+/// Readings outside these are not VDD (no conversion, a reference not read): ignored. Under 2.7 V the guard has
+/// tripped long before.
+pub const PLAUSIBLE_MIN_MV: u16 = 2700;
+pub const PLAUSIBLE_MAX_MV: u16 = 3600;
+const _: () = assert!(SAG_MV + 150 <= crate::pvd::RAIL_MIN_MV);
+const _: () = assert!(SAG_MV >= crate::pvd::LEVEL.falling_max_mv + 100);
+
+/// The sag detector, fed with each VDD reading.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sag {
+    below: u8,
+}
+
+impl Sag {
+    pub const fn new() -> Self {
+        Self { below: 0 }
+    }
+
+    /// One VDD reading, mV. True once [`SAG_READINGS`] in a row were under [`SAG_MV`]; a good reading starts the
+    /// count again, an implausible one is skipped.
+    pub const fn step(&mut self, vdd_mv: u16) -> bool {
+        if vdd_mv < PLAUSIBLE_MIN_MV || vdd_mv > PLAUSIBLE_MAX_MV {
+            return false;
+        }
+        if vdd_mv < SAG_MV {
+            self.below = self.below.saturating_add(1);
+        } else {
+            self.below = 0;
+        }
+        self.below >= SAG_READINGS
     }
 }
 
@@ -181,6 +320,7 @@ pub struct Budget {
     released: Option<u32>,
     up: bool,
     grant: Grant,
+    low: Low,
 }
 
 impl Budget {
@@ -190,12 +330,25 @@ impl Budget {
             released: None,
             up: false,
             grant: Grant::None,
+            low: Low::None,
         }
     }
 
     /// The last configuration the host set (kept over a bus reset).
     pub const fn grant(&self) -> Grant {
         self.grant
+    }
+
+    /// The low-power profile from now on (the session's, [`Session`]): LEDs off at the next step. A profile already
+    /// low keeps its reason; [`Low::None`] changes nothing (only a new plug-in, a new chip start, goes back).
+    pub const fn set_low(&mut self, low: Low) {
+        if matches!(self.low, Low::None) {
+            self.low = low;
+        }
+    }
+
+    pub const fn low(&self) -> Low {
+        self.low
     }
 
     /// `usb`: the board started on USB power. `grant`: the configuration set now. `host`: a host has sent a SETUP
@@ -230,7 +383,7 @@ impl Budget {
             low_clock: false,
             sensors: self.up || t >= SENSORS_AT_MS,
             brain: self.up || t >= BRAIN_AT_MS,
-            leds: self.up && !matches!(self.grant, Grant::Low),
+            leds: self.up && matches!(self.low, Low::None),
         }
     }
 }

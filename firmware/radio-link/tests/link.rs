@@ -233,9 +233,6 @@ fn vendor_commands_round_trip() {
         Request::SwitchOffUsb(None),
         Request::SwitchOffUsb(Some(false)),
         Request::SwitchOffUsb(Some(true)),
-        Request::HubMode(None),
-        Request::HubMode(Some(false)),
-        Request::HubMode(Some(true)),
     ] {
         assert_eq!(Request::decode(&r.encode()), Some(r));
         assert!((cmd::FIRST..=cmd::LAST).contains(&r.encode()[0]));
@@ -274,28 +271,17 @@ fn the_switch_rule_is_answered_by_the_keyboard() {
     assert_eq!(Request::decode(&b), None);
 }
 
-/// Hub mode too: the keyboard's own board flag, never relayed, an unknown byte refused, its own command code.
+/// The retired hub mode command (0xED) is no request any more: the keyboard answers it `BAD_ARGUMENT`, as any
+/// unknown wireless command, and no other command took its code.
 #[test]
-fn hub_mode_is_answered_by_the_keyboard() {
-    for set in [None, Some(false), Some(true)] {
-        assert_eq!(
-            Request::HubMode(set).for_keyboard(|| panic!("asked")),
-            Err(result::BAD_ARGUMENT)
-        );
+fn the_retired_hub_mode_command_is_nothing() {
+    for set in 0..=3 {
+        let mut b = Request::Status.encode();
+        b[0] = cmd::RETIRED_HUB_MODE;
+        b[1] = set;
+        assert_eq!(Request::decode(&b), None);
     }
-    assert_eq!(Request::HubMode(None).encode()[..2], [cmd::HUB_MODE, 0]);
-    assert_eq!(
-        Request::HubMode(Some(false)).encode()[..2],
-        [cmd::HUB_MODE, 1]
-    );
-    assert_eq!(
-        Request::HubMode(Some(true)).encode()[..2],
-        [cmd::HUB_MODE, 2]
-    );
-    assert_ne!(cmd::HUB_MODE, cmd::SWITCH_OFF_USB);
-    let mut b = Request::HubMode(None).encode();
-    b[1] = 3;
-    assert_eq!(Request::decode(&b), None);
+    assert_ne!(cmd::RETIRED_HUB_MODE, cmd::SWITCH_OFF_USB);
 }
 
 #[test]

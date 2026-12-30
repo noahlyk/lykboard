@@ -256,16 +256,9 @@ pub struct Driver<'d> {
     /// Bit n: IN endpoint n is larger than a full-speed packet.
     big_in: u16,
     on_setup: fn([u8; 8]),
-    low_power: bool,
 }
 
 impl<'d> Driver<'d> {
-    /// Offer a second, 100 mA configuration (`steno_common::usbpower::hub_mode`; off: one configuration, as Windows
-    /// needs).
-    pub const fn offer_low_power(&mut self, on: bool) {
-        self.low_power = on;
-    }
-
     /// Show every SETUP packet to `f` before the USB stack handles it (embassy-usb answers the standard requests
     /// without telling anyone; the app guesses the host OS from them).
     pub fn observe_setup(&mut self, f: fn([u8; 8])) {
@@ -294,7 +287,6 @@ impl<'d> Driver<'d> {
             inner: OtgDriver::new(ep_out_buffer, instance, config),
             big_in: 0,
             on_setup: |_| {},
-            low_power: false,
         }
     }
 }
@@ -346,8 +338,7 @@ impl<'d> embassy_usb_driver::Driver<'d> for Driver<'d> {
                 },
                 &CONTROL_EVENTS,
                 self.big_in,
-            )
-            .offer_low_power(self.low_power),
+            ),
         )
     }
 }

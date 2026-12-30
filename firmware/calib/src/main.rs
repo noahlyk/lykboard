@@ -124,11 +124,6 @@ commands:
   dict put|del|revert|get|list|overlay ...   live dictionary edits on the brain; settings fingerprint (below)
   leds ...     the key LEDs: get, on, off, set, save, defaults, test (below)
   radio ...    wireless board and dongle: status, pair, mode, hosts, host, pair-slot, forget-slot, forget, battery-leds (below)
-  usb hubmode [on|off]
-               hub mode, stored on the board, from the next plug-in. on: a second, 100 mA USB configuration (LEDs off)
-               so that Linux configures the board behind a bus-powered hub. IT BREAKS WINDOWS: with two configurations
-               Windows loads no driver and the board stays dark. off (default): one 500 mA configuration, works on
-               Windows, macOS and Linux. No argument prints it
   stream       print the live depth stream (analog data for a host program)
                [--every N] [--seconds S] [--csv] [--deadband N --heartbeat MS: activity filter]
   typetest ... characters lost between the typer and the screen: THE BOARD TYPES a test text, every layer counted;
@@ -281,7 +276,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         return radio::parse(&args[1..]).map(Command::Radio);
     }
     if args.first().map(String::as_str) == Some("usb") {
-        return radio::parse_usb(&args[1..]).map(Command::Radio);
+        return Err(USB_HUBMODE_GONE.into());
     }
     if args.first().map(String::as_str) == Some("typetest") {
         return typetest::parse(&args[1..]).map(Command::TypeTest);
@@ -1271,6 +1266,10 @@ fn format_diag_tasks(t: &steno_common::diag::DiagTasks) -> String {
     )
 }
 
+/// `usb hubmode` (48f0c80 to 0450ee4) is gone: what to say to someone who types it.
+const USB_HUBMODE_GONE: &str = "usb hubmode is gone: the board's one USB configuration asks 100 mA, so every host \
+     configures it behind any hub, Windows too (docs/USAGE.md, \"Hubs\"). Nothing to set; `diag` shows the usb power line";
+
 fn format_diag_power(p: steno_common::diag::DiagPower) -> String {
     use steno_common::diag::power_flags as f;
     let phase = match p.phase {
@@ -1280,14 +1279,19 @@ fn format_diag_power(p: steno_common::diag::DiagPower) -> String {
         _ => "on the cell",
     };
     let grant = match p.grant {
-        1 => "500 mA configuration",
-        2 => "100 mA configuration (LEDs off)",
-        _ if p.host != 0 => "not configured",
-        _ => "no host seen",
+        1 => format!("configured, asks {} mA", p.budget_ma),
+        2 => "100 mA configuration (hub mode, LEDs off)".to_owned(),
+        _ if p.host != 0 => "not configured".to_owned(),
+        _ => "no host seen".to_owned(),
     };
     let on = |bit, name| if p.flags & bit != 0 { name } else { "-" };
-    format!(
-        "usb power     {phase}; {grant}; on: {} {} {}{}  about {} mA (estimate, without charging the cell)\n",
+    let vdd = if p.vdd_mv == 0 {
+        String::new()
+    } else {
+        format!("; VDD {}.{:02} V", p.vdd_mv / 1000, p.vdd_mv % 1000 / 10)
+    };
+    let mut s = format!(
+        "usb power     {phase}; {grant}; on: {} {} {}{}  about {} mA (estimate, without charging the cell){vdd}\n",
         on(f::SENSORS, "sensors"),
         on(f::BRAIN, "brain"),
         on(f::LEDS, "leds"),
@@ -1297,7 +1301,25 @@ fn format_diag_power(p: steno_common::diag::DiagPower) -> String {
             ""
         },
         p.estimate_ma
-    )
+    );
+    let why = match steno_common::usbpower::Low::from_u8(p.session) {
+        steno_common::usbpower::Low::None => None,
+        steno_common::usbpower::Low::BrownOut => {
+            Some("the brown-out guard tripped (VDD under about 2.9 V)")
+        }
+        steno_common::usbpower::Low::BorReset => Some("a brown-out reset"),
+        steno_common::usbpower::Low::Sag => Some("VDD sagged under 3.10 V"),
+    };
+    if let Some(why) = why {
+        let _ = writeln!(
+            s,
+            "              LOW-POWER PROFILE since {why} ({} brown-out{} this plug-in): LEDs off until the cable is \
+             plugged in again. The supply is short: a bus-powered hub or a weak port; use a computer port or a powered hub",
+            p.brown_outs,
+            if p.brown_outs == 1 { "" } else { "s" }
+        );
+    }
+    s
 }
 
 fn format_info(i: &Info) -> String {
@@ -2755,6 +2777,74 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    /// The diag's usb power line: what the board declares, its VDD, and the low-power profile with its reason.
+    #[test]
+    fn the_usb_power_line_says_the_profile() {
+        use steno_common::diag::{DiagPower, power_flags as f};
+        let up = DiagPower {
+            phase: 2,
+            grant: 1,
+            host: 1,
+            flags: f::SENSORS | f::BRAIN | f::LEDS,
+            budget_ma: 100,
+            estimate_ma: 443,
+            session: 0,
+            brown_outs: 0,
+            vdd_mv: 3291,
+        };
+        let s = super::format_diag_power(up);
+        assert!(
+            s.starts_with("usb power     up; configured, asks 100 mA; on: sensors brain leds"),
+            "{s}"
+        );
+        assert!(
+            s.contains("about 443 mA") && s.ends_with("; VDD 3.29 V\n"),
+            "{s}"
+        );
+        assert_eq!(s.lines().count(), 1);
+        let low = DiagPower {
+            flags: f::SENSORS | f::BRAIN,
+            estimate_ma: 323,
+            session: 1,
+            brown_outs: 2,
+            ..up
+        };
+        let s = super::format_diag_power(low);
+        assert!(s.contains("on: sensors brain -"), "{s}");
+        assert!(
+            s.contains("LOW-POWER PROFILE since the brown-out guard tripped"),
+            "{s}"
+        );
+        assert!(
+            s.contains("(2 brown-outs this plug-in): LEDs off until the cable is plugged in again"),
+            "{s}"
+        );
+        let sag = super::format_diag_power(DiagPower {
+            session: 3,
+            brown_outs: 1,
+            ..low
+        });
+        assert!(
+            sag.contains("since VDD sagged under 3.10 V (1 brown-out this"),
+            "{sag}"
+        );
+        // firmware from before: 500 mA, no session, no VDD
+        let old = super::format_diag_power(DiagPower {
+            budget_ma: 500,
+            vdd_mv: 0,
+            ..up
+        });
+        assert!(
+            old.contains("configured, asks 500 mA") && !old.contains("VDD"),
+            "{old}"
+        );
+        let hub = super::format_diag_power(DiagPower { grant: 2, ..up });
+        assert!(
+            hub.contains("100 mA configuration (hub mode, LEDs off)"),
+            "{hub}"
+        );
+    }
+
     #[test]
     fn a_calibration_with_dead_keys_ends_by_itself() {
         use super::{GIVE_UP_AFTER, MAX_SKIPPED, PressWait, SKIP_AFTER, press_wait};
@@ -3165,11 +3255,13 @@ mod tests {
         assert_eq!(parse_args(&args("info")), Ok(Command::Info));
         assert_eq!(parse_args(&args("status")), Ok(Command::Status));
         assert_eq!(parse_args(&args("diag")), Ok(Command::Diag));
-        assert_eq!(
-            parse_args(&args("usb hubmode on")),
-            Ok(Command::Radio(radio::Cmd::HubMode(Some(true))))
-        );
-        assert!(parse_args(&args("usb")).is_err());
+        for gone in ["usb", "usb hubmode", "usb hubmode on", "usb hubmode off"] {
+            assert_eq!(
+                parse_args(&args(gone)),
+                Err(USB_HUBMODE_GONE.into()),
+                "{gone}"
+            );
+        }
         assert_eq!(
             parse_args(&args("diag suspend")),
             Ok(Command::Suspend(None))

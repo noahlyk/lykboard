@@ -267,6 +267,18 @@ fn stack_use() -> (u32, u32) {
 }
 
 /// 3V3A measured at boot (mV; 0: not measured), the ADC's full scale.
+/// Why the app stopped itself before this boot (taken in [`boot`]).
+#[cfg_attr(not(feature = "wireless"), allow(dead_code))]
+pub fn boot_stop() -> StopReason {
+    StopReason(STOP.load(Relaxed))
+}
+
+/// The reset cause of this boot (read in [`boot`]).
+#[cfg_attr(not(feature = "wireless"), allow(dead_code))]
+pub fn boot_reset() -> ResetCause {
+    ResetCause(RESET.load(Relaxed))
+}
+
 pub fn vdda_mv() -> u16 {
     VDDA_MV.load(Relaxed)
 }

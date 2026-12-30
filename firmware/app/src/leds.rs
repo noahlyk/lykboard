@@ -346,7 +346,7 @@ fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
 }
 
 fn usb_state() -> Usb {
-    // not in this stage of the USB power budget, or the 100 mA configuration
+    // not in this stage of the USB power budget, or the low-power profile after a brown-out (`usbpower::Session`)
     #[cfg(feature = "wireless")]
     if !super::wireless::staged().leds {
         return Usb::Unconfigured;

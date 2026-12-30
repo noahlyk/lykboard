@@ -278,6 +278,9 @@ fn diag_pages_round_trip_exactly() {
         flags: 7,
         budget_ma: 100,
         estimate_ma: 323,
+        session: 1,
+        brown_outs: 2,
+        vdd_mv: 3291,
     });
     assert_eq!(Response::decode(cmd::DIAG, &p.encode()), Some(p));
     assert_eq!(p.encode()[3], 3);

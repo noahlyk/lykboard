@@ -167,6 +167,8 @@ fn convert(channel: u8) -> Option<u16> {
 pub struct Readings {
     /// Cell voltage.
     pub battery_mv: u16,
+    /// VDDA (VDD through a ferrite bead) from VREFINT against its factory reading, mV.
+    pub vdd_mv: u16,
 }
 
 /// The cell, referred to the internal reference.
@@ -196,15 +198,21 @@ impl Analog {
         let [vref, battery] = self.raw;
         Some(Readings {
             battery_mv: battery_mv(vref, battery),
+            vdd_mv: vdda_mv(vref).min(u32::from(u16::MAX)) as u16,
         })
     }
 }
 
-/// The cell voltage from a VREFINT and a sense pin conversion.
-fn battery_mv(vref: u16, battery: u16) -> u16 {
+/// VDDA from a VREFINT conversion, mV.
+fn vdda_mv(vref: u16) -> u32 {
     // SAFETY: a factory-programmed half word in system memory.
     let cal = u32::from(unsafe { ptr::read_volatile(VREFINT_CAL) });
-    let vdda = 3300 * cal / u32::from(vref).max(1);
+    3300 * cal / u32::from(vref).max(1)
+}
+
+/// The cell voltage from a VREFINT and a sense pin conversion.
+fn battery_mv(vref: u16, battery: u16) -> u16 {
+    let vdda = vdda_mv(vref);
     let pin_mv = u32::from(battery) * vdda / 4095;
     let (num, den) = pins::BATTERY_DIVIDER;
     (pin_mv * num / den).min(u32::from(u16::MAX)) as u16
@@ -273,6 +281,21 @@ pub fn take_kept() -> Option<u8> {
     let v = pac::RTC.bkpr(0).read().0;
     pac::RTC.bkpr(0).write(|w| w.0 = 0);
     (v & !0xFF == KEEP_MAGIC).then_some(v as u8)
+}
+
+/// The USB power session (`steno_common::usbpower::Session::word`), in RTC backup register 1: kept across the board's
+/// own resets (VBAT is on the 3.3 V rail), lost with every supply.
+pub fn session_word() -> u32 {
+    backup_domain();
+    pac::RTC.bkpr(1).read().0
+}
+
+/// Keeps the USB power session word (0: the normal profile).
+pub fn keep_session(word: u32) {
+    backup_domain();
+    if pac::RTC.bkpr(1).read().0 != word {
+        pac::RTC.bkpr(1).write(|w| w.0 = word);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

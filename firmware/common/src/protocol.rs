@@ -1378,6 +1378,9 @@ impl Response {
                 b[7] = d.flags;
                 put16(&mut b, 8, d.budget_ma);
                 put16(&mut b, 10, d.estimate_ma);
+                b[12] = d.session;
+                b[13] = d.brown_outs;
+                put16(&mut b, 14, d.vdd_mv);
             }
             Self::DiagScan(d) => {
                 b[0] = cmd::DIAG;
@@ -1721,6 +1724,9 @@ impl Response {
                         flags: b[7],
                         budget_ma: get16(b, 8),
                         estimate_ma: get16(b, 10),
+                        session: b[12],
+                        brown_outs: b[13],
+                        vdd_mv: get16(b, 14),
                     }),
                     4 => Self::DiagScan(DiagScan {
                         scans: get32(b, 4),
