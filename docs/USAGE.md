@@ -478,7 +478,10 @@ is lyk's vowel key, `S-` is `A` alone and `Z` is a second `#`. A stroke is sent 
 As in keymux:
 
 - **Sticky `+`:** hold it, and each stroke goes as its other keys come up.
-- **First-up:** entries with `{:firstup}` go when the first key comes up.
+- **First-up:** entries with `{:firstup}` go when the first key comes up, with `{:firstup:except=KEYS}` when the
+  first key outside KEYS does (lifting an exempt key first sends nothing). The keys still down stay in the chord:
+  hold `*` and tap letters, hold the right hand of a modifier chord and tap the left. Tapping the same key again
+  is not asked about again, so it goes the moment the key is up.
 - **Hold to repeat:** tap a stroke, press it again within 300 ms and hold 300 ms: it repeats every 40 ms, or as
   fast as its text is typed when that is slower (a long word: about 110 ms each), so no repeat is cut. One `*`
   takes the whole run back. A command stroke runs once for the held press, at 300 ms.

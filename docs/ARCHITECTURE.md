@@ -229,7 +229,7 @@ Steno, against keymux 1.22.0+24.g57a87ee (all host-tested, keymux's tests as the
 | Dictionary folder: priority, `00-user.json`, `{:deleted}`, RTF, word list, notation and alias keys, `disabled_*` | done (`steno-dict-pack`) |
 | lyk solver (lane after `#`, context, walls) | done; deadline 30 ms (keymux's `plugin_deadline_ms`), best-so-far past it. Speed on the chip is an estimate |
 | Plugins `06` sticky `+`, `07` outline join | done (built in); other `.rs` plugins cannot run |
-| `{:firstup}` / `except=`, hold to repeat and its single undo | done (first-up costs one link round trip) |
+| `{:firstup}` / `except=`, hold to repeat and its single undo | done. The F723 asks the brain once a chord (the answer carries the entry's rule) and holds the keys that follow until it has it, so the strokes are keymux's whatever the answer took: one link round trip, about a millisecond; behind a stroke the solver is reading, the rest of a 15 ms slice. `steno-diff firstup` holds it to keymux's engine, key by key with time |
 | `{:outline:last/next/explain/raw}`, `:keys`, `:each`; `{:surround:next/last/once/each}`; `{:normal}` / `:next`; the top-left key (Esc on a steno layer) | done |
 | `{:retro_join}`, `{:retro_space}`, hand typing followed (undo, spacing) | done for this keyboard's keys |
 | Held across a profile switch: history, capitals, spacing, raw / modal modes | done |
