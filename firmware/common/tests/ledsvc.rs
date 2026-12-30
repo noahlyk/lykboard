@@ -846,3 +846,56 @@ fn analog_wasd_lights_its_four_keys_through_the_service() {
     assert!(gold(y), "on {y:?}");
     assert!(w.r == w.g && w.g == w.b && w.r > 0, "off {w:?}");
 }
+
+/// Rocket League mode through the service, as the app sets it from the active slot's extras: `wasd_pad_mask` of the
+/// rocket map is A and D only, they light purple, W and S stay as without the feature, and Fn's G is purple too.
+#[test]
+fn rocket_mode_lights_only_a_and_d_through_the_service() {
+    use steno_common::extras::{DEFAULT_WASD_KEYS, WasdMap};
+    let all = wasd_pad_mask(&DEFAULT_WASD_KEYS, WasdMap::STICK);
+    assert_eq!(all, wasd_mask(&DEFAULT_WASD_KEYS), "stick: all four");
+    assert_eq!(
+        wasd_pad_mask(&DEFAULT_WASD_KEYS, WasdMap::RACING),
+        all,
+        "racing: all four"
+    );
+    let ad = wasd_pad_mask(&DEFAULT_WASD_KEYS, WasdMap::ROCKET);
+    assert_eq!(ad, bit(led("R4C2")) | bit(led("R4C4")), "rocket: A and D");
+    let mk = |wasd, rocket| {
+        let mut s = LedService::new(LedConfig::DEFAULT);
+        s.kb.usb = Usb::Configured;
+        s.kb.slot = 0;
+        s.kb.wasd = wasd;
+        s.kb.wasd_keys = if rocket { ad } else { all };
+        s.kb.wasd_rocket = rocket;
+        s.cfg.brightness = 60;
+        s
+    };
+    let (mut on, mut off) = (mk(true, true), mk(false, false));
+    let mut now = 1000;
+    let (mut a, mut b) = (Frame::BLACK, Frame::BLACK);
+    for _ in 0..80 {
+        now += 16;
+        a = frame(&mut on, now).1;
+        b = frame(&mut off, now).1;
+    }
+    let purple = |c: steno_leds::color::Rgb| c.g == 0 && c.b > c.r && c.r > 0;
+    for l in 0..NUM_LEDS {
+        if ad & bit(l) != 0 {
+            assert!(purple(a.0[l]), "LED {l} {:?}", a.0[l]);
+        } else {
+            assert_eq!(
+                a.0[l], b.0[l],
+                "LED {l}: W, S and the rest as with WASD digital"
+            );
+        }
+    }
+    let map = KeymapSet::defaults().slots[0];
+    let fn_roles = roles(&map, &[LAYER_BASE, LAYER_FN]);
+    on.kb.roles = fn_roles;
+    for _ in 0..80 {
+        now += 16;
+        a = frame(&mut on, now).1;
+    }
+    assert!(purple(a.0[led("R4C6")]), "Fn + G {:?}", a.0[led("R4C6")]);
+}

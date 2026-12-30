@@ -538,6 +538,7 @@ struct Rig {
     game_keys: Mask,
     wasd_mode: bool,
     wasd_keys: Mask,
+    wasd_rocket: bool,
     cal_keys: Mask,
     cal: CalState,
     slot: u8,
@@ -569,6 +570,7 @@ impl Rig {
             game_keys: bit(GAME_LED),
             wasd_mode: false,
             wasd_keys: WASD_MASK,
+            wasd_rocket: false,
             cal_keys: bit(0),
             cal: CalState::Ok,
             slot: 1,
@@ -599,6 +601,7 @@ impl Rig {
             game_keys: self.game_keys,
             wasd_mode: self.wasd_mode,
             wasd_keys: self.wasd_keys,
+            wasd_rocket: self.wasd_rocket,
             cal_keys: self.cal_keys,
             brain: self.brain,
             cal: self.cal,
@@ -642,6 +645,7 @@ impl Rig {
             game_keys: self.game_keys,
             wasd_mode: self.wasd_mode,
             wasd_keys: self.wasd_keys,
+            wasd_rocket: self.wasd_rocket,
             cal_keys: self.cal_keys,
             brain: self.brain,
             cal: self.cal,
@@ -1355,7 +1359,7 @@ fn the_brightest_frames_at_the_top_stay_under_the_cap() {
     for brightness in [LedConfig::MAX_BRIGHTNESS, 255] {
         for mode in [Mode::Solid, Mode::Reactive, Mode::Breathe, Mode::Dark] {
             for slot in 0..4u8 {
-                for case in 0..10 {
+                for case in 0..11 {
                     let mut r = Rig::new();
                     r.cfg.brightness = brightness;
                     r.cfg.mode = mode;
@@ -1399,6 +1403,15 @@ fn the_brightest_frames_at_the_top_stay_under_the_cap() {
                             r.layer_keys = !0;
                             r.hints.wasd = 0xFFFF;
                         }
+                        10 => {
+                            // Rocket League mode on every key, Fn held over all of them
+                            r.wasd_mode = true;
+                            r.wasd_rocket = true;
+                            r.wasd_keys = !0;
+                            r.layer = Layer::Fn;
+                            r.layer_keys = !0;
+                            r.hints.wasd = 0xFFFF;
+                        }
                         _ => r.cal = CalState::Running(!0),
                     }
                     for n in 0..80 {
@@ -1409,6 +1422,10 @@ fn the_brightest_frames_at_the_top_stay_under_the_cap() {
                         // case 8: analog WASD toggles every 400 ms (in the same slot: its flashes)
                         if case == 8 && n % 25 == 24 {
                             r.wasd_mode = !r.wasd_mode;
+                        }
+                        // case 10: in and out of Rocket League mode (its purple pulses and the white flash)
+                        if case == 10 && n % 25 == 24 {
+                            r.wasd_rocket = !r.wasd_rocket;
                         }
                         let (plan, f) = r.frame();
                         let ma = power::frame_ma(&f);
@@ -1520,6 +1537,7 @@ fn slices_equal_a_whole_frame() {
             game_keys: 0,
             wasd_mode: false,
             wasd_keys: 0,
+            wasd_rocket: false,
             cal_keys: 0,
             brain: Brain::NotFitted,
             cal: CalState::Ok,
@@ -1552,6 +1570,7 @@ fn slices_equal_a_whole_frame() {
             game_keys: 0,
             wasd_mode: false,
             wasd_keys: 0,
+            wasd_rocket: false,
             cal_keys: 0,
             brain: Brain::NotFitted,
             cal: CalState::Ok,
@@ -3074,6 +3093,404 @@ fn the_wasd_indicator_stays_under_the_cap() {
         }
         if n % 45 == 44 {
             r.game_mode = !r.game_mode;
+        }
+        let f = r.frame().1;
+        assert!(power::frame_ma(&f) <= power::MAX_TOTAL_MA);
+        assert!(r.e.last_ma <= power::MAX_TOTAL_MA);
+    }
+}
+
+// ---- Rocket League mode (analog A and D only, W and S typing) ----
+
+/// The rig's A and D LEDs: what Rocket League mode lights (`ledsvc::wasd_pad_mask` of the rocket map).
+const ROCKET_MASK: Mask = bit(32) | bit(34);
+const AD_LEDS: [usize; 2] = [32, 34];
+const WS_LEDS: [usize; 2] = [20, 33];
+
+/// Rocket League mode's purple (`ROCKET_ON`, `HINT_ROCKET`) as it comes out: blue first, some red, no green.
+fn is_purple(c: steno_leds::color::Rgb16) -> bool {
+    c.g == 0 && c.b > c.r && c.r > 0
+}
+
+/// A rig in each WASD state with the same settings: digital (no gamepad), analog (all four gold), rocket (A D).
+fn rocket_rigs(mode: Mode, slot: u8, brightness: u8) -> [Rig; 3] {
+    let mk = |wasd: bool, rocket: bool| {
+        let mut r = Rig::new();
+        r.cfg.mode = mode;
+        r.cfg.brightness = brightness;
+        r.slot = slot;
+        r.wasd_mode = wasd;
+        r.wasd_rocket = rocket;
+        r.wasd_keys = if rocket { ROCKET_MASK } else { WASD_MASK };
+        r.uncapped = true;
+        r
+    };
+    [mk(false, false), mk(true, false), mk(true, true)]
+}
+
+#[test]
+fn the_owners_rule_digital_no_colour_analog_wasd_gold_rocket_a_and_d_purple_in_every_look_and_profile()
+ {
+    for brightness in [
+        LedConfig::MIN_BRIGHTNESS,
+        96,
+        160,
+        LedConfig::MAX_BRIGHTNESS,
+    ] {
+        for mode in LOOKS {
+            for slot in 0..4u8 {
+                let [mut dig, mut ana, mut roc] = rocket_rigs(mode, slot, brightness);
+                // the board without the feature: no WASD keys at all
+                let mut none = Rig::new();
+                none.cfg = dig.cfg;
+                none.slot = slot;
+                none.uncapped = true;
+                none.wasd_keys = 0;
+                let (d, a, r, n) = (
+                    settle16(&mut dig, 80),
+                    settle16(&mut ana, 80),
+                    settle16(&mut roc, 80),
+                    settle16(&mut none, 80),
+                );
+                let what = format!("{mode:?} slot {slot} brightness {brightness}");
+                for l in WASD_LEDS {
+                    // digital WASD (plain game mode, no gamepad): no WASD colour at all
+                    assert_eq!(d.0[l], n.0[l], "{what}: digital, LED {l}");
+                    // the gamepad: W A S D gold
+                    assert!(is_gold(a.0[l]), "{what}: analog, LED {l} {:?}", a.0[l]);
+                }
+                // Rocket League: only A and D, purple; W and S as without the feature
+                for l in AD_LEDS {
+                    assert!(is_purple(r.0[l]), "{what}: rocket, LED {l} {:?}", r.0[l]);
+                    assert!(!is_gold(r.0[l]), "{what}: rocket, LED {l}");
+                    assert_eq!(r.0[l], r.0[AD_LEDS[0]], "{what}: A and D alike");
+                }
+                for l in WS_LEDS {
+                    assert_eq!(r.0[l], n.0[l], "{what}: rocket, W/S LED {l} unlit by it");
+                }
+                for i in 0..NUM_LEDS {
+                    if WASD_MASK & bit(i) == 0 {
+                        assert_eq!(r.0[i], n.0[i], "{what}: LED {i}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_rocket_purple_is_no_profile_colour_nor_gold_nor_the_game_pink() {
+    for (n, c) in DEFAULT_COLORS.iter().enumerate() {
+        let far = |a: u8, b: u8| a.abs_diff(b) >= 100;
+        assert!(
+            far(c.r, HINT_ROCKET.r) || far(c.g, HINT_ROCKET.g) || far(c.b, HINT_ROCKET.b),
+            "profile {n} {c:?}"
+        );
+    }
+    for other in [HINT_WASD, HINT_GAME, Layer::Fn.color()] {
+        let far = |a: u8, b: u8| a.abs_diff(b) >= 100;
+        assert!(
+            far(other.r, HINT_ROCKET.r)
+                || far(other.g, HINT_ROCKET.g)
+                || far(other.b, HINT_ROCKET.b),
+            "{other:?}"
+        );
+    }
+    assert_eq!(
+        ROCKET_ON,
+        HINT_ROCKET.scale(200),
+        "the other indicators' level"
+    );
+    // as it comes out, beside each profile's own keys and the game key
+    for slot in 0..4u8 {
+        let [.., mut roc] = rocket_rigs(Mode::Solid, slot, 160);
+        roc.game_mode = true;
+        let f = settle16(&mut roc, 80);
+        let (a, bg) = (f.0[AD_LEDS[0]], f.0[AD_LEDS[0] - 1]);
+        assert!(
+            is_purple(a) && !is_pink(a) && !is_gold(a),
+            "slot {slot}: {a:?}"
+        );
+        assert!(!is_purple(bg), "slot {slot}: the background {bg:?}");
+        assert!(is_pink(f.0[GAME_LED]) && !is_purple(f.0[GAME_LED]));
+    }
+}
+
+#[test]
+fn fn_held_shows_g_purple_in_rocket_gold_in_analog_dim_white_off() {
+    for mode in LOOKS {
+        for slot in 0..4u8 {
+            let mut rigs = rocket_rigs(mode, slot, 160);
+            for r in &mut rigs {
+                r.layer = Layer::Fn;
+                r.layer_keys = bit(WASD_TOGGLE_LED) | WASD_MASK;
+                r.hints.wasd = bit(WASD_TOGGLE_LED);
+            }
+            let [d, a, r] = rigs.map(|mut r| settle16(&mut r, 80));
+            let what = format!("{mode:?} slot {slot}");
+            let (off, gold, purple) = (
+                d.0[WASD_TOGGLE_LED],
+                a.0[WASD_TOGGLE_LED],
+                r.0[WASD_TOGGLE_LED],
+            );
+            assert!(
+                off.r == off.g && off.g == off.b && off.r > 0,
+                "{what}: {off:?}"
+            );
+            assert!(is_gold(gold), "{what}: {gold:?}");
+            assert!(is_purple(purple), "{what}: {purple:?}");
+            // A and D stay purple over the Fn layer, brighter G stands out; W and S show the layer, not purple
+            for l in AD_LEDS {
+                assert!(is_purple(r.0[l]), "{what}: LED {l}");
+                assert!(purple.b > r.0[l].b, "{what}: the toggle stands out");
+            }
+            for l in WS_LEDS {
+                assert!(
+                    !is_purple(r.0[l]) && !is_gold(r.0[l]),
+                    "{what}: LED {l} {:?}",
+                    r.0[l]
+                );
+                assert_eq!(r.0[l], d.0[l], "{what}: W/S as with WASD digital");
+            }
+        }
+    }
+}
+
+#[test]
+fn rocket_shows_on_the_other_layers_in_the_depth_view_and_under_the_rescue_light() {
+    for layer in [Layer::Mouse, Layer::Nav, Layer::NoHrm, Layer::Cmd] {
+        let [mut dig, _, mut roc] = rocket_rigs(Mode::Reactive, 0, 160);
+        dig.layer = layer;
+        roc.layer = layer;
+        let (d, r) = (settle16(&mut dig, 80), settle16(&mut roc, 80));
+        for l in AD_LEDS {
+            assert!(is_purple(r.0[l]), "{layer:?}");
+        }
+        for l in WS_LEDS {
+            assert_eq!(r.0[l], d.0[l], "{layer:?}");
+        }
+    }
+    let [mut dig, _, mut roc] = rocket_rigs(Mode::Reactive, 0, 160);
+    dig.depth_view = true;
+    roc.depth_view = true;
+    let (d, r) = (settle16(&mut dig, 80), settle16(&mut roc, 80));
+    for l in AD_LEDS {
+        assert!(is_purple(r.0[l]), "depth view {:?}", r.0[l]);
+    }
+    for l in WS_LEDS {
+        assert_eq!(
+            r.0[l], d.0[l],
+            "depth view: W/S show their travel like any key"
+        );
+    }
+    let [.., mut roc] = rocket_rigs(Mode::Dark, 0, 160);
+    roc.cfg.enabled = false;
+    roc.rescue = true;
+    roc.layer = Layer::Fn;
+    let f = settle16(&mut roc, 10);
+    for l in AD_LEDS {
+        assert!(is_purple(f.0[l]), "rescue light: LED {l}");
+    }
+}
+
+/// From `from` to `to` (`[wasd, rocket]`) in the same slot: A, D and W, S frame by frame (16 ms), beside a twin
+/// already in `to` (every other LED must match it).
+fn rocket_run(
+    from: [bool; 2],
+    to: [bool; 2],
+    ms: u32,
+) -> Vec<(
+    u32,
+    steno_leds::color::Rgb16,
+    steno_leds::color::Rgb16,
+    steno_leds::color::Rgb16,
+)> {
+    let set = |r: &mut Rig, s: [bool; 2]| {
+        r.wasd_mode = s[0];
+        r.wasd_rocket = s[1];
+        r.wasd_keys = if s[1] { ROCKET_MASK } else { WASD_MASK };
+    };
+    let [mut r, mut twin, _] = rocket_rigs(Mode::Reactive, 0, 160);
+    set(&mut r, from);
+    set(&mut twin, to);
+    settle16(&mut r, 80);
+    settle16(&mut twin, 80);
+    set(&mut r, to);
+    let start = r.now + 16;
+    let mut out = Vec::new();
+    for _ in 0..ms / 16 {
+        let (f, t) = (r.frame16(), twin.frame16());
+        for i in 0..NUM_LEDS {
+            if WASD_MASK & bit(i) == 0 {
+                assert_eq!(f.0[i], t.0[i], "LED {i}");
+            }
+        }
+        assert_eq!(f.0[AD_LEDS[0]], f.0[AD_LEDS[1]], "A and D flash together");
+        out.push((
+            r.now - start,
+            f.0[AD_LEDS[0]],
+            f.0[WS_LEDS[0]],
+            t.0[AD_LEDS[0]],
+        ));
+    }
+    out
+}
+
+fn pulses(
+    run: &[(
+        u32,
+        steno_leds::color::Rgb16,
+        steno_leds::color::Rgb16,
+        steno_leds::color::Rgb16,
+    )],
+) -> Vec<u32> {
+    let lit: Vec<bool> = run.iter().map(|&(_, c, ..)| is_purple(c)).collect();
+    let mut edges = Vec::new();
+    for (n, w) in lit.windows(2).enumerate() {
+        if w[0] != w[1] {
+            edges.push(run[n + 1].0);
+        }
+    }
+    assert!(lit[0], "the first frame after the change is lit");
+    edges
+}
+
+#[test]
+fn entering_rocket_pulses_a_and_d_purple_twice_from_digital_and_from_analog() {
+    for from in [[false, false], [true, false]] {
+        let run = rocket_run(from, [true, true], 800);
+        let edges = pulses(&run);
+        assert_eq!(
+            edges.len(),
+            4,
+            "{from:?}: two pulses, then steady: {edges:?}"
+        );
+        assert!(*edges.last().unwrap() <= 400, "{from:?}: {edges:?}");
+        for &(t, ad, ws, steady) in &run {
+            if t > WASD_FLASH_ON_MS {
+                assert_eq!(ad, steady, "{from:?} {t} ms: steady purple");
+            }
+            assert!(
+                !is_gold(ws) && !is_purple(ws),
+                "{from:?} {t} ms: W/S unlit by it {ws:?}"
+            );
+        }
+        assert!(
+            run[0].1.b > run.last().unwrap().1.b,
+            "the pulse is the full purple"
+        );
+    }
+}
+
+#[test]
+fn leaving_rocket_flashes_a_and_d_white_once_and_plain_analog_pulses_gold() {
+    // Fn+G: rocket to digital, A and D one white flash, then as without the feature
+    let run = rocket_run([true, true], [false, false], 800);
+    let white = |c: steno_leds::color::Rgb16| c.r > 0 && c.r == c.g && c.g == c.b;
+    let flash: Vec<u32> = run
+        .iter()
+        .filter(|&&(_, c, ..)| white(c))
+        .map(|&(t, ..)| t)
+        .collect();
+    assert!(!flash.is_empty() && flash[0] == run[0].0, "{flash:?}");
+    assert!(*flash.last().unwrap() <= 400);
+    for &(t, ad, ws, twin) in &run {
+        if t > WASD_FLASH_OFF_MS {
+            assert_eq!(ad, twin, "{t} ms: as if it had always been off");
+        }
+        assert!(!white(ws) || ws.r == 0, "{t} ms: W/S do not flash {ws:?}");
+    }
+    // rocket to the plain gamepad (a host `wasd set`): the four keys pulse gold
+    let run = rocket_run([true, true], [true, false], 800);
+    assert!(is_gold(run[0].1) && is_gold(run[0].2));
+}
+
+#[test]
+fn rocket_timings_and_no_flash_on_a_profile_switch_or_at_power_up() {
+    assert_eq!(rocket_flash(true, 0), Some(HINT_ROCKET));
+    assert_eq!(rocket_flash(true, 100), Some(Rgb::BLACK));
+    assert_eq!(rocket_flash(true, 180), Some(HINT_ROCKET));
+    assert_eq!(rocket_flash(true, WASD_FLASH_ON_MS), None);
+    assert_eq!(rocket_flash(false, 0), Some(Rgb::WHITE));
+    assert_eq!(rocket_flash(false, WASD_FLASH_OFF_MS), None);
+    // power-up in rocket: steady from the first lit frame
+    let [.., mut r] = rocket_rigs(Mode::Reactive, 0, 160);
+    let seen: Vec<_> = (0..80).map(|_| r.frame16().0[AD_LEDS[0]]).collect();
+    let first = seen.iter().position(|c| is_purple(*c)).unwrap();
+    assert!(seen[first..].iter().all(|c| is_purple(*c)), "{seen:?}");
+    // a switch to a slot in rocket: steady purple at once
+    let [mut r, ..] = rocket_rigs(Mode::Solid, 1, 160);
+    settle16(&mut r, 80);
+    r.slot = 0;
+    r.wasd_mode = true;
+    r.wasd_rocket = true;
+    r.wasd_keys = ROCKET_MASK;
+    for _ in 0..30 {
+        assert!(is_purple(r.frame16().0[AD_LEDS[0]]), "steady purple");
+    }
+}
+
+#[test]
+fn calibration_alerts_tests_low_power_and_leds_off_cover_rocket() {
+    let [mut dig, _, mut roc] = rocket_rigs(Mode::Reactive, 0, 160);
+    dig.cal = CalState::Running(0);
+    roc.cal = CalState::Running(0);
+    assert_eq!(
+        settle16(&mut roc, 80),
+        settle16(&mut dig, 80),
+        "calibration"
+    );
+    let [mut dig, _, mut roc] = rocket_rigs(Mode::Reactive, 0, 160);
+    let now = roc.now;
+    roc.e.raise(Alert::Error, now, 60_000);
+    dig.e.raise(Alert::Error, now, 60_000);
+    assert_eq!(settle16(&mut roc, 80), settle16(&mut dig, 80), "alert");
+    let [mut dig, _, mut roc] = rocket_rigs(Mode::Reactive, 0, 160);
+    let now = roc.now;
+    let _ = roc.e.start_test(1, now);
+    let _ = dig.e.start_test(1, now);
+    assert_eq!(
+        settle16(&mut roc, 80),
+        settle16(&mut dig, 80),
+        "test pattern"
+    );
+    for usb in [Usb::Unconfigured, Usb::Suspended] {
+        let [.., mut r] = rocket_rigs(Mode::Solid, 0, 160);
+        r.usb = usb;
+        for n in 0..100 {
+            if n % 10 == 9 {
+                r.wasd_rocket = !r.wasd_rocket;
+            }
+            let (plan, f) = r.frame();
+            assert!(!plan.power && f.all_black(), "{usb:?}");
+        }
+    }
+    let [.., mut r] = rocket_rigs(Mode::Solid, 0, 160);
+    r.cfg.enabled = false;
+    for n in 0..100 {
+        if n % 10 == 9 {
+            r.wasd_rocket = !r.wasd_rocket;
+        }
+        let (plan, f) = r.frame();
+        assert!(!plan.power && f.all_black());
+    }
+}
+
+#[test]
+fn the_rocket_indicator_stays_under_the_cap() {
+    let [.., mut r] = rocket_rigs(Mode::Solid, 0, LedConfig::MAX_BRIGHTNESS);
+    r.uncapped = false;
+    r.cfg.colors = [Rgb::WHITE; SLOTS];
+    r.depth = [1000; NUM_LEDS];
+    r.pressed = !0;
+    r.wasd_keys = !0;
+    r.game_mode = true;
+    for n in 0..200 {
+        if n % 30 == 29 {
+            r.wasd_rocket = !r.wasd_rocket;
+        }
+        if n % 50 == 49 {
+            r.wasd_mode = !r.wasd_mode;
         }
         let f = r.frame().1;
         assert!(power::frame_ma(&f) <= power::MAX_TOTAL_MA);

@@ -1,7 +1,7 @@
 //! The LED service: settings, effects state and the keyboard-side inputs, with no hardware (`app` runs it from the LED
 //! task; the scan task only hands it key depths). Host-tested in `tests/ledsvc.rs`.
 
-use crate::extras::WasdKeys;
+use crate::extras::{WasdKeys, WasdMap};
 use crate::hid::key as hk;
 use crate::keymap::{Action, led};
 use crate::keymaps::{Keymap, LAYER_BASE};
@@ -156,6 +156,24 @@ pub const fn wasd_mask(keys: &WasdKeys) -> Mask {
     m
 }
 
+/// The LEDs of the WASD keys that `map` puts on the gamepad (not `none`): what the analog WASD indicator lights. All
+/// four with `stick` and `racing`, A and D in Rocket League mode (`WasdMap::ROCKET`: W and S type).
+pub const fn wasd_pad_mask(keys: &WasdKeys, map: WasdMap) -> Mask {
+    let mut m = 0;
+    let mut n = 0;
+    while n < keys.len() {
+        let k = keys[n] as usize;
+        if map.on_pad(n)
+            && k < NUM_KEYS
+            && let Some(l) = led_of(k)
+        {
+            m |= bit(l);
+        }
+        n += 1;
+    }
+    m
+}
+
 /// What the scan side tells the LED task, as often as it likes (cheap to set).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct KeyboardState {
@@ -167,8 +185,11 @@ pub struct KeyboardState {
     pub game: bool,
     /// Analog WASD is on in the active slot (its `Extras::mode`; Fn+G, `wasd toggle`, `wasd set`).
     pub wasd: bool,
-    /// The active slot's four WASD keys, as LEDs ([`wasd_mask`]).
+    /// The active slot's WASD keys that are on the gamepad, as LEDs ([`wasd_pad_mask`]: all four, or A and D in
+    /// Rocket League mode).
     pub wasd_keys: Mask,
+    /// The active slot is in Rocket League mode (`Extras::is_rocket`): its keys and Fn+G in the Rocket colour.
+    pub wasd_rocket: bool,
     pub brain: Brain,
     pub cal: CalState,
     pub usb: Usb,
@@ -258,6 +279,7 @@ const fn inputs<'a>(
         },
         wasd_mode: kb.wasd,
         wasd_keys: kb.wasd_keys,
+        wasd_rocket: kb.wasd_rocket,
         cal_keys: match led_of(CAL_KEY) {
             Some(l) => bit(l),
             None => 0,
@@ -320,6 +342,7 @@ impl LedService {
                 game: false,
                 wasd: false,
                 wasd_keys: 0,
+                wasd_rocket: false,
                 brain: Brain::NotFitted,
                 cal: CalState::Ok,
                 usb: Usb::Unconfigured,

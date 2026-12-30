@@ -11,8 +11,9 @@
 //!    the brain is not answering), the active layer (keys that do something on it in the layer's colour, the rest dim;
 //!    the special keys of the layer, [`Hints`], each in a colour of their own)
 //! 2. Caps Lock (the Caps key, amber); game mode on (the game key, steady pink, [`GAME_ON`]; a short flash on the key
-//!    when game mode changes, [`game_flash`]); analog WASD on in the active slot (its four keys, steady gold,
-//!    [`WASD_ON`]; a short flash on them when it is toggled, [`wasd_flash`]); calibration needed (no valid page): one key ([`Inputs::cal_keys`], T3) gives
+//!    when game mode changes, [`game_flash`]); analog WASD on in the active slot (its keys on the pad, steady gold,
+//!    [`WASD_ON`]; in Rocket League mode only A and D, purple, [`ROCKET_ON`]; a short flash on them when it changes,
+//!    [`wasd_flash`], [`rocket_flash`]); calibration needed (no valid page): one key ([`Inputs::cal_keys`], T3) gives
 //!    [`CAL_HARD_CYCLES`] rounds of the bright amber double blink once the LEDs are up (power-up, plug-in, `calib
 //!    reset`), then pulses softly to a dim amber every few seconds for as long as there is no page; the rest of the
 //!    board shows the normal mode throughout ([`cal_look`]; the bright blinks draw over 3 and 4)
@@ -161,6 +162,44 @@ pub const WASD_FLASH_OFF_MS: u32 = GAME_FLASH_OFF_MS;
 pub const fn wasd_flash(on: bool, t: u32) -> Option<Rgb> {
     toggle_flash(on, t, HINT_WASD)
 }
+
+/// Colour of Rocket League mode (analog A and D only, W and S typing; `extras::WasdMap::ROCKET`): purple `7800ff`.
+/// Not analog WASD's gold, not the game mode pink (no blue-less red: its blue is full, its red half), and no profile
+/// background: against the gaming red-orange it has the blue, against typing blue `006eff` the red and no green,
+/// against steno green and raw white no green at all. It is nearest the knob keys' violet `c800ff`, which only
+/// lights on the F row while Fn is held.
+pub const HINT_ROCKET: Rgb = Rgb::new(120, 0, 255);
+/// Rocket League mode's indicator: A and D steady purple at the level of the other indicators (W and S unlit by it).
+pub const ROCKET_ON: Rgb = HINT_ROCKET.scale(200);
+
+/// A and D `t` ms after Rocket League mode came `on` (two purple pulses) or went off (one white flash); `None` once
+/// over. As long as the analog WASD flashes ([`WASD_FLASH_ON_MS`], [`WASD_FLASH_OFF_MS`]).
+pub const fn rocket_flash(on: bool, t: u32) -> Option<Rgb> {
+    toggle_flash(on, t, HINT_ROCKET)
+}
+
+/// What the WASD indicator shows: nothing (digital WASD), the pad's keys gold (analog) or A and D purple (Rocket).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WasdShow {
+    Off,
+    Analog,
+    Rocket,
+}
+
+/// The steady colour of the WASD indicator's keys: [`ROCKET_ON`] in Rocket League mode, else [`WASD_ON`].
+const fn wasd_on(inp: &Inputs) -> Rgb {
+    if inp.wasd_rocket { ROCKET_ON } else { WASD_ON }
+}
+
+impl WasdShow {
+    const fn of(inp: &Inputs) -> Self {
+        match (inp.wasd_mode, inp.wasd_rocket) {
+            (false, _) => Self::Off,
+            (true, false) => Self::Analog,
+            (true, true) => Self::Rocket,
+        }
+    }
+}
 /// Colour of the knob keys (volume, brightness, LED brightness, scroll): violet.
 pub const HINT_KNOB: Rgb = Rgb::new(200, 0, 255);
 
@@ -285,8 +324,12 @@ pub struct Inputs<'a> {
     /// Analog WASD is on in the active slot (`extras::WasdMode::Analog`: the four keys are a gamepad stick).
     pub wasd_mode: bool,
     /// LEDs of the four WASD keys of the active slot (`Extras::wasd`, the default W A S D): steady [`WASD_ON`] while
-    /// [`Self::wasd_mode`], and the flash when it is toggled.
+    /// [`Self::wasd_mode`], and the flash when it is toggled. Only the keys on the gamepad: in Rocket League mode
+    /// A and D (`steno_common::ledsvc::wasd_pad_mask`).
     pub wasd_keys: Mask,
+    /// Rocket League mode (`Extras::is_rocket`, with [`Self::wasd_mode`]): [`Self::wasd_keys`] steady [`ROCKET_ON`]
+    /// instead of gold, the Fn+G hint [`HINT_ROCKET`], its own flash.
+    pub wasd_rocket: bool,
     /// LEDs that show [`CalState::Needed`] (the T3 key; `steno_common::ledmap::CAL_KEY`). Read only then.
     pub cal_keys: Mask,
     pub brain: Brain,
@@ -397,8 +440,9 @@ struct Ctx {
     cal_t: Option<u32>,
     /// The game key's flash this frame ([`game_flash`]).
     game_flash: Option<Rgb>,
-    /// The WASD keys' flash this frame ([`wasd_flash`]).
+    /// The WASD keys' flash this frame ([`wasd_flash`], [`rocket_flash`]), and the keys it is on.
     wasd_flash: Option<Rgb>,
+    wasd_flash_keys: Mask,
 }
 
 impl Ctx {
@@ -407,7 +451,7 @@ impl Ctx {
         let b = bit(i);
         self.game_flash
             .filter(|_| inp.game_keys & b != 0)
-            .or_else(|| self.wasd_flash.filter(|_| inp.wasd_keys & b != 0))
+            .or_else(|| self.wasd_flash.filter(|_| self.wasd_flash_keys & b != 0))
     }
 }
 
@@ -432,9 +476,11 @@ pub struct Engine {
     game_since: Option<(bool, u32)>,
     /// Analog WASD as of the last frame and the slot it was in (`None` before the first): a change in the same slot
     /// starts the WASD keys' flash (a profile switch shows the new slot's state, steady, without a flash).
-    wasd_prev: Option<(u8, bool)>,
-    /// The WASD keys' flash: to which state, since when.
-    wasd_since: Option<(bool, u32)>,
+    /// What it showed, and on which keys.
+    wasd_prev: Option<(u8, WasdShow, Mask)>,
+    /// The WASD keys' flash: on (to which colour) or off, since when, on which keys (the new state's, or going off the
+    /// old state's).
+    wasd_since: Option<(WasdShow, u32, Mask)>,
     /// Keys down in the last frame (a new one starts a ripple).
     prev_pressed: Mask,
     ripples: Ripples,
@@ -553,6 +599,7 @@ impl Engine {
                 cal_t: None,
                 game_flash: None,
                 wasd_flash: None,
+                wasd_flash_keys: 0,
             },
             shown: 0,
             shown_set: false,
@@ -712,18 +759,29 @@ impl Engine {
             self.game_since = None;
         }
         // analog WASD toggled in this slot (Fn+G, `wasd toggle` or `set`, a profile load): its keys confirm it
-        if self
-            .wasd_prev
-            .is_some_and(|(slot, on)| slot == inp.slot && on != inp.wasd_mode)
-        {
-            self.wasd_since = Some((inp.wasd_mode, now));
-        } else if self.wasd_prev.is_some_and(|(slot, _)| slot != inp.slot) {
-            self.wasd_since = None;
+        // (gold on, Rocket on, off: from Rocket to plain analog the gold pulses, from analog to Rocket the purple)
+        let show = WasdShow::of(inp);
+        match self.wasd_prev {
+            Some((slot, was, keys)) if slot == inp.slot && was != show => {
+                self.wasd_since = Some(if show == WasdShow::Off {
+                    (show, now, keys)
+                } else {
+                    (show, now, inp.wasd_keys)
+                });
+            }
+            Some((slot, ..)) if slot != inp.slot => self.wasd_since = None,
+            _ => {}
         }
-        self.wasd_prev = Some((inp.slot, inp.wasd_mode));
-        let wasd_flash = self
-            .wasd_since
-            .and_then(|(on, since)| wasd_flash(on, now.wrapping_sub(since)));
+        self.wasd_prev = Some((inp.slot, show, inp.wasd_keys));
+        let wasd_flash = self.wasd_since.and_then(|(to, since, _)| {
+            let t = now.wrapping_sub(since);
+            match to {
+                WasdShow::Off => wasd_flash(false, t),
+                WasdShow::Analog => wasd_flash(true, t),
+                WasdShow::Rocket => rocket_flash(true, t),
+            }
+        });
+        let wasd_flash_keys = self.wasd_since.map_or(0, |(.., keys)| keys);
         if wasd_flash.is_none() {
             self.wasd_since = None;
         }
@@ -788,6 +846,7 @@ impl Engine {
             cal_t: self.cal_since.map(|s| now.wrapping_sub(s)),
             game_flash,
             wasd_flash,
+            wasd_flash_keys,
         };
         Plan {
             power,
@@ -854,7 +913,7 @@ impl Engine {
                     // the game mode and WASD indicators, while their keys are at rest: pressed, a key shows its
                     // travel like the rest (the WASD keys then show the stick's travel)
                     _ if game && inp.game_mode && d == 0 => Drawn::overlay(GAME_ON),
-                    _ if wasd && inp.wasd_mode && d == 0 => Drawn::overlay(WASD_ON),
+                    _ if wasd && inp.wasd_mode && d == 0 => Drawn::overlay(wasd_on(inp)),
                     // the travel itself (the peak since the last frame, rest noise cut), not the glow's fading tail
                     _ => Drawn::overlay(depth_colour((inp.has_depth & bit(i) != 0).then_some(d))),
                 }
@@ -1194,8 +1253,11 @@ fn led_colour(
                 HINT_GAME_OFF
             }
         } else if inp.layer_keys & b != 0 && inp.hints.wasd & b != 0 {
-            // the WASD toggle says the same: bright gold while analog WASD is on, dim white while it is off
-            if inp.wasd_mode {
+            // the WASD toggle says the same: bright gold while analog WASD is on (purple in Rocket League mode), dim
+            // white while it is off
+            if inp.wasd_rocket && inp.wasd_mode {
+                HINT_ROCKET
+            } else if inp.wasd_mode {
                 HINT_WASD
             } else {
                 HINT_WASD_OFF
@@ -1216,10 +1278,11 @@ fn led_colour(
         base = AMBER.scale(200);
         lifted = true;
     }
-    // analog WASD on: its four keys gold on every layer and look (unless one is the toggle itself, hinted above)
+    // analog WASD on: its keys on the pad gold (A and D purple in Rocket League mode) on every layer and look (unless
+    // one is the toggle itself, hinted above)
     let wasd_hinted = inp.layer != Layer::Base && inp.layer_keys & inp.hints.wasd & b != 0;
     if inp.wasd_mode && inp.wasd_keys & b != 0 && !wasd_hinted {
-        base = WASD_ON;
+        base = wasd_on(inp);
         lifted = true;
     }
     // game mode on: the game key pink on every layer and look (the Fn hint above already says so, brighter)

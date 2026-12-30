@@ -38,7 +38,7 @@ use steno_common::diag::{DiagLeds, SLOW_SEND_US, SLOW_WAKE_US, StopReason, led_p
 use steno_common::extras::WasdMode;
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::ledmap::{LED_COUNT, mask_by_led};
-use steno_common::ledsvc::{KeyboardState, LedService, Roles, RolesBuild, wasd_mask};
+use steno_common::ledsvc::{KeyboardState, LedService, Roles, RolesBuild, wasd_pad_mask};
 use steno_hands::capture::StenoMap;
 use steno_leds::color::{Frame, Frame16};
 use steno_leds::config::{LedConfig, Sync};
@@ -383,11 +383,12 @@ fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
         st.slot = slot;
         // the game mode indicator (R1C1 pink), whichever way game mode came on
         st.game = s.profiles.game_mode();
-        // the analog WASD indicator (its four keys gold): the active slot's setting, read with the slot so a profile
-        // switch never shows one slot's keys with the other's mode
+        // the analog WASD indicator (the keys on the pad gold, or A and D in the Rocket colour): the active slot's
+        // setting, read with the slot so a profile switch never shows one slot's keys with the other's mode
         let extras = s.profiles.engine.slot(slot as usize).map(|p| p.extras);
         st.wasd = extras.is_some_and(|e| e.mode == WasdMode::Analog);
-        st.wasd_keys = extras.map_or(0, |e| wasd_mask(&e.wasd));
+        st.wasd_keys = extras.map_or(0, |e| wasd_pad_mask(&e.wasd, e.map));
+        st.wasd_rocket = extras.is_some_and(|e| e.is_rocket());
         let layers = s.kb.layers();
         let gen_ = s.profiles.keymap_gen();
         // new layers, slot or keymap: their roles are worked out in slices after this one (`roles_slice`)
