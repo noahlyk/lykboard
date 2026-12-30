@@ -702,6 +702,93 @@ of its scan at the pass's end, 569 in the USB FIFO, 635 taken by the host (means
 - **Not run on the board:** all of it. The risks, in order: the report's executor (a new interrupt context for one
   task), the settle time halved, the compare with no margin (a step that is late is polled for, at most 2,000 polls).
 
+## Round seven: who made the passes run in full, and a key edge's budget (2026-12-30; host-tested, never run)
+
+Read on the board (`c66b8ac`, in use, keymux running): 8,000 samples a second, 0 lost, but 23 % of the passes in full
+(1,040 a second **with nobody typing**) and 3,460 samples a second merged; a keyboard report in the USB FIFO 475 to
+535 us after the start of its scan (mean; nothing under 300), taken by the host at 538 to 602.
+
+- **Why 1,040 full passes a second.** `usbmon` on the host: 1,057 vendor requests a second, 880 of them
+  `KEY_STATUS` (keymux's level meters), the rest `PROFILE_INFO`, `GET_LAYERS`, `LEARN_STATUS`. Each went through
+  four `with_shared` calls, and each of those moves the epoch that makes the next pass run in full
+  (`rest::Probe::epoch`). A full pass is 233 us, so it spans two samples and then waits for the next word: a key
+  edge had one chance in four of waiting behind one. That is the "sample" stage of the key edge line: 133 to
+  191 us for a 49.5 us scan.
+- **Fixed:** a request that only reads leaves the passes resting (`Request::reads_only` in `protocol` and
+  `protocol_keymap`; `handle` in `app/src/main.rs`: `peek_shared` for the key status, the learner's status and
+  `info`; the epoch moves only when the measurement mode's or the profiles' handler took a request that changes
+  something; `autocal::maybe_store`'s due check is a peek). `common/tests/service.rs`: 400,000 random requests,
+  every read leaves the service as it was.
+- **A full pass, cheaper** (host `perf`, `SLOT=1 REST=0` on `hands/examples/scan_cost`: 22,830 instructions a pass
+  in the typing profile): `Knobs::step` with no knob key and nothing in flight is the history's push
+  (`Knobs::rest`; 2,800 instructions and its code not fetched), `Engine::actuated` / `actuation` inline (76 calls
+  each). 20,120 after; the stages between the engine and the report about 12,000 to 7,400. The remaining ones are
+  76-key loops of 500 to 1,300 instructions each (the Fn + Space gesture, the learner's note, the steno filter,
+  key modes, the press loop).
+- **Page 9 splits the two long stages** (`diag::edge_split`, appended after what an older `lykboard-calib`
+  reads): of "keys", the part before the keyboard's clock and the steno capture; of "keymap", the part up to the
+  reports built. The next cut is read from those two numbers.
+
+**The budget of a key press, line by line** (means; "now" read on the board at `c66b8ac`, "after" is arithmetic
+from those readings, not measured):
+
+| Stage | Now | After this round | Floor | Whose |
+|---|---|---|---|---|
+| Per-key RC (2.2 k x 22 nF) | 48 us | 48 | 48 | physics / the board |
+| Wait for the next scan (8,000 a second) | 62 | 62 | 62 (31 at 16,000) | our rate |
+| Filter lag (one sample) | 125 | 125 | 0 (decide on the newest sample, below) | our code |
+| Scan start to its last key filtered ("sample") | 133 to 191 | 55 to 65 | 50 (the scan is 49.5) | the ADC + our lateness |
+| Engine (front end's end, rapid trigger, gate) | 24 | 24 | 10 | our code |
+| Keys + keymap | 205 to 275 | 180 to 260 (first full pass after resting ones: cold, but without the knobs' walk) | 30 to 50 (only the pressed key's work) | our code |
+| Out (stream, power plan, dry, typer, report) | 49 to 70 | 49 to 70 | 10 to 15 | our code |
+| **Scan start to the USB FIFO** | **475 to 535** | **330 to 420** | **about 110** | |
+| Wait for the host's IN token | 62 to 67 | 62 to 67 | 5 to 10 (scan locked to SOF) | USB + our phase |
+| **Key at its actuation point to the host** | **775 to 835** | **630 to 720** | **about 230 (200 at 16,000 scans/s)** | |
+
+Physics and USB in the floor: the RC's 48 us, the ADC's 46 us scan, one report a microframe. Everything else is
+ours. **The aim (half under 100 us into the FIFO, all under 150) is not met by this round**: it needs the first
+row below.
+
+**What is left, in the order of what it buys** (none done here; each needs the board to prove it):
+
+1. **A key edge's pass that only does the pressed key's work: about 240 us.** The stages after the engine are
+   written as walks over all 76 keys and run from 16 KB of flash through the 8 KB instruction cache (3.2 cycles
+   an instruction on a key edge, by the readings: cache misses, not arithmetic). Instruction counts alone do not
+   get there (this round: 12 % fewer); a pass has to *not run* the stages a plain key cannot touch (the Fn + Space
+   gesture, the radio's chords, the steno filter outside steno, key modes without a raw key, the Fn light, mouse,
+   knobs) and hand the report over before the power plan and the typer. Every one of those needs its own "would do
+   nothing for this key" condition, held against the full walk in `hands/tests/rest.rs` (a third side next to the
+   resting and the never-resting one). The two new numbers on page 9 say which half to start with.
+2. **Decide on the newest sample: 125 us.** With `FILTER_SHIFT` 1 the filtered value is exactly one sample
+   behind a moving key, and the newest raw reading is `2 * f[n] - f[n-1]` (no second conversion: the front end has
+   both). Read on this board (`lykboard-calib status`): spans 1,390 to 1,670 LSB, rest noise 15 to 25 LSB peak to
+   peak (sigma about 4). The rapid-trigger step is 6 % of travel, about 90 LSB, and the actuation point 40 %, about
+   600 LSB from rest: a decision on the raw reading sees sigma 4 instead of 2.3 against thresholds of 90 and 600,
+   so noise cannot chatter either way. What the filter still buys is a single-sample glitch: it takes 180 LSB to
+   let go of a held key through the filter and 90 without. No such glitch is in any reading so far, but the noise
+   of a *held* key is unmeasured on this board (`held-noise-unmeasured` on every key): measure that first
+   (`lykboard-bench noise` at rest and held, the longest peak to peak), then feed the engine's rapid trigger the
+   lead value and keep the filtered one for the stick, the knobs, the stream and the learner. Not written: it
+   changes when every key actuates, in the ITCM's hottest loop, and should not go in blind.
+3. **The scan locked to the host's frames: about 50 us**, once a key edge's report is ready at a steady time after
+   its scan (today it moves by more than a microframe from press to press, so there is no phase to hold). The
+   timer makes it one register (a period one tick longer or shorter); `common/src/sof.rs` is the controller.
+4. **The scan task above the other tasks: 22 us mean, about 100 worst** ("the scan task running after the
+   timer's word"): the brain's and the LED task's polls run to their end first. Needs the shared state behind a
+   lock that an interrupt-level executor may take.
+5. **16,000 scans a second: 31 us** once 2 is in (93 before it). Two scans are 99 of 125 us of ADC time and 28 us
+   of interrupts; the second one could only be merged (filter and learner, 10 us). Every time constant counted in
+   scans would move. Last.
+6. **Cold code from the flash's other bus** (an experiment, not a plan): the F7 reads its flash through the AXI
+   bus behind the 8 KB cache (as now) or through the ITCM bus at 0x0020_0000 with the ART accelerator's prefetch,
+   which hides the wait states for code that runs straight on. Whether a key edge's cold pass is faster there is
+   one linker-script change and one reading on the board; RM0431 3.3.2 has to be read first (not read here).
+
+**What one flash shows** (`lykboard-calib diag`, with keymux running and nobody typing, then typing): "passes ...
+in full" near 0 % at rest (22.8 % before); "merged" standing still at rest; the key edge line's "sample" at 55 to
+65 us; the histogram's bulk moving from `<600` to `<400`; the new line "of keys ... of keymap ...". If "in full"
+stays high at rest, something else touches the shared state: `usbmon` by command byte finds it, as here.
+
 ## Ceilings: what limits the scan rate and the latency (2026-12-29; arithmetic from the datasheets, not measured)
 
 | Stage | Now | Floor on this board | Whose limit |
