@@ -615,6 +615,93 @@ sample only when its task got the CPU in time, so each of those cost samples.
   samples; latency from scan start to the report handed over about 105 us at rest (95 before when the loop was on
   time) and 250 to 300 us for a key edge (as before: the full pass).
 
+## Round six: what the scan really takes, and the report's own executor (2026-12-30; host-tested, never run)
+
+Read on the board (`bc6df27`, 22,454 s): `info` "scan 180.5 us measured, 48.0 us calculated", `diag` "longest scan
+331.2 us", the sampler's "a scan, first interrupt to last, 80 / 60.8 us", and a keyboard report 470 us after the start
+of its scan at the pass's end, 569 in the USB FIFO, 635 taken by the host (means).
+
+- **What the three scan numbers were.** `info`'s "measured" and the faults page's "longest scan" were both the time
+  from a scan's first interrupt to *the scan task having filtered it*: the scan (61 us) plus however late the task was
+  (a full pass before it, another task's poll, and every `info` or `diag` request itself: each one touches the shared
+  state, which makes the next passes run in full). Under the loop that was the scan; under the timer it is not. Only
+  the sampler line was the scan. Now: `info` "measured" is the recent mean of the scan alone (the timer's first
+  interrupt to the end of its last; the loop's first select write to its last reading), "calculated" is the same
+  arithmetic the timer is programmed with (`sampler::CHAIN_NS`, 46.2 us; the loop's 48 us when the loop scans),
+  "longest scan" is the longest such scan, and the old number has its own name on the new page 9 ("its age when its
+  last key is filtered"). The scan loop line's first phase is labelled "scan start to filtered" for the same reason.
+- **Why a scan took 60.8 us for 40 us of physics.** Per select state, read back from the two numbers the board gave
+  (49 us a scan by the loop, 60.8 by the timer): the settle wait was 2.0 us, not 1.0 (`cortex_m::asm::delay(216)` is
+  217 turns of a two-instruction loop, two cycles a turn on this core); the timer's next interrupt was set 4.25 us
+  after the *end* of the handler's work, so the copy of the step before (0.6 us) and the margin (0.25 us) came on top
+  of the conversions instead of inside them; the first interrupt called the scan's bookkeeping in flash before its
+  select write; the vector was a stub in flash with a long call to the handler in the ITCM (two cache lines of flash
+  fetched by each of the nine interrupts whenever they had been pushed out of the 8 KB cache). 8 x 7.6 us.
+- **Now** (`common/src/sampler.rs`, `app/src/sampler.rs`, `ChainHw` in `app/src/scan.rs`): the compare is set from the
+  step's SWSTART (the timer's counter read right after the three start bits), 4 x 1.0 us later and no margin: the
+  interrupt's own entry covers the last DMA transfer, and a step not yet in is polled for as before
+  (`next_compare`, never less than 48 ticks ahead of the counter). The settle time is `MUX_SETTLE_NS` by the cycle
+  counter: 1.0 us. The three start bits are three writes in a row (they were a loop over a table in flash). The
+  select words are in the DTCM. The bookkeeping runs after the first step has started. The vector `TIM8_CC` is the
+  handler itself, in the ITCM. By the arithmetic: 8 x (0.65 own work + 1.0 settle + 4.0 conversions) + 1.0 = **46.2
+  us** (60.8 read before); the scan task is woken at 34 us instead of 46 and a rest pass is over 15 us sooner.
+  **The one analog change is the settle time, 2.0 us to 1.0 us** in the timer's scan; the loop's is as it was, so
+  `lykboard-calib diag sampler loop` against `diag sampler timer` with the noise read in each (`lykboard-calib learn`,
+  the stream) compares the two on one board.
+- **The scan's ceiling, from the datasheets** (DS11853 Table 67 and Equation 1, RM0431's ADC timing: a conversion
+  is the sampling time + 12 cycles, TI SCLS428K, `pcb/README.md` 5.2):
+
+  | Part of a select state | Now | Floor | Why |
+  |---|---|---|---|
+  | Conversions, the longest ADC (ADC1: 4 inputs) | 4 x 27 cycles at 27 MHz = 4.0 us | 4.0 us | fADC: 36 MHz max, and 108 MHz / 4 = 27 is the fastest divider under it (/2 = 54). Sampling: 15 cycles is the shortest that Equation 1 allows a real source (RAIN max = 14.5 / (27 MHz x 7 pF x ln 2^14) - RADC = 7.9 k - 6 k = 1.9 k at the worst RADC; 3 cycles gives a negative RAIN). 12 cycles of conversion at 12 bits are fixed. 10 inputs on 3 ADCs: 4 / 3 / 3 is the shortest longest |
+  | Settle after the select write | 1.0 us | about 0.15 us | LV4051A select to output 12 ns max, COM node 190 ohm x 33-50 pF: 9 tau = 86 ns for 12 bits. 1.0 us is over six times that; the ADC's own 0.56 us of sampling follows it. Not shortened further without the noise read on the board |
+  | The interrupt's own work | 0.65 us | 0 | entry, the check of the step before, the select write, three start bits. 0 would need the selects written by DMA and the ADCs triggered by a timer (no CPU in a step): 5 us of 46, and bench work |
+  | Three ADCs started one after the other | under 0.1 us between the first and the third (six register accesses) | 0 | triple simultaneous mode starts them on one bit, but it needs equal sequences and one DMA stream through the common data register; ADC1 (the longest) is started first, so it is inside the others' slack |
+  | **A scan** | **46.2 us** | **40 us as configured, 33 us with a 0.15 us settle** | |
+
+  The key's own RC (2.2 k x 22 nF, 48.5 us) and the sensor (250 kHz) are in front of all of it and do not change.
+- **The keyboard report has an executor of its own** (`hid_exec`, `app/src/main.rs`): `hid_task` is polled in an
+  interrupt of the lowest priority, pended by the pass's `REPORTS.signal`. It preempts thread mode at once, so the
+  report is encoded and in the endpoint's FIFO about 10 us after the pass hands it over, before that pass even
+  goes on. Before, the task waited in the thread executor's run queue (a stack) behind the scan task's own tail and
+  every task woken after it: about 95 us on average on the board (in the FIFO 537 us against pass done 442), and the
+  slowest report was in the FIFO after 1.2 ms. The USB task alone is never preempted
+  by it (`hid_exec::apart` holds the interrupt off during each of its polls: the driver's reset, endpoint 0 and
+  `stop_ep0_in` code was written with no task beside it); the endpoint's FIFO write is a critical section as it
+  always was; `REPORTS` is a critical-section signal; measurement mode's record of a written report goes through a
+  queue to the scan task (`REPORTS_WRITTEN`). A report can no longer be replaced unsent because some task held the
+  executor; the scan task's wait after every pass stays, for the other tasks. The task-time hooks ignore polls
+  outside thread mode (`board/src/tasktime.rs`): "hid" on the tasks line reads 0.
+- **Page 9, `lykboard-calib diag` "key edge"** (`DiagEdge`): the reports of passes that ran in full, counted by
+  their latency from the scan's start into the FIFO (under 100, 150, 200, 250, 300, 400, 600 us, more), with the
+  bucket of the median and of the slowest; the pass that made one stage by stage (sample, engine, keys, keymap,
+  out: their means add up to "pass done"); every timer scan's age when its last key is filtered; the scan task's
+  wake after the timer's word. The latency line (page 8) now times only reports of passes that ran in full: a report
+  the typer made on a rest pass (text typed for the brain) has no scan that saw its key and was pulling the means
+  down.
+- **Where a key edge's 470 us to "pass done" went, and what is left.** Not in waiting: a pass that rests is over
+  before the next scan's word, so the scan that sees the key is taken while it converts (65 us to its last key
+  filtered). It is the pass itself: the first pass in full after thousands that rested, 16 KB of `full_stages` and
+  its callees from flash through an instruction cache that holds none of it, about 27,000 instructions
+  (`scan_cost`: 25,800 on the PC). Read on the board with every pass in full (round two, warm): 200 us; the mean of
+  all full passes now: 237; a key edge's own: about 370 by the latency. No single stage stands out on the PC
+  (`perf`: the largest line is 7 %), so there is no cheap cut: the stages after the engine would have to work on the
+  keys that changed instead of on all 76 every time, and that is a rewrite of the keymap side with the home-row
+  tests as its guard. **Not done here.** Expected after this round: scan start to the FIFO about 46 (scan) + 5 +
+  350 (the pass) + 10 = 410 us for a key edge, against 569; the aim of 150 needs the pass at 80 us.
+- **What one flash shows:** `info` "scan 46 us measured, 46.2 us calculated"; the sampler line "first interrupt to
+  last" near 46 with the longest interrupt under 3 us; "in the USB FIFO" within about 10 us of "pass done"; the key
+  edge lines' stages, which say where the 350 us are (the next round's map); "report drops 0"; rest noise in timer
+  mode no worse than in loop mode. To tell the cache from the instruction count: `diag passes full` (every pass in
+  full, warm) against the key edge line's "keys" and "keymap" (cold).
+- **Checked on the host:** `common/tests/sampler.rs` (`next_compare` from the step's start, never at or behind the
+  counter, never before the step is over, around the period's end; the chain against the model as before),
+  `common/tests/diag.rs` (page 9, the histogram's median), `calib` (the lines), `hands/tests/rest.rs` `timed` and
+  `common/tests/bios.rs` unchanged and passing. Sizes: ITCM 16,184 of 16,352 bytes; DTCM 81.5 % (the USB task's
+  future grew by 1.8 KB with `apart`).
+- **Not run on the board:** all of it. The risks, in order: the report's executor (a new interrupt context for one
+  task), the settle time halved, the compare with no margin (a step that is late is polled for, at most 2,000 polls).
+
 ## Ceilings: what limits the scan rate and the latency (2026-12-29; arithmetic from the datasheets, not measured)
 
 | Stage | Now | Floor on this board | Whose limit |
