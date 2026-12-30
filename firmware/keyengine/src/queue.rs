@@ -110,8 +110,20 @@ impl OutQueue {
     }
 
     /// Every usage down now, in usage order.
+    ///
+    /// Word by word and set bit by set bit: a report is built on every key edge, on the way to the host, and a walk
+    /// over all 256 usages was half of that stage's instructions.
     pub fn down(&self) -> impl Iterator<Item = u8> + '_ {
-        (0..=255u8).filter(|&u| self.is_down(u))
+        self.bits.iter().enumerate().flat_map(|(w, &word)| {
+            let mut left = word;
+            core::iter::from_fn(move || {
+                (left != 0).then(|| {
+                    let b = left.trailing_zeros();
+                    left &= left - 1;
+                    (w as u32 * 32 + b) as u8
+                })
+            })
+        })
     }
 
     /// Nothing down and nothing pending.
@@ -234,5 +246,38 @@ impl OutQueue {
         };
         let on = *c > 0;
         set_bit(&mut self.bits, ev.usage, on);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `down` is every usage that `is_down`, in usage order: none, each one alone, and random sets.
+    #[test]
+    fn down_lists_what_is_down_in_usage_order() {
+        let mut q = OutQueue::new();
+        assert_eq!(q.down().count(), 0);
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        for round in 0..2000u32 {
+            let mut q = OutQueue::new();
+            if round < 256 {
+                q.press(round as u8);
+            } else {
+                for _ in 0..(round % 40) {
+                    seed = seed
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                    q.press((seed >> 40) as u8);
+                }
+            }
+            q.flush();
+            let want: Vec<u8> = (0..=255u8).filter(|&u| q.is_down(u)).collect();
+            assert_eq!(q.down().collect::<Vec<u8>>(), want, "round {round}");
+        }
+        q.press(255);
+        q.press(0);
+        q.flush();
+        assert_eq!(q.down().collect::<Vec<u8>>(), [0, 255]);
     }
 }
