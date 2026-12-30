@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 
-use steno_common::extras::{DepthBind, MAX_BINDS, WasdMode, bind_flag};
+use steno_common::extras::{DepthBind, MAX_BINDS, WASD_LETTERS, WasdMap, WasdMode, bind_flag};
 use steno_common::hid::key as hk;
 use steno_common::keymap::Action;
 use steno_common::keymap::BASE;
@@ -176,11 +176,12 @@ pub enum WasdCmd {
     Get {
         slot: u8,
     },
-    /// Mode, and the W A S D keys / tap length when given.
+    /// Mode, and the W A S D keys / their map / tap length when given.
     Set {
         slot: u8,
         mode: WasdMode,
         keys: Option<[u8; 4]>,
+        map: Option<WasdMap>,
         tap_scans: Option<u16>,
     },
     /// Flip the mode of the active slot.
@@ -225,8 +226,11 @@ profile / socd commands (travel values are thousandths of the calibrated travel,
   profile defaults <slot>           reset a slot to its named default (RAM only)
   socd get <slot>                   the SOCD pairs of a slot
   socd set <slot> <pair> <keyA> <keyB> <off|neutral|last|first|depth> [--hysteresis N]
-  wasd get <slot>                   analog WASD mode, the four keys and the tap length of a slot
-  wasd set <slot> <digital|analog> [--keys W,A,S,D as four key ids] [--tap-scans N]
+  wasd get <slot>                   analog WASD mode, the four keys, where they go (map) and the tap length of a slot
+  wasd set <slot> <digital|analog> [--keys W,A,S,D as four key ids] [--map M] [--tap-scans N]
+                                    M: stick (W A S D on the left stick), racing (W right trigger, S left trigger,
+                                    A D the stick's X: driving games, Rocket League) or a list W=RT,S=LT,A=LX-,D=LX+
+                                    (each key: its own stick direction, RT, LT or none; unlisted keys: stick)
   wasd toggle                       flip the mode of the active slot (what Fn+G does)
   bind list <slot>                  the depth binds of a slot
   bind set <slot> <0-11> <key> <depth 1-1000> <usage> [--mute on|off] [--when down|up|held]
@@ -439,7 +443,7 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
         }),
         ("wasd", ["toggle"]) => no_flags("wasd toggle").map(|()| Cmd::Wasd(WasdCmd::Toggle)),
         ("wasd", ["set", s, mode]) => {
-            let (mut keys, mut tap_scans) = (None, None);
+            let (mut keys, mut map, mut tap_scans) = (None, None, None);
             for (f, v) in flags {
                 match f {
                     "--keys" => {
@@ -453,6 +457,7 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
                         }
                         keys = Some(k);
                     }
+                    "--map" => map = Some(WasdMap::parse(v).map_err(|e| format!("--map: {e}"))?),
                     "--tap-scans" => {
                         tap_scans =
                             Some(v.parse::<u16>().map_err(|_| format!("{f}: not a number"))?);
@@ -465,6 +470,7 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
                 mode: WasdMode::from_name(mode)
                     .ok_or_else(|| format!("bad mode {mode:?} (digital or analog)"))?,
                 keys,
+                map,
                 tap_scans,
             }))
         }
@@ -924,17 +930,41 @@ pub fn run(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
     }
 }
 
-pub fn read_extras(link: &dyn Link, slot: u8) -> Result<(WasdMode, [u8; 4], u16), String> {
+/// Mode, keys, tap length and map of a slot's analog WASD.
+pub type WasdSettings = (WasdMode, [u8; 4], u16, WasdMap);
+
+pub fn read_extras(link: &dyn Link, slot: u8) -> Result<WasdSettings, String> {
     match link.call(Request::GetExtras { slot })? {
         Response::Extras {
             mode,
             wasd,
             tap_hold,
+            map,
             ..
-        } => Ok((mode, wasd, tap_hold)),
+        } => Ok((mode, wasd, tap_hold, map)),
         Response::Ack { status, .. } => Err(format!("board refused: {status:?}")),
         other => Err(format!("unexpected answer {other:?}")),
     }
+}
+
+/// `W=RT,A=LX-,S=LT,D=LX+`: what `--map` takes.
+pub fn map_list(map: WasdMap) -> String {
+    WASD_LETTERS
+        .iter()
+        .zip(map.targets())
+        .enumerate()
+        .map(|(n, (l, t))| format!("{l}={}", t.name(n)))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// `racing (W=RT A=LX- S=LT D=LX+)`, `custom (...)` when the map is no preset.
+pub fn map_text(map: WasdMap) -> String {
+    format!(
+        "{} ({})",
+        map.preset().unwrap_or("custom"),
+        map_list(map).replace(',', " ")
+    )
 }
 
 pub fn read_bind(link: &dyn Link, slot: u8, index: u8) -> Result<DepthBind, String> {
@@ -984,24 +1014,33 @@ pub fn bind_text(i: usize, b: DepthBind) -> String {
 fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
     match cmd {
         Cmd::Wasd(WasdCmd::Get { slot }) => {
-            let (mode, k, tap) = read_extras(link, *slot)?;
+            let (mode, k, tap, map) = read_extras(link, *slot)?;
             let names: Vec<String> = k.iter().map(|&i| KEY_IDS[i as usize].to_owned()).collect();
             Ok(if json {
+                let targets: Vec<String> = WASD_LETTERS
+                    .iter()
+                    .zip(map.targets())
+                    .enumerate()
+                    .map(|(n, (l, t))| format!("\"{l}\":{}", json_str(t.name(n))))
+                    .collect();
                 format!(
-                    "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\",\"keys\":[{}],\"tap_scans\":{tap}}}\n",
+                    "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\",\"keys\":[{}],\"tap_scans\":{tap},\"map\":{},\"targets\":{{{}}}}}\n",
                     mode.name(),
                     names
                         .iter()
                         .map(|n| json_str(n))
                         .collect::<Vec<_>>()
-                        .join(",")
+                        .join(","),
+                    json_str(map.preset().unwrap_or("custom")),
+                    targets.join(",")
                 )
             } else {
                 format!(
-                    "slot {slot} ({}): WASD {} on {}, taps last {tap} scans\n",
+                    "slot {slot} ({}): WASD {} on {}, map {}, taps last {tap} scans\n",
                     slot_name(*slot),
                     mode.name(),
-                    names.join(" ")
+                    names.join(" "),
+                    map_text(map)
                 )
             })
         }
@@ -1009,9 +1048,11 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
             slot,
             mode,
             keys,
+            map,
             tap_scans,
         }) => {
-            let (_, k, tap) = read_extras(link, *slot)?;
+            let (_, k, tap, m) = read_extras(link, *slot)?;
+            let map = map.unwrap_or(m);
             ack(
                 link,
                 Request::SetExtras {
@@ -1019,17 +1060,20 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
                     mode: *mode,
                     wasd: keys.unwrap_or(k),
                     tap_hold: tap_scans.unwrap_or(tap),
+                    map,
                 },
             )?;
             Ok(if json {
                 format!(
-                    "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\"}}\n",
-                    mode.name()
+                    "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\",\"map\":{}}}\n",
+                    mode.name(),
+                    json_str(&map_list(map))
                 )
             } else {
                 format!(
-                    "slot {slot} WASD {} (RAM only; `profile save` keeps it)\n",
-                    mode.name()
+                    "slot {slot} WASD {}, map {} (RAM only; `profile save` keeps it)\n",
+                    mode.name(),
+                    map_text(map)
                 )
             })
         }
@@ -1143,6 +1187,11 @@ mod tests {
                 flash: RefCell::new(ProfileSet::defaults()),
                 writes: RefCell::new(0),
             }
+        }
+
+        /// The map slot `n` holds on the "board".
+        fn engine_slot_map(&self, n: usize) -> WasdMap {
+            self.svc.borrow().engine.slot(n).unwrap().extras.map
         }
     }
 
@@ -1374,12 +1423,47 @@ mod tests {
                 .unwrap()
                 .contains("WASD digital on R3C3 R4C2 R4C3 R4C4")
         );
+        assert!(
+            go(&f, "wasd", "get gaming", false)
+                .unwrap()
+                .contains("map stick (W=LY- A=LX- S=LY+ D=LX+)")
+        );
         go(&f, "wasd", "set gaming analog --tap-scans 80", false).unwrap();
         let j = go(&f, "wasd", "get gaming", true).unwrap();
         assert!(
-            j.contains("\"mode\":\"analog\"") && j.contains("\"tap_scans\":80"),
+            j.contains("\"mode\":\"analog\"")
+                && j.contains("\"tap_scans\":80")
+                && j.contains("\"map\":\"stick\""),
             "{j}"
         );
+        // presets and a free map; a set without --map keeps the map
+        let out = go(&f, "wasd", "set gaming analog --map racing", false).unwrap();
+        assert!(out.contains("map racing (W=RT A=LX- S=LT D=LX+)"), "{out}");
+        assert_eq!(f.engine_slot_map(0), WasdMap::RACING);
+        go(&f, "wasd", "set gaming analog --tap-scans 90", false).unwrap();
+        assert_eq!(f.engine_slot_map(0), WasdMap::RACING);
+        let j = go(&f, "wasd", "get gaming", true).unwrap();
+        assert!(
+            j.contains("\"map\":\"racing\"")
+                && j.contains(
+                    "\"targets\":{\"W\":\"RT\",\"A\":\"LX-\",\"S\":\"LT\",\"D\":\"LX+\"}"
+                ),
+            "{j}"
+        );
+        go(
+            &f,
+            "wasd",
+            "set gaming analog --map W=LT,S=RT,A=none",
+            false,
+        )
+        .unwrap();
+        assert!(
+            go(&f, "wasd", "get gaming", false)
+                .unwrap()
+                .contains("map custom (W=LT A=none S=RT D=LX+)")
+        );
+        go(&f, "wasd", "set gaming analog --map stick", false).unwrap();
+        assert_eq!(f.engine_slot_map(0), WasdMap::STICK);
         // the active slot is typing (digital): toggle flips it
         assert!(go(&f, "wasd", "toggle", false).unwrap().contains("analog"));
         assert!(go(&f, "wasd", "toggle", false).unwrap().contains("digital"));
@@ -1420,6 +1504,8 @@ mod tests {
         for (g, l) in [
             ("wasd", "set gaming sideways"),
             ("wasd", "set gaming analog --keys R3C3,R4C2,R4C3"),
+            ("wasd", "set gaming analog --map sideways"),
+            ("wasd", "set gaming analog --map W=LX+"),
             ("bind", "set gaming 12 R3C4 400 e"),
             ("bind", "set gaming 0 R3C4 0 e"),
             ("bind", "set gaming 0 R3C4 400 f13"),

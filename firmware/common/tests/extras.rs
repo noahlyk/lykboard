@@ -181,6 +181,156 @@ fn each_slot_has_its_own_mode_and_switching_slots_switches_it() {
     );
 }
 
+const fn racing() -> Extras {
+    Extras {
+        mode: WasdMode::Analog,
+        map: WasdMap::RACING,
+        ..Extras::new()
+    }
+}
+
+#[test]
+fn stick_preset_is_the_stick_as_before() {
+    // the default map is the stick: the triggers never move
+    assert_eq!(Extras::new().map, WasdMap::STICK);
+    let mut s = Sim::new(analog());
+    s.scan(&[(W_, 1000), (S_, 400), (A_, 1000)]);
+    let g = s.e.gamepad();
+    assert!(g.x < 0 && g.y < 0, "{g:?}");
+    assert_eq!((g.lt, g.rt), (0, 0));
+}
+
+#[test]
+fn racing_puts_w_on_the_right_trigger_and_s_on_the_left() {
+    let mut s = Sim::new(racing());
+    let out = s.scan(&[(W_, 1000)]);
+    assert!(!out[W_], "no keyboard W in analog mode");
+    assert_eq!(
+        s.e.gamepad(),
+        GamepadReport {
+            rt: 32767,
+            ..GamepadReport::ZERO
+        },
+        "W is throttle; the stick's Y (air pitch) stays 0"
+    );
+    // the depth is the amount, the same curve as the stick
+    s.scan(&[(W_, 500)]);
+    assert!((i32::from(s.e.gamepad().rt) - 16383).abs() <= 1);
+    s.scan(&[(W_, 0), (S_, 1000)]);
+    assert_eq!(
+        s.e.gamepad(),
+        GamepadReport {
+            lt: 32767,
+            ..GamepadReport::ZERO
+        }
+    );
+    // A and D still steer on X, and opposite keys subtract
+    s.scan(&[(S_, 0), (D_, 1000), (W_, 1000)]);
+    let g = s.e.gamepad();
+    assert_eq!(
+        (g.x, g.y, g.rt, g.lt),
+        (32767, 0, 32767, 0),
+        "a full turn at full throttle: no disc clamp with Y empty"
+    );
+    s.scan(&[(A_, 1000)]);
+    assert_eq!(s.e.gamepad().x, 0);
+    // throttle and brake together: both triggers (the game decides)
+    s.scan(&[(A_, 0), (D_, 0), (S_, 1000)]);
+    let g = s.e.gamepad();
+    assert_eq!((g.lt, g.rt), (32767, 32767));
+    s.scan(&[(W_, 0), (S_, 0)]);
+    assert!(s.e.gamepad().is_neutral());
+}
+
+#[test]
+fn a_free_map_sends_each_key_where_it_says() {
+    let mut e = analog();
+    e.map = WasdMap::parse("W=LT,S=RT,A=none").unwrap();
+    let mut s = Sim::new(e);
+    let out = s.scan(&[(W_, 1000), (A_, 1000)]);
+    assert!(!out[A_], "a key mapped to nothing is silent too");
+    assert_eq!(
+        s.e.gamepad(),
+        GamepadReport {
+            lt: 32767,
+            ..GamepadReport::ZERO
+        }
+    );
+    // two keys on one trigger: the deeper one
+    let mut e = analog();
+    e.map = WasdMap::parse("W=RT,S=RT").unwrap();
+    let mut s = Sim::new(e);
+    s.scan(&[(W_, 300), (S_, 700)]);
+    let (w, sd) = (s.e.scaled()[W_], s.e.scaled()[S_]);
+    assert!(sd > w);
+    assert_eq!(
+        s.e.gamepad().rt,
+        gamepad_trigger(sd),
+        "the scaled depth, after the dead zones"
+    );
+}
+
+fn gamepad_trigger(d: u16) -> u16 {
+    steno_common::gamepad::trigger(d)
+}
+
+#[test]
+fn the_map_follows_rapid_trigger_and_socd_untouched() {
+    // rapid trigger and a SOCD pair on W/S decide key output only: the triggers follow the depth
+    let mut set = ProfileSet::defaults();
+    set.boot_slot = 0;
+    set.slots[0].extras = racing();
+    for k in [W_, S_] {
+        set.slots[0].keys[k] = set.slots[0].keys[k].with_mode(RtMode::On);
+    }
+    set.slots[0].socd[0] = steno_common::socd::SocdPair {
+        key_a: W_ as u8,
+        key_b: S_ as u8,
+        mode: steno_common::socd::SocdMode::LastInputWins,
+        hysteresis: 0,
+    };
+    let mut s = Sim {
+        e: Engine::new(set),
+        depth: [0; NUM_KEYS],
+    };
+    s.scan(&[(W_, 900)]);
+    s.scan(&[(W_, 850), (S_, 600)]); // W lifts a little (a rapid trigger release), S goes down (SOCD: S wins)
+    let g = s.e.gamepad();
+    let sc = s.e.scaled();
+    assert!(sc[W_] > 0 && sc[S_] > 0);
+    assert_eq!(
+        (g.rt, g.lt),
+        (gamepad_trigger(sc[W_]), gamepad_trigger(sc[S_]))
+    );
+    assert!(
+        !s.e.outputs()[W_] && !s.e.outputs()[S_],
+        "no key output in analog mode"
+    );
+}
+
+#[test]
+fn a_set_extras_from_before_the_map_sets_the_stick() {
+    let raw = Request::SetExtras {
+        slot: 0,
+        mode: WasdMode::Analog,
+        wasd: [1, 2, 3, 4],
+        tap_hold: 64,
+        map: WasdMap::RACING,
+    }
+    .encode();
+    // an old host tool sent 9 bytes (and the report's padding is 0)
+    let Ok(Request::SetExtras { map, .. }) = Request::decode_checked(&raw[..9]) else {
+        panic!()
+    };
+    assert_eq!(map, WasdMap::STICK);
+    let mut padded = raw;
+    padded[9] = 0;
+    let Ok(Request::SetExtras { map, .. }) = Request::decode_checked(&padded) else {
+        panic!()
+    };
+    assert_eq!(map, WasdMap::STICK);
+}
+
 const fn bind(key: usize, depth: u16, usage: u8, flags: u8) -> DepthBind {
     DepthBind {
         key: key as u8,
@@ -279,8 +429,14 @@ fn bad_extras_are_refused_and_change_nothing() {
     assert!(e.set_bind(0, 0, bind(200, 500, key::E, 1)).is_err());
     assert!(e.set_bind(0, MAX_BINDS, bind(1, 500, key::E, 1)).is_err());
     assert!(e.set_bind(9, 0, bind(1, 500, key::E, 1)).is_err());
-    assert!(e.set_extras(0, WasdMode::Analog, [1, 1, 2, 3], 10).is_err());
-    assert!(e.set_extras(0, WasdMode::Analog, [1, 2, 3, 4], 0).is_err());
+    assert!(
+        e.set_extras(0, WasdMode::Analog, [1, 1, 2, 3], WasdMap::RACING, 10)
+            .is_err()
+    );
+    assert!(
+        e.set_extras(0, WasdMode::Analog, [1, 2, 3, 4], WasdMap::RACING, 0)
+            .is_err()
+    );
     assert_eq!(e.slot(0).unwrap().extras, Extras::new());
 }
 
@@ -324,7 +480,17 @@ fn requests_round_trip() {
         mode: WasdMode::Analog,
         wasd: [1, 2, 3, 4],
         tap_hold: 77,
+        map: WasdMap::RACING,
     });
+    for m in [0, 0x5A, 0xFF] {
+        round_trip(Request::SetExtras {
+            slot: 1,
+            mode: WasdMode::Digital,
+            wasd: [1, 2, 3, 4],
+            tap_hold: 64,
+            map: WasdMap(m),
+        });
+    }
     round_trip(Request::GetBind { slot: 3, index: 11 });
     round_trip(Request::SetBind {
         slot: 1,
@@ -346,6 +512,7 @@ fn bad_requests_get_a_status() {
         mode: WasdMode::Digital,
         wasd: [1, 2, 3, 4],
         tap_hold: 5,
+        map: WasdMap::STICK,
     }
     .encode();
     raw[3] = raw[4]; // two keys the same
@@ -372,6 +539,7 @@ fn responses_round_trip() {
             mode: WasdMode::Analog,
             wasd: [5, 6, 7, 8],
             tap_hold: 123,
+            map: WasdMap::RACING,
         },
         Response::Bind {
             slot: 2,
@@ -399,7 +567,8 @@ fn service_session_edits_toggles_and_saves_the_extras() {
             slot: 0,
             mode: WasdMode::Analog,
             wasd: [1, 2, 3, 4],
-            tap_hold: 50
+            tap_hold: 50,
+            map: WasdMap::RACING,
         })),
         Response::Ack {
             cmd: cmd::SET_EXTRAS,
@@ -440,6 +609,12 @@ fn service_session_edits_toggles_and_saves_the_extras() {
     assert_eq!(back.slots[0].extras.mode, WasdMode::Analog);
     assert_eq!(back.slots[0].extras.binds[2], b);
     assert_eq!(back.slots[0].extras.tap_hold, 50);
+    assert_eq!(
+        back.slots[0].extras.map,
+        WasdMap::RACING,
+        "the map is saved with the slot"
+    );
+    assert_eq!(back.slots[1].extras.map, WasdMap::STICK);
     assert_eq!(back, set);
 }
 

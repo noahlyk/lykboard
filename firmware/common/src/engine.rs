@@ -19,14 +19,16 @@
 //! O(keys + pairs) pass between two scans, never inside one.
 //!
 //! Extras (`extras`): in analog WASD mode the four WASD keys send no keyboard output and their scaled depths become the
-//! left stick (`gamepad()`); depth binds add taps to the keyboard report (`taps()`), optionally muting the key's own
+//! left stick or the triggers, as the slot's `WasdMap` says (`gamepad()`); depth binds add taps to the keyboard report (`taps()`), optionally muting the key's own
 //! press. A mode change releases the keys it hands over: going analog drops their key output at once, going digital
 //! keeps a key that is still held silent until it has been released (no stray press from the switch itself).
 //!
 //! Nothing here writes flash: persistence is `ProfileSet::saved` plus the app's store.
 
-use crate::extras::{A, BindState, D, DepthBind, Extras, MAX_BINDS, S, W, WasdKeys, WasdMode};
-use crate::gamepad::{GamepadReport, left_stick};
+use crate::extras::{
+    A, BindState, D, DepthBind, Extras, MAX_BINDS, S, W, WasdKeys, WasdMap, WasdMode, WasdTarget,
+};
+use crate::gamepad::{GamepadReport, left_stick, trigger};
 use crate::hid::NkroReport;
 use crate::keytable::NUM_KEYS;
 use crate::noisefloor::NoiseFloor;
@@ -231,7 +233,7 @@ impl Engine {
         self.cfg[i].actuation - self.cfg[i].release_hysteresis
     }
 
-    /// Left stick of the last `process` (neutral unless the active slot is in analog WASD mode).
+    /// Left stick and triggers of the last `process` (neutral unless the active slot is in analog WASD mode).
     pub const fn gamepad(&self) -> GamepadReport {
         self.stick
     }
@@ -256,18 +258,20 @@ impl Engine {
         mode
     }
 
-    /// Sets mode, WASD keys and tap length of slot `n`. All or nothing. RAM only.
+    /// Sets mode, WASD keys, their map and tap length of slot `n`. All or nothing. RAM only.
     pub fn set_extras(
         &mut self,
         n: usize,
         mode: WasdMode,
         wasd: WasdKeys,
+        map: WasdMap,
         tap_hold: u16,
     ) -> Result<(), ProfileError> {
         Extras::validate_wasd(&wasd, tap_hold).map_err(ProfileError::BadExtras)?;
         let e = &mut self.slots.get_mut(n).ok_or(ProfileError::BadSlot)?.extras;
         e.mode = mode;
         e.wasd = wasd;
+        e.map = map;
         e.tap_hold = tap_hold;
         self.touched(n);
         Ok(())
@@ -678,12 +682,25 @@ impl Engine {
     fn process_extras(&mut self) {
         let wasd = self.extras.wasd.map(usize::from);
         if self.extras.mode == WasdMode::Analog {
-            // Opposite keys subtract in `left_stick`, so SOCD has nothing to decide here.
-            let d = |k: usize| self.scaled[wasd[k]];
-            let (x, y) = left_stick(d(W), d(A), d(S), d(D));
+            // Opposite keys subtract in `left_stick`, so SOCD has nothing to decide here; two keys on one trigger
+            // give the deeper one.
+            let map = self.extras.map;
+            let (mut stick, mut lt, mut rt) = ([0u16; 4], 0u16, 0u16);
+            for k in [W, A, S, D] {
+                let d = self.scaled[wasd[k]];
+                match map.target(k) {
+                    WasdTarget::Stick => stick[k] = d,
+                    WasdTarget::LeftTrigger => lt = lt.max(d),
+                    WasdTarget::RightTrigger => rt = rt.max(d),
+                    WasdTarget::Off => {}
+                }
+            }
+            let (x, y) = left_stick(stick[W], stick[A], stick[S], stick[D]);
             self.stick = GamepadReport {
                 x,
                 y,
+                lt: trigger(lt),
+                rt: trigger(rt),
                 ..GamepadReport::ZERO
             };
             for &k in &wasd {

@@ -11,6 +11,12 @@
 //! (Fn + G, or the host tool) without a reflash. Which four keys are W A S D is part of the config (default: the
 //! QWERTY positions), so a game profile can use arrows or any other four keys.
 //!
+//! Where each of the four keys goes in analog mode is the slot's `WasdMap`: its own direction on the left stick
+//! (`stick`, the default: W up, A left, S down, D right), the right or the left trigger, or nothing. The preset
+//! `racing` puts W on the right trigger and S on the left one, A and D stay on the stick's X: the controller layout of
+//! driving games, where the triggers are throttle and brake and the stick's up and down only pitch the car in the air
+//! (Rocket League). The depth of a key is the amount on its axis, the same curve for a trigger as for the stick.
+//!
 //! # Multi-depth binds
 //!
 //! A bind is "when key K goes deeper than D, tap usage U". It fires on the way down, once per press; the key must
@@ -155,6 +161,138 @@ impl DepthBind {
     }
 }
 
+/// Where one WASD key goes in analog mode (2 bits of `WasdMap`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum WasdTarget {
+    /// The key's own direction on the left stick: W up (Y-), A left (X-), S down (Y+), D right (X+).
+    #[default]
+    Stick = 0,
+    /// The right trigger (HID Rz, Linux `ABS_RZ`): throttle in a driving game.
+    RightTrigger = 1,
+    /// The left trigger (HID Z, Linux `ABS_Z`): brake / reverse.
+    LeftTrigger = 2,
+    /// Nothing (the key is silent in analog mode).
+    Off = 3,
+}
+
+impl WasdTarget {
+    pub const fn from_bits(v: u8) -> Self {
+        match v & 3 {
+            0 => Self::Stick,
+            1 => Self::RightTrigger,
+            2 => Self::LeftTrigger,
+            _ => Self::Off,
+        }
+    }
+
+    /// The name of this target for key `k` (`W`, `A`, `S` or `D`): `LY-`, `LX-`, `LY+`, `LX+` for the
+    /// stick, `RT`, `LT`, `none`.
+    pub const fn name(self, k: usize) -> &'static str {
+        match self {
+            Self::Stick => STICK_NAMES[k & 3],
+            Self::RightTrigger => "RT",
+            Self::LeftTrigger => "LT",
+            Self::Off => "none",
+        }
+    }
+}
+
+/// Stick directions of W A S D, as `WasdTarget::name` spells them.
+pub const STICK_NAMES: [&str; 4] = ["LY-", "LX-", "LY+", "LX+"];
+/// Key letters of a map, in `WasdKeys` order.
+pub const WASD_LETTERS: [&str; 4] = ["W", "A", "S", "D"];
+
+/// Where W A S D go in analog mode.
+///
+/// 2 bits per key (`WasdTarget`), W in bits 0-1, A 2-3, S 4-5, D 6-7. Every byte is a valid map, and 0 (all `Stick`)
+/// is the stick as it always was, so a page or a request from before the map reads as `stick`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WasdMap(pub u8);
+
+impl WasdMap {
+    /// W A S D on the left stick.
+    pub const STICK: Self = Self(0);
+    /// W right trigger, S left trigger, A and D the left stick's X; nothing on Y.
+    pub const RACING: Self = Self::of([
+        WasdTarget::RightTrigger,
+        WasdTarget::Stick,
+        WasdTarget::LeftTrigger,
+        WasdTarget::Stick,
+    ]);
+    /// The named presets, as the host tool and the page show them.
+    pub const PRESETS: [(&'static str, Self); 2] =
+        [("stick", Self::STICK), ("racing", Self::RACING)];
+
+    pub const fn of(t: [WasdTarget; 4]) -> Self {
+        Self(t[0] as u8 | (t[1] as u8) << 2 | (t[2] as u8) << 4 | (t[3] as u8) << 6)
+    }
+
+    /// Target of key `k` (`W`, `A`, `S`, `D`).
+    pub const fn target(self, k: usize) -> WasdTarget {
+        WasdTarget::from_bits(self.0 >> (2 * (k & 3)))
+    }
+
+    pub const fn targets(self) -> [WasdTarget; 4] {
+        [
+            self.target(W),
+            self.target(A),
+            self.target(S),
+            self.target(D),
+        ]
+    }
+
+    /// The preset's name, if this map is one.
+    pub fn preset(self) -> Option<&'static str> {
+        Self::PRESETS
+            .iter()
+            .find(|(_, m)| *m == self)
+            .map(|(n, _)| *n)
+    }
+
+    /// A preset name (`stick`, `racing`) or a list `W=RT,S=LT,A=LX-,D=LX+` (letters in any case and order; a key
+    /// not listed stays on the stick). A key takes its own stick direction (or `stick`), `RT`, `LT` or `none`.
+    pub fn parse(s: &str) -> Result<Self, &'static str> {
+        let s = s.trim();
+        if let Some(&(_, m)) = Self::PRESETS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(s))
+        {
+            return Ok(m);
+        }
+        let mut t = [WasdTarget::Stick; 4];
+        let mut seen = [false; 4];
+        for part in s.split(',') {
+            let (key, to) = part
+                .split_once('=')
+                .ok_or("a map is stick, racing or W=RT,S=LT,A=LX-,D=LX+")?;
+            let k = WASD_LETTERS
+                .iter()
+                .position(|l| l.eq_ignore_ascii_case(key.trim()))
+                .ok_or("map keys are W, A, S and D")?;
+            if seen[k] {
+                return Err("a key is mapped twice");
+            }
+            seen[k] = true;
+            let to = to.trim();
+            t[k] = if to.eq_ignore_ascii_case(STICK_NAMES[k]) || to.eq_ignore_ascii_case("stick") {
+                WasdTarget::Stick
+            } else if to.eq_ignore_ascii_case("RT") {
+                WasdTarget::RightTrigger
+            } else if to.eq_ignore_ascii_case("LT") {
+                WasdTarget::LeftTrigger
+            } else if to.eq_ignore_ascii_case("none") || to.eq_ignore_ascii_case("off") {
+                WasdTarget::Off
+            } else {
+                return Err(
+                    "a key goes to its own stick direction (W=LY-, A=LX-, S=LY+, D=LX+), RT, LT or none",
+                );
+            };
+        }
+        Ok(Self::of(t))
+    }
+}
+
 /// W A S D key indices, in this order.
 pub type WasdKeys = [u8; 4];
 pub const W: usize = 0;
@@ -181,6 +319,8 @@ pub const DEFAULT_WASD_KEYS: WasdKeys = [
 pub struct Extras {
     pub mode: WasdMode,
     pub wasd: WasdKeys,
+    /// Where the four keys go in analog mode (byte 7 of the encoding, reserved and 0 before the map: `stick`).
+    pub map: WasdMap,
     pub tap_hold: u16,
     pub binds: [DepthBind; MAX_BINDS],
 }
@@ -196,6 +336,7 @@ impl Extras {
         Self {
             mode: WasdMode::Digital,
             wasd: DEFAULT_WASD_KEYS,
+            map: WasdMap::STICK,
             tap_hold: DEFAULT_TAP_HOLD,
             binds: [DepthBind {
                 key: 0,
@@ -237,6 +378,7 @@ impl Extras {
         b[0] = self.mode as u8;
         b[1..5].copy_from_slice(&self.wasd);
         b[5..7].copy_from_slice(&self.tap_hold.to_le_bytes());
+        b[7] = self.map.0;
         for (n, bind) in self.binds.iter().enumerate() {
             let o = 8 + n * BIND_LEN;
             b[o..o + BIND_LEN].copy_from_slice(&bind.encode());
@@ -247,10 +389,8 @@ impl Extras {
     /// Structural decode, then `validate`.
     pub fn decode(b: &[u8]) -> Option<Self> {
         let b = b.get(..EXTRAS_LEN)?;
-        if b[7] != 0 {
-            return None;
-        }
         let mut e = Self::new();
+        e.map = WasdMap(b[7]);
         e.mode = WasdMode::from_u8(b[0])?;
         e.wasd.copy_from_slice(&b[1..5]);
         e.tap_hold = u16::from_le_bytes([b[5], b[6]]);
@@ -380,6 +520,7 @@ mod tests {
         let mut e = Extras::new();
         e.mode = WasdMode::Analog;
         e.tap_hold = 100;
+        e.map = WasdMap::RACING;
         e.binds[0] = bind(7, 250, hid_key::E, bind_flag::ENABLED);
         e.binds[3] = bind(7, 900, hid_key::E, bind_flag::ENABLED | bind_flag::MUTE_KEY);
         assert_eq!(Extras::decode(&e.encode()), Some(e));
@@ -391,15 +532,78 @@ mod tests {
         b[0] = 2; // mode
         assert_eq!(Extras::decode(&b), None);
         let mut b = Extras::new().encode();
-        b[7] = 1; // reserved
-        assert_eq!(Extras::decode(&b), None);
-        let mut b = Extras::new().encode();
         b[1] = b[2]; // two WASD keys the same
         assert_eq!(Extras::decode(&b), None);
         let mut e = Extras::new();
         e.binds[0] = bind(200, 500, hid_key::E, bind_flag::ENABLED); // key out of range
         assert_eq!(Extras::decode(&e.encode()), None);
         assert_eq!(Extras::decode(&[0; 10]), None);
+    }
+
+    #[test]
+    fn map_presets_and_bits() {
+        assert_eq!(WasdMap::STICK.targets(), [WasdTarget::Stick; 4]);
+        assert_eq!(
+            WasdMap::RACING.targets(),
+            [
+                WasdTarget::RightTrigger,
+                WasdTarget::Stick,
+                WasdTarget::LeftTrigger,
+                WasdTarget::Stick
+            ]
+        );
+        assert_eq!(WasdMap::RACING.0, 0b00_10_00_01);
+        assert_eq!(WasdMap::RACING.preset(), Some("racing"));
+        assert_eq!(WasdMap::STICK.preset(), Some("stick"));
+        assert_eq!(WasdMap(0xFF).preset(), None);
+        assert_eq!(WasdMap(0xFF).targets(), [WasdTarget::Off; 4]);
+        // byte 7 was reserved and 0: an old page reads as the stick
+        let old = Extras::new().encode();
+        assert_eq!(old[7], 0);
+        assert_eq!(Extras::decode(&old).unwrap().map, WasdMap::STICK);
+        for m in 0..=255u8 {
+            let mut e = Extras::new();
+            e.map = WasdMap(m);
+            assert_eq!(Extras::decode(&e.encode()).unwrap().map, WasdMap(m));
+        }
+    }
+
+    #[test]
+    fn map_parses_presets_and_lists() {
+        assert_eq!(WasdMap::parse("racing"), Ok(WasdMap::RACING));
+        assert_eq!(WasdMap::parse("Stick"), Ok(WasdMap::STICK));
+        assert_eq!(WasdMap::parse("W=RT,S=LT,A=LX-,D=LX+"), Ok(WasdMap::RACING));
+        assert_eq!(
+            WasdMap::parse("s=lt, w=rt"),
+            Ok(WasdMap::RACING),
+            "unlisted keys stay on the stick"
+        );
+        assert_eq!(
+            WasdMap::parse("W=LT,S=RT,A=none,D=stick")
+                .unwrap()
+                .targets(),
+            [
+                WasdTarget::LeftTrigger,
+                WasdTarget::Off,
+                WasdTarget::RightTrigger,
+                WasdTarget::Stick
+            ]
+        );
+        assert!(WasdMap::parse("W=LX+").is_err(), "W has no X direction");
+        assert!(WasdMap::parse("W=RT,W=LT").is_err());
+        assert!(WasdMap::parse("Q=RT").is_err());
+        assert!(WasdMap::parse("sideways").is_err());
+        for (k, l) in WASD_LETTERS.iter().enumerate() {
+            for t in [
+                WasdTarget::Stick,
+                WasdTarget::RightTrigger,
+                WasdTarget::LeftTrigger,
+                WasdTarget::Off,
+            ] {
+                let s = format!("{l}={}", t.name(k));
+                assert_eq!(WasdMap::parse(&s).unwrap().target(k), t, "{s}");
+            }
+        }
     }
 
     #[test]

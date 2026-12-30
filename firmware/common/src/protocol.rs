@@ -12,7 +12,7 @@ use crate::diag::{
     DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, DiagPass, DiagPower, DiagRest, DiagSampler,
     DiagScan, DiagTasks, ResetCause, SelfTest, StopReason, TASK_SLOTS, pass_phase, rest_part,
 };
-use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMode};
+use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMap, WasdMode};
 use crate::keytable::NUM_KEYS;
 use crate::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileError, field};
 use crate::protocol_keymap::cmd as km;
@@ -331,17 +331,18 @@ pub enum Request {
     LoadDefaults {
         slot: u8,
     },
-    /// WASD mode, the four WASD keys and the tap length of a slot.
+    /// WASD mode, the four WASD keys, their map and the tap length of a slot.
     GetExtras {
         slot: u8,
     },
     /// Set them. RAM only. The mode takes effect at the start of the next scan, with every WASD output released
-    /// first.
+    /// first. `map` is byte 9 (a request from before the map has none and sets `stick`).
     SetExtras {
         slot: u8,
         mode: WasdMode,
         wasd: WasdKeys,
         tap_hold: u16,
+        map: WasdMap,
     },
     /// Depth bind `index` of a slot.
     GetBind {
@@ -513,11 +514,13 @@ impl Request {
                 mode,
                 wasd,
                 tap_hold,
+                map,
             } => {
                 b[1] = slot;
                 b[2] = mode as u8;
                 b[3..7].copy_from_slice(&wasd);
                 put16(&mut b, 7, tap_hold);
+                b[9] = map.0;
                 cmd::SET_EXTRAS
             }
             Self::GetBind { slot, index } => {
@@ -733,6 +736,7 @@ impl Request {
                     mode,
                     wasd,
                     tap_hold,
+                    map: WasdMap(b.get(9).copied().unwrap_or(0)),
                 }
             }
             cmd::GET_BIND => Self::GetBind {
@@ -1057,11 +1061,13 @@ pub enum Response {
         pair: u8,
         cfg: SocdPair,
     },
+    /// `map` is byte 11 (after the bind count); a board from before the map answers 0 there: `stick`.
     Extras {
         slot: u8,
         mode: WasdMode,
         wasd: WasdKeys,
         tap_hold: u16,
+        map: WasdMap,
     },
     Bind {
         slot: u8,
@@ -1279,6 +1285,7 @@ impl Response {
                 mode,
                 wasd,
                 tap_hold,
+                map,
             } => {
                 b[0] = cmd::GET_EXTRAS;
                 b[1] = Status::Ok as u8;
@@ -1287,6 +1294,7 @@ impl Response {
                 b[4..8].copy_from_slice(wasd);
                 put16(&mut b, 8, *tap_hold);
                 b[10] = MAX_BINDS as u8;
+                b[11] = map.0;
             }
             Self::Bind { slot, index, bind } => {
                 b[0] = cmd::GET_BIND;
@@ -1646,6 +1654,7 @@ impl Response {
                 mode: WasdMode::from_u8(b[3])?,
                 wasd: [b[4], b[5], b[6], b[7]],
                 tap_hold: get16(b, 8),
+                map: WasdMap(b.get(11).copied().unwrap_or(0)),
             },
             cmd::GET_BIND => Self::Bind {
                 slot: b[2],

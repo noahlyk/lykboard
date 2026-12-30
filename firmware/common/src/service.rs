@@ -698,6 +698,7 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
                     mode: p.extras.mode,
                     wasd: p.extras.wasd,
                     tap_hold: p.extras.tap_hold,
+                    map: p.extras.map,
                 },
             ),
             Request::SetExtras {
@@ -705,7 +706,11 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
                 mode,
                 wasd,
                 tap_hold,
-            } => match self.engine.set_extras(slot as usize, mode, wasd, tap_hold) {
+                map,
+            } => match self
+                .engine
+                .set_extras(slot as usize, mode, wasd, map, tap_hold)
+            {
                 Ok(()) => ack(cmd::SET_EXTRAS, Status::Ok, 0),
                 Err(e) => refused(cmd::SET_EXTRAS, e),
             },

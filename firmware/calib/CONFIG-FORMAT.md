@@ -52,7 +52,7 @@ is a keymux field, below).
             keys: { R1C1: (actuation: 400, release_point: 360, rapid_trigger: auto, rt_press: 60,
                            rt_release: 60, top_deadzone: 30, bottom_deadzone: 30), ... },
             socd: [ (a: R3C2, b: R3C4, mode: Neutral, hysteresis: 0), ... ],   // 8 pairs, in order
-            wasd: (mode: Digital, w: R3C3, a: R4C2, s: R4C3, d: R4C4, tap_scans: 64),
+            wasd: (mode: Digital, w: R3C3, a: R4C2, s: R4C3, d: R4C4, tap_scans: 64, map: "stick"),
             binds: [ Some((key: R3C3, depth: 500, usage: KC_A, mute: false, when: Down)), None, ... ],  // 12
             stroke: ( enabled: false, plover: Off, reach: { R4C2: 80, ... } ),  // crack: ( TS: 60 ) when crack assist is on
         ),
@@ -91,7 +91,7 @@ is a keymux field, below).
   (`400`, 0-1000; older files). Both mean the same: `1.40` = `400`. A dump writes thousandths (exact) with the same
   values in mm in a comment at the end of each key's line (`// mm: 1.40 1.26 ...`, in field order);
   `reach` is a percent of travel (30-100).
-- SOCD `mode`: `Off`, `Neutral`, `LastInputWins`, `FirstInputWins`, `DepthWins`. WASD `mode`: `Digital`, `Analog`.
+- SOCD `mode`: `Off`, `Neutral`, `LastInputWins`, `FirstInputWins`, `DepthWins`. WASD `mode`: `Digital`, `Analog`. WASD `map` (optional, `"stick"` when left out): `"stick"`, `"racing"` or `"W=RT,A=LX-,S=LT,D=LX+"` (each key its own stick direction, `RT`, `LT` or `none`).
   Bind `when`: `Down`, `Up`, `Held`. Key mode: `Normal`, `Stream`, `Raw`. LED `mode`: `Solid`, `Reactive`, `Breathe`,
   `Dark`; `sync`: `Gapped`, `Free`; `base_curve` / `effect_curve`: `"AT:LEVEL"` in percent (`../docs/leds.md` "Brightness curves"); `brightness` 24-192 and `cap_ma` at most 120 (a file with more, up to 255 / 250, or a brightness under 24, still applies: the values are clamped; off is `enabled: false`); colours are `"rrggbb"`.
 

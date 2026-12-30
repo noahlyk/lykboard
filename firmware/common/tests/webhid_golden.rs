@@ -18,7 +18,40 @@ use steno_common::calib::{
 };
 use steno_common::crack;
 use steno_common::dry::{detail as dry_detail, mode as dry_mode};
-use steno_common::extras::WasdMode;
+use steno_common::extras::{STICK_NAMES, WASD_LETTERS, WasdMap, WasdMode};
+
+/// The WASD map for the page: the bit layout's names, the presets, and examples with the CLI's words for them
+/// (`profiles::map_text`).
+fn wasd_map_json() -> Value {
+    let text = |m: WasdMap| {
+        let keys: Vec<String> = WASD_LETTERS
+            .iter()
+            .zip(m.targets())
+            .enumerate()
+            .map(|(k, (l, t))| format!("{l}={}", t.name(k)))
+            .collect();
+        format!("{} ({})", m.preset().unwrap_or("custom"), keys.join(" "))
+    };
+    let examples: Vec<Value> = [
+        WasdMap::STICK,
+        WasdMap::RACING,
+        WasdMap::parse("W=LT,A=none,S=RT").unwrap(),
+    ]
+    .iter()
+    .map(|&m| json!({ "map": m.0, "text": text(m) }))
+    .collect();
+    let presets: Vec<Value> = WasdMap::PRESETS
+        .iter()
+        .map(|(n, m)| json!({ "name": n, "map": m.0 }))
+        .collect();
+    json!({
+        "letters": WASD_LETTERS,
+        "stick_names": STICK_NAMES,
+        "targets": ["stick", "RT", "LT", "none"],
+        "presets": presets,
+        "examples": examples,
+    })
+}
 use steno_common::hid::VENDOR_REPORT_LEN;
 use steno_common::keymap::Sub;
 use steno_common::keymap::{Action, layer_hold};
@@ -179,6 +212,8 @@ fn constants() -> Value {
         "field_all": field::ALL,
         "socd_modes": SocdMode::ALL.iter().map(|m| m.name()).collect::<Vec<_>>(),
         "wasd_modes": [WasdMode::Digital.name(), WasdMode::Analog.name()],
+        // `WasdMap`: 2 bits per key, W in bits 0-1 ... D in 6-7; target 0 = the key's own stick direction
+        "wasd_map": wasd_map_json(),
         "num_slots": NUM_SLOTS,
         // `GetStroke`: the parameter bytes after the slot, and the crack assist levels in them (`strokecfg`, `crack`)
         "stroke_params_len": STROKE_PARAMS_LEN,
@@ -898,6 +933,7 @@ fn vectors() -> Value {
                 mode: WasdMode::Analog,
                 wasd: [4, 5, 6, 7],
                 tap_hold: 0x0102,
+                map: WasdMap::RACING,
             },
         ),
     ];
@@ -1085,8 +1121,8 @@ fn vectors() -> Value {
     }));
     answers.push(json!({
         "name": "extras", "request": cmd::GET_EXTRAS,
-        "bytes": checked(cmd::GET_EXTRAS, &Response::Extras { slot: 2, mode: WasdMode::Analog, wasd: [4, 5, 6, 7], tap_hold: 0x0102 }),
-        "expect": { "type": "extras", "slot": 2, "mode": 1, "wasd": [4, 5, 6, 7], "tap_hold": 0x0102 },
+        "bytes": checked(cmd::GET_EXTRAS, &Response::Extras { slot: 2, mode: WasdMode::Analog, wasd: [4, 5, 6, 7], tap_hold: 0x0102, map: WasdMap::RACING }),
+        "expect": { "type": "extras", "slot": 2, "mode": 1, "wasd": [4, 5, 6, 7], "tap_hold": 0x0102, "map": WasdMap::RACING.0 },
     }));
     // the steno slot's stroke settings, Plover HID mode in parameter byte 1, crack assist levels in bytes 2..13
     let mut edges = crack::OFF;

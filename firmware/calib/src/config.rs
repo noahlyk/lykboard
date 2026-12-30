@@ -11,7 +11,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use steno_common::extras::{DepthBind, MAX_BINDS, WasdMode, bind_flag};
+use steno_common::extras::{DepthBind, MAX_BINDS, WasdMap, WasdMode, bind_flag};
 use steno_common::keymap::Action;
 use steno_common::keymaps::{KeyMode, LAYER_NAMES, MtSettings, NUM_LAYERS};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS};
@@ -123,7 +123,7 @@ pub struct SlotCfg {
     /// Slot-wide rapid trigger mode (`rapid_trigger: auto`): every key of the slot, before the per-key `keys`.
     pub rt_mode: Option<RtMode>,
     pub pairs: Vec<(usize, SocdPair)>,
-    pub wasd: Option<(WasdMode, [u8; 4], u16)>,
+    pub wasd: Option<profiles::WasdSettings>,
     /// (index, bind); an empty bind clears the place.
     pub binds: Vec<(usize, DepthBind)>,
     pub stroke_on: Option<bool>,
@@ -568,18 +568,23 @@ fn parse_slot(name: &str, n: &Node, notes: &mut Vec<String>) -> Result<SlotCfg, 
                 }
             }
             "wasd" => {
-                let g = named(
-                    v.as_struct("wasd")?,
-                    "wasd",
-                    &["mode", "w", "a", "s", "d", "tap_scans"],
-                )?;
+                // `map` is optional (a config from before the map is the stick)
+                let (map_f, rest): (Vec<_>, Vec<_>) =
+                    v.as_struct("wasd")?.iter().cloned().partition(|(n, _, _)| n == "map");
+                let map = match map_f.first() {
+                    Some((_, m, ml)) => {
+                        WasdMap::parse(m.as_str("map")?).map_err(|e| err(*ml, format!("wasd map: {e}")))?
+                    }
+                    None => WasdMap::STICK,
+                };
+                let g = named(&rest, "wasd", &["mode", "w", "a", "s", "d", "tap_scans"])?;
                 let mut keys = [0u8; 4];
                 for (d, k) in keys.iter_mut().zip(&g[1..5]) {
                     *d = pos(k)? as u8;
                 }
                 let tap = g[5].as_int("tap_scans", 0, 65535)? as u16;
                 steno_common::extras::Extras::validate_wasd(&keys, tap).map_err(|e| err(v.line, e))?;
-                sc.wasd = Some((ident_enum(g[0], "mode", &WASD_MODES)?, keys, tap));
+                sc.wasd = Some((ident_enum(g[0], "mode", &WASD_MODES)?, keys, tap, map));
             }
             "binds" => {
                 let l = v.as_list("binds")?;
@@ -1173,12 +1178,12 @@ fn dump_slot<L: ConfigLink>(link: &L, slot: u8, s: &mut String) -> Result<(), St
     }
     let _ = writeln!(s, "{:i$}],", "");
     s.push('\n');
-    let (wm, wk, wt) = profiles::read_extras(link, slot)?;
+    let (wm, wk, wt, wmap) = profiles::read_extras(link, slot)?;
     c(s, i, "=== ANALOG WASD (keyboard only) ===");
     c(
         s,
         i,
-        "mode: Digital (W A S D are keys) or Analog (they drive the left stick by depth). w a s d: the four keys.\ntap_scans: how long a quick tap on a key still counts as a tap (scans).",
+        "mode: Digital (W A S D are keys) or Analog (they drive the gamepad by depth). w a s d: the four keys.\ntap_scans: how long a quick tap on a key still counts as a tap (scans).\nmap (analog): \"stick\" (left stick), \"racing\" (W right trigger, S left trigger, A D stick X: Rocket League)\nor \"W=RT,A=LX-,S=LT,D=LX+\" (each key: its own stick direction, RT, LT or none).",
     );
     let wn = WASD_MODES
         .iter()
@@ -1186,12 +1191,14 @@ fn dump_slot<L: ConfigLink>(link: &L, slot: u8, s: &mut String) -> Result<(), St
         .map_or("Digital", |(n, _)| n);
     let _ = writeln!(
         s,
-        "{:i$}wasd: (mode: {wn}, w: {}, a: {}, s: {}, d: {}, tap_scans: {wt}),",
+        "{:i$}wasd: (mode: {wn}, w: {}, a: {}, s: {}, d: {}, tap_scans: {wt}, map: \"{}\"),",
         "",
         KEY_IDS[usize::from(wk[0])],
         KEY_IDS[usize::from(wk[1])],
         KEY_IDS[usize::from(wk[2])],
         KEY_IDS[usize::from(wk[3])],
+        wmap.preset()
+            .map_or_else(|| profiles::map_list(wmap), str::to_owned),
     );
     s.push('\n');
     c(s, i, "=== DEPTH BINDS (keyboard only) ===");
@@ -1434,9 +1441,14 @@ fn changes(k: &KeyParams, n: &KeyParams) -> String {
     out.join(", ")
 }
 
-fn wasd_text((mode, k, tap): (WasdMode, [u8; 4], u16)) -> String {
+fn wasd_text((mode, k, tap, map): profiles::WasdSettings) -> String {
     let names: Vec<&str> = k.iter().map(|&i| KEY_IDS[usize::from(i)]).collect();
-    format!("{} on {}, taps {tap}", mode.name(), names.join(" "))
+    format!(
+        "{} on {}, map {}, taps {tap}",
+        mode.name(),
+        names.join(" "),
+        profiles::map_text(map)
+    )
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1609,6 +1621,7 @@ fn plan_slot<L: ConfigLink>(
                 mode: w.0,
                 wasd: w.1,
                 tap_hold: w.2,
+                map: w.3,
             }));
         }
     }
@@ -2458,6 +2471,7 @@ mod tests {
             "socd: [\n                (a: R3C2, b: R3C4, mode: DepthWins, hysteresis: 50),\n                //",
         );
         t = edit_in_typing(&t, "wasd: (mode: Digital", "wasd: (mode: Analog");
+        t = edit_in_typing(&t, "map: \"stick\")", "map: \"racing\")");
         t = edit_in_typing(
             &t,
             "binds: [\n",
@@ -2497,6 +2511,15 @@ mod tests {
         assert_eq!(b.base[esc].1, Action::ModTap(0x29, 0xE0));
         assert_eq!(b.pairs[0].1.mode, SocdMode::DepthWins);
         assert_eq!(b.wasd.unwrap().0, WasdMode::Analog);
+        assert_eq!(b.wasd.unwrap().3, WasdMap::RACING);
+        assert!(back.contains("map: \"racing\""), "the dump shows the map");
+        // a config from before the map: the stick; a bad map is refused
+        let old = t.replace(", map: \"racing\"", "");
+        assert_eq!(
+            ty(&parse_config(&old).unwrap()).wasd.unwrap().3,
+            WasdMap::STICK
+        );
+        assert!(parse_config(&t.replace("map: \"racing\"", "map: \"W=LX+\"")).is_err());
         assert!(b.binds[0].1.enabled() && b.binds[0].1.mutes_key());
         assert_eq!(b.stroke_on, Some(true));
         assert!(back.contains("R1C2: Raw,") && back.contains("brightness: 99"));

@@ -74,9 +74,11 @@ function makeLib(K) {
       b[6] = c.hysteresis & 255; b[7] = c.hysteresis >> 8;
       return b;
     },
-    setExtras: (slot, mode, wasd, tap) => {
+    // map: the WASD map byte (K.wasd_map; 0 = stick)
+    setExtras: (slot, mode, wasd, tap, map = 0) => {
       const b = req(C.SET_EXTRAS, slot, mode, wasd[0], wasd[1], wasd[2], wasd[3]);
       b[7] = tap & 255; b[8] = tap >> 8;
+      b[9] = map & 255;
       return b;
     },
   };
@@ -192,7 +194,8 @@ function makeLib(K) {
         return { type: 'stroke', slot: b[2], enabled: (b[p] & 1) !== 0, plover: b[p + 1], crack };
       }
       case C.GET_EXTRAS:
-        return { type: 'extras', slot: b[2], mode: b[3], wasd: [b[4], b[5], b[6], b[7]], tap_hold: u16(b, 8) };
+        // byte 11: the WASD map (a board from before it answers 0 there: stick)
+        return { type: 'extras', slot: b[2], mode: b[3], wasd: [b[4], b[5], b[6], b[7]], tap_hold: u16(b, 8), map: b[11] || 0 };
       default:
         // a command without a payload: only the status matters
         return { type: 'ack', cmd: b[0], status: 0, detail: u16(b, 2) };
@@ -350,6 +353,17 @@ function makeLib(K) {
     if (!levels || levels.every((l) => l === 0)) return 'off';
     return levels.map((l, i) => (l ? K.crack.names[i] + ' ' + l + ' %' : null)).filter(Boolean).join(', ') +
       ' of the short key\'s actuation' + (levels.includes(0) ? ', the other pairs off' : '');
+  }
+
+  // ---- the analog WASD map in words, as `lykboard-calib wasd get` says it: 'racing (W=RT A=LX- S=LT D=LX+)'
+  function wasdMapText(map) {
+    const m = K.wasd_map;
+    const p = m.presets.find((x) => x.map === (map & 255));
+    const keys = m.letters.map((l, k) => {
+      const t = (map >> (2 * k)) & 3;
+      return l + '=' + (t === 0 ? m.stick_names[k] : m.targets[t]);
+    });
+    return (p ? p.name : 'custom') + ' (' + keys.join(' ') + ')';
   }
 
   // ---- what to say about one key's calibration (`format_status` in the CLI)
@@ -1028,7 +1042,7 @@ function makeLib(K) {
     manualDisconnect() { this.manualOff = true; this.dev = null; }
   }
 
-  return { enc, decode, isEvent, statusName, Board, crackText, learnState, learnWords, learnRows, learnSummary, travelNow, travelMm100, mmText, noiseMm, springMm, wipe, wipeTargets, wipeSwitched, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, deliberateKey, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
+  return { enc, decode, isEvent, statusName, Board, crackText, wasdMapText, learnState, learnWords, learnRows, learnSummary, travelNow, travelMm100, mmText, noiseMm, springMm, wipe, wipeTargets, wipeSwitched, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, deliberateKey, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };

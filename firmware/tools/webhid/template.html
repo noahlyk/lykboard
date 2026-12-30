@@ -527,7 +527,7 @@ function renderSettings() {
   const rowsS = [];
   if (infoNow) rowsS.push(['calibration page', K.page_error_text[infoNow.page_error] || 'unknown']);
   if (profile) rowsS.push(['active profile', (K.slot_names[profile.info.active] || profile.info.active) + ', boot profile ' + (K.slot_names[profile.info.boot] || profile.info.boot)]);
-  if (extras) rowsS.push(['WASD', (K.wasd_modes[extras.mode] || extras.mode) + ', tap-hold ' + extras.tap_hold + ' ms']);
+  if (extras) rowsS.push(['WASD', (K.wasd_modes[extras.mode] || extras.mode) + ', map ' + lib.wasdMapText(extras.map || 0) + ', tap-hold ' + extras.tap_hold + ' ms']);
   if (ploverNow !== undefined) rowsS.push(['Plover HID', ploverNow ? ploverNow.mode : 'not in this firmware']);
   if (ploverNow) rowsS.push(['crack assist (steno)', lib.crackText(ploverNow.crack)]);
   if (layerNow) rowsS.push(['layers on', String(layerNow.on.toString(2).padStart(K.num_layers, '0'))]);
