@@ -487,6 +487,26 @@ or up, run from 40 KB of code through an 8 KB instruction cache.
   (RAM only), so the two can be compared on one board. A full pass is as long as before; it now happens on a key edge
   and the pass after it.
 
+## Round three: the filter inside the ADC wait, the ITCM (2026-12-29; host-tested, never run)
+
+Read on the board (`0450ee4`): a rest pass is 53 us of ADC, 55 us of engine phase (front 22.5, rapid trigger 6.4, gate
+11.2, tail 12.9) and 17.8 us of output: more than the 125 us slot, so every pass took two (3,650 scans a second).
+
+- **`Scanner::scan_stepped`** (`app/src/scan.rs`) hands the readings over one mux state at a time, each as soon as its
+  conversions are in the DMA buffers, and the scan task filters that state's keys (`Frontend::step`,
+  `steno_common::scan::step_keys_of`) while the next state converts: about 4 us a state that the plain scan spends
+  polling. Then `Frontend::finish`. A failed scan is taken back (`Frontend::undo`). `Frontend::process` is the same
+  code in one go (the first scan, the cell's gated scans, crosstalk correction); `common/tests/frontend_step.rs`
+  holds the two against each other at every scan.
+- **ITCM:** `app/src/itcm.rs` copies section `.itcm` (`memory.x`) from flash to 0x0000_0020 at boot and reads it back.
+  `#[unsafe(link_section = ".itcm.…")]` with `#[inline(never)]` puts a function there; what must run with it is
+  inlined into it (`#[inline(always)]` on `Frontend::step`, `KeyState::update_scaled`). In it now: the stepped scan,
+  its DMA polls, `hot::rapid_trigger` (`Engine::process`). List: `arm-none-eabi-nm -n -S -C <ELF> | awk '$1 < "00004000"'`.
+  Nothing may be inserted **after `.data`** in `memory.x`: cortex-m-rt ends `.data` behind such a section, and a section
+  that lives elsewhere (the ITCM) then leaves `.data` uncopied at reset (the link now fails on that).
+- **`lykboard-calib diag`, "rest pass" lines** (page 7, `DiagRest`): a rest pass in 12 parts, the scans filtered in
+  steps, the ITCM's bytes. Gate, tail and output (42 us together) are not touched yet: read these lines first.
+
 ## Fault visibility, SOF lock and suspend (2026-12-18; host-tested, never run)
 
 - **`lykboard-calib diag`** (also the end of `status`, and a `board_diag` section in `lykboard-bench scan`): vendor
@@ -497,7 +517,7 @@ or up, run from 40 KB of code through an 8 KB instruction cache.
   2026-12-29: late scans alone never counted a loop whose work ran past its period; page 6 (`DiagPass`, the same
   day): passes that rested and that ran in full, the engine phase of each kind and its parts, the LED task's longest
   stretch between two awaits, and what the CPU runs on (clock by the PLL and by the cycle counter against the timer,
-  flash wait states, the caches on or off and their sizes). Boot readings:
+  flash wait states, the caches on or off and their sizes); page 7 (`DiagRest`): a rest pass part by part. Boot readings:
   self-test word (`common/src/diag.rs`), reset cause (the bootloader leaves what it read from RCC_CSR in the reserved
   RAM word `RESET_CAUSE_ADDR`, because it clears the flags at every reset), 3V3A from the internal reference, stack
   high-water mark (painted at boot, walked on request in 2 KB slices that yield to the scan), OTG core ID / PHY / speed once the host
