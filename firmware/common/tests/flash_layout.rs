@@ -356,3 +356,65 @@ fn sector_map_matches_the_hal_device_data() {
     assert_eq!(sectors, SECTORS.to_vec(), "the HAL's erase sectors");
     assert_eq!(sectors.iter().map(|s| s.1).sum::<u32>(), FLASH_SIZE);
 }
+
+/// Bytes the link keeps free in the ITCM (`app/memory.x`), and what a built image is expected to leave
+/// (`tools/itcm-budget.sh`): the scan's hot code is linked there and it has been full once (round six met the WASD
+/// maps: 88 bytes over, found at the link of the merge).
+const ITCM_LINK_RESERVE: u32 = 256;
+const ITCM_WANTED_FREE: u32 = 512;
+
+#[test]
+fn the_link_fails_before_the_itcm_is_full() {
+    let x = util::read(util::firmware_file("app/memory.x"));
+    // 16 KB less the 32 bytes at address 0
+    assert_eq!(region(&x, "ITCM"), (0x20, 16 * 1024 - 0x20));
+    assert!(x.contains(&format!(
+        "ASSERT(__eitcm - __sitcm <= LENGTH(ITCM) - {ITCM_LINK_RESERVE},"
+    )));
+    let s = util::read(util::firmware_file("tools/itcm-budget.sh"));
+    assert!(s.contains(&format!("ITCM={}", 16 * 1024 - 0x20)));
+    assert!(s.contains(&format!("min=${{MIN_FREE:-{ITCM_WANTED_FREE}}}")));
+}
+
+/// (address, size) of a section of an ELF32 little-endian file.
+fn elf_section(elf: &[u8], name: &str) -> Option<(u32, u32)> {
+    let u16_at = |at: usize| u16::from_le_bytes([elf[at], elf[at + 1]]) as usize;
+    let u32_at = |at: usize| u32::from_le_bytes(elf[at..at + 4].try_into().unwrap());
+    assert_eq!(&elf[..6], b"\x7fELF\x01\x01", "an ELF32 little-endian file");
+    let (shoff, shentsize, shnum, shstrndx) = (
+        u32_at(0x20) as usize,
+        u16_at(0x2E),
+        u16_at(0x30),
+        u16_at(0x32),
+    );
+    let header = |i: usize| shoff + i * shentsize;
+    let names = u32_at(header(shstrndx) + 0x10) as usize;
+    (0..shnum).map(header).find_map(|h| {
+        let n = names + u32_at(h) as usize;
+        let end = n + elf[n..].iter().position(|&b| b == 0)?;
+        (&elf[n..end] == name.as_bytes()).then(|| (u32_at(h + 0x0C), u32_at(h + 0x14)))
+    })
+}
+
+/// The app image `cargo fw-build` left in `target`, when there is one: its ITCM has the room wanted. Prints the
+/// headroom (`cargo test --test flash_layout -- --nocapture`); without an image there is nothing to measure, and the
+/// link's own ASSERT is the check.
+#[test]
+fn a_built_app_leaves_room_in_the_itcm() {
+    let x = util::read(util::firmware_file("app/memory.x"));
+    let (origin, len) = region(&x, "ITCM");
+    let p = util::firmware_file("target/thumbv7em-none-eabihf/release/lykboard-app");
+    let Ok(elf) = std::fs::read(&p) else {
+        println!("ITCM: no built app at {} (cargo fw-build)", p.display());
+        return;
+    };
+    let (addr, used) = elf_section(&elf, ".itcm").expect("section .itcm");
+    assert_eq!(addr, origin, ".itcm starts the ITCM region");
+    let free = len.saturating_sub(used);
+    println!("ITCM: {used} of {len} bytes, {free} free ({})", p.display());
+    assert!(
+        free >= ITCM_WANTED_FREE,
+        "{free} bytes free in the ITCM of {}, {ITCM_WANTED_FREE} wanted: move cold code out (tools/itcm-budget.sh)",
+        p.display()
+    );
+}

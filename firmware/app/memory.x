@@ -54,6 +54,10 @@ SECTIONS
   } > ITCM AT>FLASH
   __siitcm = LOADADDR(.itcm);
 } INSERT AFTER .rodata;
+/* The ITCM keeps 256 bytes free: the link fails while there is still room to merge another branch's few bytes, and
+ * says what to do, instead of at the last byte ("will not fit in region 'ITCM'"). Table and headroom of a built ELF:
+ * tools/itcm-budget.sh (it fails under 512 free, as common/tests/flash_layout.rs does for an ELF it finds). */
+ASSERT(__eitcm - __sitcm <= LENGTH(ITCM) - 256, "lykboard-app: under 256 bytes free in the ITCM: move what a rest pass does not run out of scan_pass / the engine into #[cold] #[inline(never)] functions (tools/itcm-budget.sh)");
 /* After .rodata, not after .data: cortex-m-rt's link.x sets __edata behind whatever is inserted after .data (for
  * more initialised RAM), which here would end .data in the ITCM and leave it uncopied at reset. */
 ASSERT(__edata >= __sdata && __edata < ORIGIN(RAM) + LENGTH(RAM), "lykboard-app: .data no longer ends in RAM (see .itcm)");

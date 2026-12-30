@@ -1919,7 +1919,8 @@ fn mouse_step(
 /// In the ITCM with everything inlined into it (`itcm.rs`): as two pieces of 23 KB and 15 KB in flash, behind an 8 KB
 /// instruction cache, a pass that rested spent most of its 72 us fetching its own code. What a rest pass still calls
 /// in flash is short (`firmware/README.md`, round four). Anything added here has to fit: the link fails when the
-/// ITCM is full, and what a rest pass does not run belongs in a function of its own (`#[cold]`, `#[inline(never)]`).
+/// ITCM is within 256 bytes of full (`memory.x`; `tools/itcm-budget.sh` prints the table), and what a rest pass does not
+/// run belongs in a function of its own (`#[cold]`, `#[inline(never)]`).
 #[unsafe(link_section = ".itcm.hot")]
 #[inline(never)]
 #[cfg_attr(not(feature = "wireless"), allow(unused_variables))]
