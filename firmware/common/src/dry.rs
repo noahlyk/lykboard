@@ -6,9 +6,10 @@
 //! key test presses every key, and the reboot would take the board from the page). The vendor interface keeps working. For
 //! testing a board from the WebHID page. Dry is not calibration: no key is taken from the keymap.
 //!
-//! Escape on the board, so a hung page cannot trap anyone: while dry, the Esc key five times or Fn five times within
+//! Escape on the board, so a hung page cannot trap anyone: while dry, the Esc key three times or Fn five times within
 //! `GESTURE_MS` (no other key in between) ends dry at once, and a plain "on" is refused for `LOCKOUT_MS` (a page that
-//! saw the user type again says so with [`mode::ON_TYPED`]). The beat ([`mode::BEAT`]) only keeps dry on, it never
+//! saw the user type again says so with [`mode::ON_TYPED`]). Fn needs more presses than Esc because the raw profile's
+//! gesture (Fn + Space three times, `rawgesture`) presses Fn three times when Fn is let go between taps. The beat ([`mode::BEAT`]) only keeps dry on, it never
 //! turns it on.
 //!
 //! RAM only, never saved. It lasts `TIMEOUT_MS` after the last `DryMode` command (the page repeats it about once a
@@ -24,8 +25,9 @@ use crate::keytable::key_index;
 
 /// Dry ends this long after the last on command.
 pub const TIMEOUT_MS: u32 = 2000;
-/// The presses of the escape gesture, and the time from the first to the last of them.
-pub const GESTURE_PRESSES: usize = 5;
+/// The presses of the escape gesture by Esc and by Fn, and the time from the first to the last of them.
+pub const ESC_PRESSES: usize = 3;
+pub const FN_PRESSES: usize = 5;
 pub const GESTURE_MS: u32 = 2000;
 /// After the gesture a plain "on" is refused this long.
 pub const LOCKOUT_MS: u32 = 5000;
@@ -55,16 +57,22 @@ pub mod detail {
     pub const ESCAPED: u16 = 2;
 }
 
-/// The times of the last presses of one gesture key.
-#[derive(Clone, Copy, Debug, Default)]
-struct Run {
-    at: [Ms; GESTURE_PRESSES - 1],
+/// The times of the last presses of one gesture key: `EARLIER` = the presses it needs, less the one that completes it.
+#[derive(Clone, Copy, Debug)]
+struct Run<const EARLIER: usize> {
+    at: [Ms; EARLIER],
     n: usize,
 }
 
-impl Run {
+impl<const EARLIER: usize> Default for Run<EARLIER> {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl<const EARLIER: usize> Run<EARLIER> {
     const NONE: Self = Self {
-        at: [0; GESTURE_PRESSES - 1],
+        at: [0; EARLIER],
         n: 0,
     };
 
@@ -94,8 +102,8 @@ pub struct Dry {
     /// Plain "on" is refused until then (after the escape gesture).
     locked: Option<Ms>,
     escaped: bool,
-    esc: Run,
-    func: Run,
+    esc: Run<{ ESC_PRESSES - 1 }>,
+    func: Run<{ FN_PRESSES - 1 }>,
     /// Last scan's Esc and Fn, and the keyboard report then (edges; kept while dry is off too).
     esc_down: bool,
     fn_down: bool,

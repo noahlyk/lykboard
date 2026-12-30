@@ -99,7 +99,7 @@ commands:
                `diag suspend [keep|gate]`; `diag passes [full|rest]`: every scan pass in full, to compare (RAM only)
   dry on|off|status   dry mode (RAM only): the board keeps working (layers, depth, LEDs) but sends nothing to the host;
                `dry on [--seconds N]` keeps it on while it runs (the board ends dry 2 s after the last beat, and at
-              once on Esc x5 or Fn x5)
+              once on Esc x3 or Fn x5)
   calibrate    rest (hands off the board), then press every key to the bottom and lean on it for a second; saves to flash
   calibrate save   partial save of a running calibration (also one started on the web page): every key's rest once
                the hands-off phase is done, the bottom of each key pressed and leant on; the others keep theirs.
@@ -2241,14 +2241,14 @@ fn run(cmd_: Command) -> Result<(), String> {
                 );
                 if on(ask(dry::mode::ON))? & dry::detail::ON == 0 {
                     return Err(
-                        "the board did not turn dry on (just left by Esc x5 / Fn x5? wait 5 s)"
+                        "the board did not turn dry on (just left by Esc x3 / Fn x5? wait 5 s)"
                             .into(),
                     );
                 }
                 loop {
                     let d = on(ask(dry::mode::BEAT))?;
                     if d & dry::detail::ESCAPED != 0 {
-                        println!("dry: left on the board (Esc x5 or Fn x5)");
+                        println!("dry: left on the board (Esc x3 or Fn x5)");
                         return Ok(());
                     }
                     if d & dry::detail::ON == 0 {
@@ -2630,7 +2630,7 @@ fn practice_session(
         }
     };
     if dry_ask(dry::mode::ON)? & dry::detail::ON == 0 {
-        return Err("the board did not go dry (just left by Esc x5 / Fn x5? wait 5 s)".into());
+        return Err("the board did not go dry (just left by Esc x3 / Fn x5? wait 5 s)".into());
     }
     b.expect_ok(Request::Stream { every: 1 })?;
     let (tx, rx) = mpsc::channel::<String>();
@@ -2645,7 +2645,7 @@ fn practice_session(
         "Tuning session: {} rounds{}, about {} minutes. The board is dry (it types nothing) while this runs.\n\
          Write each prompt as it says: a word and its outline (x6: six times in a row), at your own pace; lift your hands\n\
          after it and it moves on by itself (a prompt starts counting once every key is up).\n\
-         Enter alone skips a prompt, q then Enter ends the session. Esc x5 on the board also ends dry.\n\
+         Enter alone skips a prompt, q then Enter ends the session. Esc x3 on the board also ends dry.\n\
          Settings change on the board in RAM between rounds; nothing is saved unless you say so at the end.\n\
          Recording (depths and key states only, owner-only): {}",
         order.len() * cycles,
@@ -2699,7 +2699,7 @@ fn practice_session(
                             last_beat = Instant::now();
                             let mut d = dry_ask(dry::mode::BEAT)?;
                             if d & dry::detail::ESCAPED != 0 {
-                                println!("\nEsc x5 on the board: the session ends");
+                                println!("\nEsc x3 on the board: the session ends");
                                 return Ok(());
                             }
                             // the fit between rounds takes a moment: dry ended 2 s after the last beat, so again
@@ -2708,7 +2708,7 @@ fn practice_session(
                             }
                             if d & dry::detail::ON == 0 {
                                 return Err(
-                                    "the board left dry mode (a USB reset, or Esc x5 just before)"
+                                    "the board left dry mode (a USB reset, or Esc x3 just before)"
                                         .into(),
                                 );
                             }

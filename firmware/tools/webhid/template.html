@@ -74,7 +74,7 @@ progress { width: 100%; height: 10px; }
 <body>
 <main>
 <h1>lykboard live view and calibration</h1>
-<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration. Everything on this page is live: it connects by itself once the board has been allowed, and keeps status, layers, calibration and profile up to date without a refresh. The keyboard types as normal until you type a letter into this page; then the board is in dry mode: it works as usual (layers, Fn, depth, LEDs) but sends no keys, mouse or steno to the computer. Esc five times or Fn five times leaves it, and so does switching away.</p>
+<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration. Everything on this page is live: it connects by itself once the board has been allowed, and keeps status, layers, calibration and profile up to date without a refresh. The keyboard types as normal until you type a letter into this page; then the board is in dry mode: it works as usual (layers, Fn, depth, LEDs) but sends no keys, mouse or steno to the computer. Esc three times or Fn five times leaves it, and so does switching away.</p>
 
 <div id="unsupported" class="card err" hidden></div>
 
@@ -277,9 +277,9 @@ function frame() {
 
 // ---- dry: the board works as usual but sends nothing to the computer (lib.js DryMode). Nothing turns it on but a key
 // typed into this page (lib.deliberateKey), so switching to the tab never takes the keyboard; blur, a hidden tab and
-// leaving the page give it back at once, and Esc x5 / Fn x5 end it on the board itself. Layers, Fn and the legends
+// leaving the page give it back at once, and Esc x3 / Fn x5 end it on the board itself. Layers, Fn and the legends
 // follow the board live either way.
-const DRY_TEXT = 'Dry: the board sends nothing to the PC. Esc x5 or Fn x5 to leave';
+const DRY_TEXT = 'Dry: the board sends nothing to the PC. Esc x3 or Fn x5 to leave';
 const front = () => document.visibilityState === 'visible' && document.hasFocus();
 // keys pressed to calibrate may come through as it ends: they are not typing
 let armAfter = 0;
@@ -296,7 +296,7 @@ function renderDry() {
   let t;
   if (on && dm.error) t = 'Lost contact with the board: the keyboard types again ' + timeoutS + ' s after the last answer.';
   else if (on) t = DRY_TEXT;
-  else if (dm.left === 'gesture') t = 'Dry was left by Esc x5 / Fn x5: the keyboard types again. Type a letter here to go dry again.';
+  else if (dm.left === 'gesture') t = 'Dry was left by Esc x3 / Fn x5: the keyboard types again. Type a letter here to go dry again.';
   else t = (dm.left ? 'The board ended dry mode by itself. ' : '') + 'The keyboard types normally. Type a letter here to go dry.';
   pill.textContent = on && !dm.error ? 'dry: keyboard sends nothing' : dm.state === 'starting' ? 'dry: starting' : 'keyboard typing';
   pill.className = 'pill' + (on ? ' dry' : '');

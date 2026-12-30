@@ -5,7 +5,7 @@
 //   - its JavaScript codec writes the requests and reads the answers byte for byte as the Rust encoder/decoder
 //   - its calibration flow, run against a mock board that replays Rust-encoded exchanges, sends the same requests
 //     in the same order as the CLI and ends the same way
-//   - dry mode: the sessions replayed from Rust (on after typing, beat, off, left on the board by Esc x5 / Fn x5), and
+//   - dry mode: the sessions replayed from Rust (on after typing, beat, off, left on the board by Esc x3 / Fn x5), and
 //     the page's own script on a stub DOM: nothing on load, focus or alt-tab, on after a typed key, off on blur
 //   - the meter on each key (fraction of calibrated or learned travel)
 //   (The page no longer reads or writes the settings file: the board is the only source, `lykboard-calib config` the editor.)
@@ -487,7 +487,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.ok(changes.includes('on'));
     assert.strictEqual(changes[changes.length - 1], 'off');
   });
-  await test('dry: left on the board by Esc x5 / Fn x5: said so, no more beats, the next typed key turns it on again', async () => {
+  await test('dry: left on the board by Esc x3 / Fn x5: said so, no more beats, the next typed key turns it on again', async () => {
     const { m, f, dmode } = dmRun('dry_escaped');
     await dmode.arm();
     await f.fn();
@@ -608,7 +608,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.strictEqual(p.ids.dry.textContent, 'keyboard typing');
     await p.key('a');
     assert.deepStrictEqual(p.sent, [K.dry_mode.on_typed]);
-    assert.strictEqual(p.ids.testtext.textContent, 'Dry: the board sends nothing to the PC. Esc x5 or Fn x5 to leave');
+    assert.strictEqual(p.ids.testtext.textContent, 'Dry: the board sends nothing to the PC. Esc x3 or Fn x5 to leave');
     assert.strictEqual(p.ids.dry.textContent, 'dry: keyboard sends nothing');
   });
   await test('page: blur and a hidden tab send dry off and stop the beat; coming back does not go dry', async () => {
@@ -624,13 +624,13 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
       assert.strictEqual(p.sent.length, 2);
     }
   });
-  await test('page: after Esc x5 / Fn x5 it says dry was left by the gesture, and only a new letter goes dry', async () => {
+  await test('page: after Esc x3 / Fn x5 it says dry was left by the gesture, and only a new letter goes dry', async () => {
     const p = runPage();
     await p.key('a');
     p.dryMode.escaped = true;
     await p.dryMode.beat();
     await p.fire('win', 'focus');
-    assert.ok(/left by Esc x5 \/ Fn x5/.test(p.ids.testtext.textContent), p.ids.testtext.textContent);
+    assert.ok(/left by Esc x3 \/ Fn x5/.test(p.ids.testtext.textContent), p.ids.testtext.textContent);
     await p.key('Escape');
     assert.deepStrictEqual(p.sent, [K.dry_mode.on_typed, K.dry_mode.beat]);
     p.dryMode.escaped = false;

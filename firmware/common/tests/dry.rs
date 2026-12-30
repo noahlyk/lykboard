@@ -260,7 +260,7 @@ fn the_clock_wraps() {
     assert!(!d.is_on(TIMEOUT_MS));
 }
 
-// ---- the escape gesture: Esc x5 or Fn x5 within GESTURE_MS leaves dry on the board itself
+// ---- the escape gesture: Esc x3 or Fn x5 within GESTURE_MS leaves dry on the board itself
 
 /// `n` taps of `k`, one every `every` ms, with the page's beat going.
 fn taps(r: &mut Rig, k: usize, n: usize, every: u32) {
@@ -289,17 +289,17 @@ fn dry_rig() -> Rig {
 }
 
 #[test]
-fn five_esc_or_five_fn_leave_dry_and_the_fifth_press_is_not_sent() {
+fn three_esc_or_five_fn_leave_dry_and_the_last_press_is_not_sent() {
     // the Esc key (even unbound), an Esc usage, a tap-Esc on a mod-tap, Fn
-    for k in [ESC_KEY, KE, KT, KF] {
+    for (k, n) in [(ESC_KEY, 3), (KE, 3), (KT, 3), (KF, 5)] {
         let mut r = dry_rig();
-        taps(&mut r, k, 4, 200);
-        assert_eq!(answer(&mut r, mode::ASK), detail::ON, "key {k}: four");
+        taps(&mut r, k, n - 1, 200);
+        assert_eq!(answer(&mut r, mode::ASK), detail::ON, "key {k}: one short");
         r.hold(k, true);
         r.run(30);
         r.hold(k, false);
         r.run(100);
-        assert_eq!(answer(&mut r, mode::ASK), detail::ESCAPED, "key {k}: five");
+        assert_eq!(answer(&mut r, mode::ASK), detail::ESCAPED, "key {k}: {n}");
         assert!(r.sent.is_empty(), "key {k}: {:?}", r.sent);
         // and the keyboard types again
         r.hold(KB, true);
@@ -309,26 +309,36 @@ fn five_esc_or_five_fn_leave_dry_and_the_fifth_press_is_not_sent() {
 }
 
 #[test]
-fn the_fifth_press_counts_only_within_the_window() {
+fn the_third_esc_counts_only_within_the_window() {
     let mut r = dry_rig();
-    taps(&mut r, KE, 8, GESTURE_MS / 4 + 50);
+    // any three of these span more than the window
+    taps(&mut r, KE, 8, GESTURE_MS / 2 + 50);
     assert_eq!(answer(&mut r, mode::ASK), detail::ON, "too slow");
-    // four quick ones after that, and the window slides
-    taps(&mut r, KE, 5, 100);
+    // quick ones after that: the window slides
+    taps(&mut r, KE, 3, 100);
+    assert_eq!(answer(&mut r, mode::ASK), detail::ESCAPED);
+}
+
+#[test]
+fn the_fifth_fn_counts_only_within_the_window() {
+    let mut r = dry_rig();
+    taps(&mut r, KF, 8, GESTURE_MS / 4 + 50);
+    assert_eq!(answer(&mut r, mode::ASK), detail::ON, "too slow");
+    taps(&mut r, KF, 5, 100);
     assert_eq!(answer(&mut r, mode::ASK), detail::ESCAPED);
 }
 
 #[test]
 fn another_key_in_between_starts_again() {
     let mut r = dry_rig();
-    for k in [KE, KF] {
+    for (k, short) in [(KE, 2), (KF, 4)] {
         for _ in 0..3 {
-            taps(&mut r, k, 2, 100);
+            taps(&mut r, k, short, 100);
             taps(&mut r, KB, 1, 60);
         }
     }
     // Esc and Fn do not add up
-    for _ in 0..3 {
+    for _ in 0..5 {
         taps(&mut r, KE, 1, 100);
         taps(&mut r, KF, 1, 100);
     }
@@ -343,7 +353,7 @@ fn outside_dry_the_keys_count_for_nothing() {
     assert_eq!(answer(&mut r, mode::ASK), 0);
     assert!(!r.sent.is_empty(), "typed as ever");
     // nor do they carry into the next dry
-    taps(&mut r, KE, 4, 100);
+    taps(&mut r, KE, 2, 100);
     r.dry(mode::ON_TYPED);
     taps(&mut r, KE, 1, 100);
     assert_eq!(answer(&mut r, mode::ASK), detail::ON);
@@ -352,7 +362,7 @@ fn outside_dry_the_keys_count_for_nothing() {
 #[test]
 fn after_the_gesture_on_is_refused_until_a_typed_key_or_the_lock_out() {
     let mut r = dry_rig();
-    taps(&mut r, KE, 5, 100);
+    taps(&mut r, KE, 3, 100);
     assert_eq!(answer(&mut r, mode::ON), detail::ESCAPED, "refused");
     assert_eq!(answer(&mut r, mode::BEAT), detail::ESCAPED);
     assert_eq!(
@@ -371,7 +381,7 @@ fn after_the_gesture_on_is_refused_until_a_typed_key_or_the_lock_out() {
 #[test]
 fn a_usb_reset_ends_the_lock_out() {
     let mut r = dry_rig();
-    taps(&mut r, KE, 5, 100);
+    taps(&mut r, KE, 3, 100);
     r.svc.dry.reset();
     assert_eq!(answer(&mut r, mode::ON), detail::ON);
 }

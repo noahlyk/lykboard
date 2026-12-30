@@ -521,7 +521,7 @@ keymux reads the `X` keys once its `plover_hid` keys name them: `"X1": "+", "X2"
 one-stroke outlines of common words in your dictionaries (`~/.config/keymux/steno`, or `--dict DIR`), picked so that
 together they press every key. Each word is written six times in a row first (shown with its outline: `people
 PAOEPL x6`), then two words in turn, runs of four words and runs of eight as the check. The board is dry while it
-runs (it types nothing; Esc x5 on the board ends it). A prompt starts counting once every key has been up for a
+runs (it types nothing; Esc x3 on the board ends it). A prompt starts counting once every key has been up for a
 moment, and each one says whether the board made exactly that, or what it made instead.
 
 After each round the tool fits every steno key to how it moved: its actuation between its deepest brush (its depth
@@ -1069,16 +1069,16 @@ text cannot be selected.
 
 **Dry mode** turns on only when you type a letter (or Enter, Backspace, an arrow) into the page; loading it, clicking
 it or alt-tabbing into it never takes the keyboard (modifiers, Tab, Esc and shortcuts do not count). While dry the yellow
-pill reads "dry: keyboard sends nothing" and the page says "Dry: the board sends nothing to the PC. Esc x5 or Fn x5 to
+pill reads "dry: keyboard sends nothing" and the page says "Dry: the board sends nothing to the PC. Esc x3 or Fn x5 to
 leave": the board works exactly as normal, layers, Fn, mod-taps, profile switches, LEDs and the live view all update,
 but it sends no keys, mouse or steno to the computer. Ways out:
 
-- **Esc five times, or Fn five times, within 2 s** (no other key in between). The board does this itself, so it works
-  with a hung page. It then refuses a plain "on" for 5 s; the page goes dry again only on your next typed letter.
+- **Esc three times, or Fn five times, within 2 s** (no other key in between). The board does this itself, so it works
+  with a hung page (Fn needs five because `Fn+Space` three times, the raw profile gesture, presses Fn three times). It then refuses a plain "on" for 5 s; the page goes dry again only on your next typed letter.
 - **Switch away** (alt-tab, another tab, minimise), Disconnect or leave the page: the page sends "off" at once.
 - A tab that crashes or hangs: dry ends 2 s after the last beat. A USB reset or replug clears it too.
 
-Dry mode is RAM only and changes no key settings. It needs firmware with the Esc x5 escape; on older firmware the page
+Dry mode is RAM only and changes no key settings. It needs firmware with the on-board escape (builds before 2026-12-30 want Esc five times); on older firmware the page
 says so and stays live without going dry. From a terminal: `lykboard-calib dry on [--seconds N]`, `dry off`,
 `dry status`. **Calibrate** starts at
 once, with no dialog: hands off for 3 s, then every key to the bottom. **Cancel** works during the 3 s countdown and the

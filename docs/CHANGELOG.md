@@ -37,6 +37,10 @@ From the first routed board (2026-11-27) to now, by day, newest first. Numbers a
 - **Tests:** `common/tests/extras.rs` (each preset, a free map, two keys on one trigger, rapid trigger and SOCD on W/S, an old `SetExtras`), `gamepad.rs` (report, trigger curve, a 10-byte report), `hid_descriptors.rs` (the axes in the Xbox places, through the strict parser), `extras.rs` (map bits, parse), calib `wasd` session and `config` round trip, WebHID golden and `check-webhid.js`. `winusb.rs` and `bios.rs` pass unchanged.
 - **Not run on the board.** Docs: `USAGE.md` "Analog WASD" (the map, testing with gamepad-tester.com, `evtest`, `joy.cpl`, the Rocket League hint).
 
+## 2026-12-30 (dry mode: Esc three times leaves it)
+
+- **Esc three times within 2 s** ends dry mode on the board (was five). Fn stays at five: the raw profile gesture (Fn+Space three times) presses Fn three times when Fn is let go between taps.
+
 ## 2026-12-30 (the solver race with keymux)
 
 - **What it does:** with keymux there (and reading the board's blob), a solver question the brain cannot read in its first go goes to keymux at once, and the brain reads it on meanwhile; whichever reads it first types it. The same decoder over the same blob at the same beam gives the same reading, and the brain makes sure: keymux's answer carries the id of the blob its plugin read with (FNV-1a, as the board's hello reports its own) and is taken only when that is the brain's, for the question it asked; every keymux reading typed is read again by the brain when it is idle (2 ms a go), and a single difference turns the race off until a restart. A question whose context, cut to fit a report, would end on another word is not sent. Without keymux nothing changes.

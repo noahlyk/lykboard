@@ -651,7 +651,7 @@ function makeLib(K) {
 
   // ---- dry mode: the board runs as usual (layers, Fn, mod-taps, profiles, LEDs, depth) but sends nothing to the computer.
   // Only a key typed into the page turns it on (never load or focus), and leaving the page turns it off; on the board Esc
-  // x5 or Fn x5 ends it even if this page hangs. The board ends it by itself dry_timeout_ms after the last beat (and on a USB reset), so a
+  // x3 or Fn x5 ends it even if this page hangs. The board ends it by itself dry_timeout_ms after the last beat (and on a USB reset), so a
   // page that dies cannot leave the keyboard mute. RAM only: nothing is saved, no key mode changes.
   // timers: { setInterval(fn, ms), clearInterval(id) }, so a test can drive the clock.
   const DRY_BEAT_MS = Math.floor(K.dry_timeout_ms / 3);
@@ -661,7 +661,7 @@ function makeLib(K) {
       this.timers = timers;
       this.onChange = onChange || (() => {});
       this.state = 'off'; // off, starting, on
-      this.left = null; // why the board ended dry on its own: 'gesture' (Esc x5 / Fn x5) or 'board'
+      this.left = null; // why the board ended dry on its own: 'gesture' (Esc x3 / Fn x5) or 'board'
       this.error = null; // the last beat failed: the board types again within dry_timeout_ms
       this.timer = null;
       this.beating = false;
@@ -672,7 +672,7 @@ function makeLib(K) {
       const a = await this.board.call(enc.dry(mode));
       if (a.type !== 'ack' || a.status !== 0) {
         if (a.type === 'ack' && a.status === K.status_names.indexOf('BadArgument')) {
-          throw new Error('this firmware has no Esc x5 escape: flash the current firmware');
+          throw new Error('this firmware has no on-board escape: flash the current firmware');
         }
         throw new Error('board refused dry mode: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
       }
@@ -732,7 +732,7 @@ function makeLib(K) {
   }
 
   // ---- the key that turns dry on: typed into the page on purpose. Not a modifier or a shortcut (that is how one
-  // switches windows: Alt, Tab, Super), not Esc (pressing it again after Esc x5 must not go dry), not a held key
+  // switches windows: Alt, Tab, Super), not Esc (pressing it again after Esc x3 must not go dry), not a held key
   // repeating, not Space or Enter working a button, nothing a script made.
   const TYPING_KEYS = ['Enter', 'Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   function deliberateKey(ev) {
