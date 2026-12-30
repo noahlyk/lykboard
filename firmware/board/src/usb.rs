@@ -145,9 +145,37 @@ impl Handler<OTG_HS> for InterruptHandler {
                 }
             }
         }
+        stamp_keyboard_sent();
         count_control_events();
         // SAFETY: called from the OTG_HS interrupt only, with the matching state and endpoint count.
         unsafe { on_interrupt(regs(), &STATE, EP_COUNT) }
+    }
+}
+
+/// The keyboard interface's IN endpoint: the first one the app's builder asks for (`app/src/main.rs` `start_usb`).
+pub const KEYBOARD_EP_IN: usize = 1;
+/// Keyboard reports the host has taken (the endpoint's transfer-complete interrupts, wrapping) and the cycle counter
+/// at the last one, for the report latency on the diag's sampler page.
+static KEYBOARD_SENT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static KEYBOARD_SENT_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// `(count, cycle counter at the last)` of the keyboard reports the host has taken.
+pub fn keyboard_sent() -> (u32, u32) {
+    use core::sync::atomic::Ordering::Relaxed;
+    (KEYBOARD_SENT.load(Relaxed), KEYBOARD_SENT_AT.load(Relaxed))
+}
+
+/// Stamps a keyboard report's transfer-complete before the Synopsys handler clears it (three register reads an
+/// interrupt).
+fn stamp_keyboard_sent() {
+    let r = regs();
+    if r.gintsts().read().iepint()
+        && r.daint().read().iepint() & (1 << KEYBOARD_EP_IN) != 0
+        && r.diepint(KEYBOARD_EP_IN).read().xfrc()
+    {
+        use core::sync::atomic::Ordering::Relaxed;
+        KEYBOARD_SENT_AT.store(cortex_m::peripheral::DWT::cycle_count(), Relaxed);
+        KEYBOARD_SENT.fetch_add(1, Relaxed);
     }
 }
 
@@ -184,11 +212,16 @@ fn spin_until(mut done: impl FnMut() -> bool) -> bool {
 
 /// Stops endpoint 0 IN and empties its FIFO: a packet the host never collected keeps EPENA set, and the driver's next
 /// write waits for EPENA to clear for ever. The disable sequence of RM0431 (OTG "IN endpoint disable": SNAK, wait for
-/// INEPNE, EPDIS, wait for EPDISD) and a TX FIFO 0 flush, with the interrupt held off so it does not clear the bits
-/// waited for.
+/// INEPNE, EPDIS, wait for EPDISD) and a TX FIFO 0 flush, with the OTG interrupt held off so it does not clear the
+/// bits waited for. Only that interrupt: the waits can add up to 2 ms when a bit never comes (one such poll of the USB
+/// task was on the board's diag, 2026-12-29), and with every interrupt masked that was 16 scan periods in which the
+/// scan's timer (`app/src/sampler.rs`) could take no sample. Nothing else touches these registers: the driver's
+/// other code runs in the same thread as this.
 fn stop_ep0_in() {
     let r = regs();
-    critical_section::with(|_| {
+    let was_enabled = OTG_HS::is_enabled();
+    OTG_HS::disable();
+    {
         let ctl = r.diepctl(0);
         let int = r.diepint(0);
         if ctl.read().epena() {
@@ -206,7 +239,11 @@ fn stop_ep0_in() {
             w.set_txfflsh(true);
         });
         spin_until(|| !r.grstctl().read().txfflsh());
-    });
+    }
+    if was_enabled {
+        // SAFETY: the handler was bound and enabled when this began; the registers are as the driver expects.
+        unsafe { OTG_HS::enable() };
+    }
 }
 
 const fn calculate_trdt(speed: Dspd) -> u8 {
