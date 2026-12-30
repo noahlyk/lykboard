@@ -118,6 +118,12 @@ fn the_committed_chain_file_is_the_table() {
     );
     // Caps Lock is Fn+Esc now: the indicator is on Esc, not on the top-left key
     assert_eq!(CAPS_KEY, idx("R4C1"));
+    // the game mode indicator is the game mode key, top-left (Fn + R1C1)
+    assert_eq!(GAME_KEY, idx("R1C1"));
+    assert!(
+        led_of(GAME_KEY).is_some(),
+        "the game mode indicator needs R1C1's LED"
+    );
     // the calibration-needed indicator is T3 (LED1)
     assert_eq!(CAL_KEY, idx("T3"));
     assert!(
@@ -725,4 +731,54 @@ fn roles_built_key_by_key_are_the_roles_built_mask_by_mask() {
         }
     }
     assert!(compared > 20_000, "{compared} builds compared");
+}
+
+/// The service's `kb.game` (the app sets it from `ProfileService::game_mode`) lights R1C1 pink, and only R1C1; the
+/// Fn layer's game key says on or off.
+#[test]
+fn game_mode_lights_r1c1_through_the_service() {
+    let mk = |game| {
+        let mut s = LedService::new(LedConfig::DEFAULT);
+        s.kb.usb = Usb::Configured;
+        s.kb.slot = 1;
+        s.kb.game = game;
+        // low enough to stay under the cap, so the two compare key by key
+        s.cfg.brightness = 60;
+        s
+    };
+    let (mut on, mut off) = (mk(true), mk(false));
+    let r1c1 = led("R1C1");
+    let mut now = 1000;
+    let (mut a, mut b) = (Frame::BLACK, Frame::BLACK);
+    for _ in 0..80 {
+        now += 16;
+        a = frame(&mut on, now).1;
+        b = frame(&mut off, now).1;
+    }
+    let pink = a.0[r1c1];
+    assert!(pink.r > pink.b && pink.b > pink.g, "{pink:?}");
+    assert_ne!(pink, b.0[r1c1]);
+    for l in 0..NUM_LEDS {
+        if l != r1c1 {
+            assert_eq!(a.0[l], b.0[l], "LED {l}");
+        }
+    }
+    // Fn held: the game key is in the Fn layer's roles, bright pink on, a grey off
+    let map = KeymapSet::defaults().slots[1];
+    let fn_roles = roles(&map, &[LAYER_BASE, LAYER_FN]);
+    assert_ne!(
+        fn_roles.hints.game & bit(r1c1),
+        0,
+        "Fn + R1C1 is the game mode key"
+    );
+    on.kb.roles = fn_roles;
+    off.kb.roles = fn_roles;
+    for _ in 0..80 {
+        now += 16;
+        a = frame(&mut on, now).1;
+        b = frame(&mut off, now).1;
+    }
+    let (p, w) = (a.0[r1c1], b.0[r1c1]);
+    assert!(p.r > p.b && p.b > p.g, "on {p:?}");
+    assert!(w.r == w.g && w.g == w.b && w.r > 0, "off {w:?}");
 }

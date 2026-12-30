@@ -74,6 +74,13 @@ pub const CAPS_KEY: usize = match key_index("R4C1") {
     None => panic!("no R4C1"),
 };
 
+/// The game mode indicator: the game mode key (Fn + top-left, R1C1). Steady pink while game mode is on, a short flash
+/// when it changes (`steno_leds::engine::GAME_ON`, `game_flash`).
+pub const GAME_KEY: usize = match key_index("R1C1") {
+    Some(k) => k,
+    None => panic!("no R1C1"),
+};
+
 /// The calibration-needed indicator (no valid calibration page): the right inner thumb key (T3, LED1).
 ///
 /// Five rounds of bright amber blinks, then a soft amber pulse (`steno_leds::engine::cal_look`); the rest of the board

@@ -10,7 +10,8 @@
 //!    [`crate::fx`]: the pastel wave, the aurora, the wave with press ripples), the steno link state (breathing while
 //!    the brain is not answering), the active layer (keys that do something on it in the layer's colour, the rest dim;
 //!    the special keys of the layer, [`Hints`], each in a colour of their own)
-//! 2. Caps Lock (the Caps key, amber); calibration needed (no valid page): one key ([`Inputs::cal_keys`], T3) gives
+//! 2. Caps Lock (the Caps key, amber); game mode on (the game key, steady pink, [`GAME_ON`]; a short flash on the key
+//!    when game mode changes, [`game_flash`]); calibration needed (no valid page): one key ([`Inputs::cal_keys`], T3) gives
 //!    [`CAL_HARD_CYCLES`] rounds of the bright amber double blink once the LEDs are up (power-up, plug-in, `calib
 //!    reset`), then pulses softly to a dim amber every few seconds for as long as there is no page; the rest of the
 //!    board shows the normal mode throughout ([`cal_look`]; the bright blinks draw over 3 and 4)
@@ -104,8 +105,36 @@ impl Layer {
 pub const HINT_CAPS: Rgb = Rgb::new(255, 170, 0);
 /// Colour of the F12 key (Fn+top-right): lime.
 pub const HINT_F12: Rgb = Rgb::new(190, 255, 0);
-/// Colour of the game mode key (Fn+top-left): pink.
+/// Colour of the game mode key (Fn+top-left): pink. While Fn is held it shows at full level with game mode on and
+/// as [`HINT_GAME_OFF`] with it off.
 pub const HINT_GAME: Rgb = Rgb::new(255, 0, 150);
+/// The game mode key while Fn is held and game mode is off: a dim white, nothing like the pink.
+pub const HINT_GAME_OFF: Rgb = Rgb::new(90, 90, 90);
+/// The game mode indicator ([`Inputs::game_keys`] while [`Inputs::game_mode`]): the hint's pink, steady, on every
+/// layer, profile and look, at the level of the Caps Lock indicator.
+pub const GAME_ON: Rgb = HINT_GAME.scale(200);
+/// Game mode went on: the game key flashes [`HINT_GAME`] twice (100 ms lit, 80 ms dark, twice) ...
+pub const GAME_FLASH_ON_MS: u32 = 360;
+/// ... went off: one white flash this long.
+pub const GAME_FLASH_OFF_MS: u32 = 240;
+
+/// The game key `t` ms after game mode changed to `on`: the flash's colour (black between the pulses), `None` once
+/// it is over ([`GAME_FLASH_ON_MS`], [`GAME_FLASH_OFF_MS`]).
+pub const fn game_flash(on: bool, t: u32) -> Option<Rgb> {
+    if on {
+        if t >= GAME_FLASH_ON_MS {
+            None
+        } else if t % 180 < 100 {
+            Some(HINT_GAME)
+        } else {
+            Some(Rgb::BLACK)
+        }
+    } else if t >= GAME_FLASH_OFF_MS {
+        None
+    } else {
+        Some(Rgb::WHITE)
+    }
+}
 /// Colour of the knob keys (volume, brightness, LED brightness, scroll): violet.
 pub const HINT_KNOB: Rgb = Rgb::new(200, 0, 255);
 
@@ -117,7 +146,7 @@ pub struct Hints {
     pub caps: Mask,
     /// F12: [`HINT_F12`].
     pub f12: Mask,
-    /// The game mode key: [`HINT_GAME`].
+    /// The game mode key: [`HINT_GAME`] (game mode on) or [`HINT_GAME_OFF`].
     pub game: Mask,
     /// Analog knob keys: [`HINT_KNOB`].
     pub knob: Mask,
@@ -217,6 +246,12 @@ pub struct Inputs<'a> {
     pub mod_keys: Mask,
     /// LEDs of the Caps Lock indicator while the host has Caps Lock on (else 0).
     pub caps: Mask,
+    /// Game mode is on (keymux's, wherever it came from: the game mode key, a game window in front, the host's flag
+    /// in steno or raw; `ProfileService::game_mode`).
+    pub game_mode: bool,
+    /// LEDs of the game mode indicator (the game key, R1C1; `steno_common::ledmap::GAME_KEY`): steady [`GAME_ON`]
+    /// while [`Self::game_mode`], and the flash when it changes.
+    pub game_keys: Mask,
     /// LEDs that show [`CalState::Needed`] (the T3 key; `steno_common::ledmap::CAL_KEY`). Read only then.
     pub cal_keys: Mask,
     pub brain: Brain,
@@ -325,6 +360,8 @@ struct Ctx {
     fx: u32,
     /// Calibration needed: time since the indicator started (`Engine::cal_since`).
     cal_t: Option<u32>,
+    /// The game key's flash this frame ([`game_flash`]).
+    game_flash: Option<Rgb>,
 }
 
 #[derive(Clone, Debug)]
@@ -342,6 +379,10 @@ pub struct Engine {
     /// `calib reset` starts the hard blinks again; an idle fade or a suspend keeps it.
     cal_since: Option<u32>,
     started: bool,
+    /// Game mode as of the last frame (`None` before the first): a change starts the game key's flash.
+    game_prev: Option<bool>,
+    /// The game key's flash: to which state, since when.
+    game_since: Option<(bool, u32)>,
     /// Keys down in the last frame (a new one starts a ripple).
     prev_pressed: Mask,
     ripples: Ripples,
@@ -438,6 +479,8 @@ impl Engine {
             test: None,
             cal_since: None,
             started: false,
+            game_prev: None,
+            game_since: None,
             prev_pressed: 0,
             ripples: Ripples::new(),
             steno: StenoLook::new(),
@@ -454,6 +497,7 @@ impl Engine {
                 k_overlay: 0,
                 fx: 0,
                 cal_t: None,
+                game_flash: None,
             },
             shown: 0,
             shown_set: false,
@@ -601,6 +645,17 @@ impl Engine {
         let up = self
             .powered_since
             .is_some_and(|s| now.wrapping_sub(s) >= POWER_UP_MS);
+        // game mode changed (the key, a game window, the host's flag): the game key confirms it
+        if self.game_prev.is_some_and(|p| p != inp.game_mode) {
+            self.game_since = Some((inp.game_mode, now));
+        }
+        self.game_prev = Some(inp.game_mode);
+        let game_flash = self
+            .game_since
+            .and_then(|(on, since)| game_flash(on, now.wrapping_sub(since)));
+        if game_flash.is_none() {
+            self.game_since = None;
+        }
         if inp.cal != CalState::Needed || inp.usb == Usb::Unconfigured {
             self.cal_since = None;
         } else if self.level >= 1000 && up {
@@ -660,6 +715,7 @@ impl Engine {
             k_overlay: k(effect.max(u32::from(OVERLAY_MIN_BRIGHTNESS) << 8)),
             fx: effect,
             cal_t: self.cal_since.map(|s| now.wrapping_sub(s)),
+            game_flash,
         };
         Plan {
             power,
@@ -719,11 +775,18 @@ impl Engine {
             } else if let Some(a) = self.alert_now() {
                 Drawn::overlay(alert_colour(a, ctx.now))
             } else if inp.depth_view && !inp.rescue && !matches!(inp.cal, CalState::Running(_)) {
-                // the travel itself (the peak since the last frame, rest noise cut), not the glow's fading tail
-                Drawn::overlay(depth_colour((inp.has_depth & bit(i) != 0).then_some(d)))
+                let game = inp.game_keys & bit(i) != 0;
+                match ctx.game_flash {
+                    Some(c) if game => Drawn::overlay(c),
+                    // the game mode indicator, while its key is at rest: pressed, it shows its travel like the rest
+                    _ if game && inp.game_mode && d == 0 => Drawn::overlay(GAME_ON),
+                    // the travel itself (the peak since the last frame, rest noise cut), not the glow's fading tail
+                    _ => Drawn::overlay(depth_colour((inp.has_depth & bit(i) != 0).then_some(d))),
+                }
             } else {
                 let s = steno.as_ref();
-                led_colour(cfg, inp, &self.ripples, s, i, g, ctx.now, ctx.cal_t)
+                let flash = ctx.game_flash.filter(|_| inp.game_keys & bit(i) != 0);
+                led_colour(cfg, inp, &self.ripples, s, i, g, ctx.now, ctx.cal_t, flash)
             };
             let level = if drawn.overlay {
                 ctx.k_overlay
@@ -1006,6 +1069,7 @@ fn led_colour(
     glow: u16,
     now: u32,
     cal_t: Option<u32>,
+    game_flash: Option<Rgb>,
 ) -> Drawn {
     let col = cfg.colors[usize::from(inp.slot).min(SLOTS - 1)];
     let b = bit(i);
@@ -1047,7 +1111,14 @@ fn led_colour(
     } else if inp.layer != Layer::Base {
         let lc = inp.layer.color();
         lifted |= inp.layer_keys & b != 0;
-        base = if inp.layer_keys & b != 0 {
+        base = if inp.layer_keys & b != 0 && inp.hints.game & b != 0 {
+            // the game mode key says which way it would switch: bright pink on, dim white off
+            if inp.game_mode {
+                HINT_GAME
+            } else {
+                HINT_GAME_OFF
+            }
+        } else if inp.layer_keys & b != 0 {
             // a special key is a little brighter than the plain layer keys
             inp.hints
                 .color(cfg, b)
@@ -1063,6 +1134,15 @@ fn led_colour(
         base = AMBER.scale(200);
         lifted = true;
     }
+    // game mode on: the game key pink on every layer and look (the Fn hint above already says so, brighter)
+    let game_hinted = inp.layer != Layer::Base && inp.layer_keys & inp.hints.game & b != 0;
+    if inp.game_mode && inp.game_keys & b != 0 && !game_hinted {
+        base = GAME_ON;
+        lifted = true;
+    }
+    // a running calibration covers the flash like everything else
+    let game_flash = game_flash.filter(|_| !matches!(inp.cal, CalState::Running(_)));
+    lifted |= game_flash.is_some();
     let look = match cal_t {
         Some(t) if inp.cal == CalState::Needed && inp.cal_keys & b != 0 => Some(cal_look(t)),
         _ => None,
@@ -1096,6 +1176,11 @@ fn led_colour(
         }
     } else if inp.mod_keys & b != 0 && inp.pressed & b != 0 {
         c = Rgb::WHITE;
+        weight = 255;
+    }
+    // the game key's flash: over its glow (the key was just pressed to toggle it) and its hint
+    if let Some(f) = game_flash {
+        c = f;
         weight = 255;
     }
     if let Some(CalLook::Hard(w)) = look

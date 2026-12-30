@@ -26,6 +26,9 @@ use steno_leds::power;
 
 const APB2: u32 = 108_000_000;
 
+/// The rig's game mode indicator LED (the board's is R1C1's, `ledmap::GAME_KEY`).
+const GAME_LED: usize = 2;
+
 /// A stand-in board for the engine tests: 13 columns x 6 rows at the 19.29 mm pitch (the real table is generated in
 /// `steno-common`, `ledmap::LED_POS`).
 const GRID: [Pos; NUM_LEDS] = {
@@ -526,6 +529,8 @@ struct Rig {
     hints: Hints,
     mod_keys: Mask,
     caps: Mask,
+    game_mode: bool,
+    game_keys: Mask,
     cal_keys: Mask,
     cal: CalState,
     slot: u8,
@@ -553,6 +558,8 @@ impl Rig {
             hints: Hints::default(),
             mod_keys: 0,
             caps: 0,
+            game_mode: false,
+            game_keys: bit(GAME_LED),
             cal_keys: bit(0),
             cal: CalState::Ok,
             slot: 1,
@@ -579,6 +586,8 @@ impl Rig {
             hints: self.hints,
             mod_keys: self.mod_keys,
             caps: self.caps,
+            game_mode: self.game_mode,
+            game_keys: self.game_keys,
             cal_keys: self.cal_keys,
             brain: self.brain,
             cal: self.cal,
@@ -618,6 +627,8 @@ impl Rig {
             hints: self.hints,
             mod_keys: self.mod_keys,
             caps: self.caps,
+            game_mode: self.game_mode,
+            game_keys: self.game_keys,
             cal_keys: self.cal_keys,
             brain: self.brain,
             cal: self.cal,
@@ -826,6 +837,8 @@ fn the_special_fn_keys_each_have_a_colour_of_their_own() {
         knob: bit(14),
         profile: [0, 0, bit(15), bit(16)],
     };
+    // the game key at its brightest pink: game mode on (off it is a dim white, `game_mode_shows_while_fn_is_held`)
+    r.game_mode = true;
     let f = r.settle();
     let plain = f.0[10];
     let [caps, f12, game, knob, steno, raw] = [11, 12, 13, 14, 15, 16].map(|i| f.0[i]);
@@ -1320,7 +1333,7 @@ fn the_brightest_frames_at_the_top_stay_under_the_cap() {
     for brightness in [LedConfig::MAX_BRIGHTNESS, 255] {
         for mode in [Mode::Solid, Mode::Reactive, Mode::Breathe, Mode::Dark] {
             for slot in 0..4u8 {
-                for case in 0..8 {
+                for case in 0..9 {
                     let mut r = Rig::new();
                     r.cfg.brightness = brightness;
                     r.cfg.mode = mode;
@@ -1348,9 +1361,21 @@ fn the_brightest_frames_at_the_top_stay_under_the_cap() {
                             let now = r.now;
                             r.e.raise(Alert::Dfu, now, 60_000);
                         }
+                        7 => {
+                            // game mode on every key, Fn held over all of them
+                            r.game_mode = true;
+                            r.game_keys = !0;
+                            r.layer = Layer::Fn;
+                            r.layer_keys = !0;
+                            r.hints.game = 0xFFFF;
+                        }
                         _ => r.cal = CalState::Running(!0),
                     }
-                    for _ in 0..80 {
+                    for n in 0..80 {
+                        // case 7: game mode toggles every 400 ms, so the flashes are in it too
+                        if case == 7 && n % 25 == 24 {
+                            r.game_mode = !r.game_mode;
+                        }
                         let (plan, f) = r.frame();
                         let ma = power::frame_ma(&f);
                         assert!(
@@ -1457,6 +1482,8 @@ fn slices_equal_a_whole_frame() {
             hints: Hints::default(),
             mod_keys: 0,
             caps: 0,
+            game_mode: false,
+            game_keys: 0,
             cal_keys: 0,
             brain: Brain::NotFitted,
             cal: CalState::Ok,
@@ -1485,6 +1512,8 @@ fn slices_equal_a_whole_frame() {
             hints: Hints::default(),
             mod_keys: 0,
             caps: 0,
+            game_mode: false,
+            game_keys: 0,
             cal_keys: 0,
             brain: Brain::NotFitted,
             cal: CalState::Ok,
@@ -2200,4 +2229,371 @@ fn rescue_shows_the_fn_layer_in_the_steno_slot() {
     r.rescue = true;
     let f = r.settle();
     assert_rescue_look(&f, 0);
+}
+
+// ---- game mode indicator (R1C1 on the board) ----
+
+/// Every resting look: each mode, in each profile slot (the steno slot draws the steno look).
+const LOOKS: [Mode; 7] = [
+    Mode::Solid,
+    Mode::Reactive,
+    Mode::Breathe,
+    Mode::Dark,
+    Mode::Wave,
+    Mode::Aurora,
+    Mode::Ripple,
+];
+
+/// `n` frames in 1/256 counts; the last.
+fn settle16(r: &mut Rig, n: usize) -> steno_leds::color::Frame16 {
+    let mut f = steno_leds::color::Frame16::BLACK;
+    for _ in 0..n {
+        f = r.frame16();
+    }
+    f
+}
+
+/// The game indicator's pink (`GAME_ON`, `HINT_GAME`) as it comes out: red first, blue under it, no green.
+fn is_pink(c: steno_leds::color::Rgb16) -> bool {
+    c.g == 0 && c.r > c.b && c.b > 0
+}
+
+/// A rig and its twin with the same settings: one with game mode on, one off.
+fn game_rigs(mode: Mode, slot: u8, brightness: u8) -> (Rig, Rig) {
+    let mk = |on| {
+        let mut r = Rig::new();
+        r.cfg.mode = mode;
+        r.cfg.brightness = brightness;
+        r.slot = slot;
+        r.game_mode = on;
+        // key by key between two rigs
+        r.uncapped = true;
+        r
+    };
+    (mk(true), mk(false))
+}
+
+#[test]
+fn game_mode_on_lights_the_game_key_pink_in_every_look_and_off_leaves_it_alone() {
+    for brightness in [
+        LedConfig::MIN_BRIGHTNESS,
+        96,
+        160,
+        LedConfig::MAX_BRIGHTNESS,
+    ] {
+        for mode in LOOKS {
+            for slot in 0..4u8 {
+                let (mut on, mut off) = game_rigs(mode, slot, brightness);
+                // the same rig with no indicator key at all: what the key shows without the feature
+                let mut none = Rig::new();
+                none.cfg = off.cfg;
+                none.slot = slot;
+                none.uncapped = true;
+                none.game_keys = 0;
+                none.game_mode = true;
+                let (a, b, n) = (
+                    settle16(&mut on, 80),
+                    settle16(&mut off, 80),
+                    settle16(&mut none, 80),
+                );
+                let what = format!("{mode:?} slot {slot} brightness {brightness}");
+                assert!(is_pink(a.0[GAME_LED]), "{what}: on {:?}", a.0[GAME_LED]);
+                assert_ne!(a.0[GAME_LED], b.0[GAME_LED], "{what}");
+                // off: no indicator, the key looks like any other
+                assert_eq!(b.0[GAME_LED], n.0[GAME_LED], "{what}: off");
+                // only the game key changes (ambient modes move with the clock: both rigs share it)
+                for i in 0..NUM_LEDS {
+                    if i != GAME_LED {
+                        assert_eq!(a.0[i], b.0[i], "{what}: LED {i}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_game_indicator_is_as_bright_as_caps_and_reads_against_the_gaming_red() {
+    let (mut on, _) = game_rigs(Mode::Solid, 0, 160);
+    let mut caps = Rig::new();
+    caps.cfg = on.cfg;
+    caps.slot = 0;
+    caps.uncapped = true;
+    caps.caps = bit(GAME_LED);
+    let (g, c) = (
+        settle16(&mut on, 80).0[GAME_LED],
+        settle16(&mut caps, 80).0[GAME_LED],
+    );
+    // the same level as the Caps Lock indicator (both 200 of 255 before the brightness): the red channels match
+    assert_eq!(g.r, c.r, "{g:?} {c:?}");
+    // the gaming profile is red-orange with no blue: the indicator's blue is what tells it apart
+    let red = settle16(&mut on, 1).0[GAME_LED + 1];
+    assert_eq!(red.b, 0, "{red:?}");
+    assert!(is_pink(g), "{g:?}");
+}
+
+#[test]
+fn game_mode_shows_while_fn_is_held_bright_pink_on_dim_white_off() {
+    for mode in LOOKS {
+        for slot in 0..4u8 {
+            let (mut on, mut off) = game_rigs(mode, slot, 160);
+            for r in [&mut on, &mut off] {
+                r.layer = Layer::Fn;
+                // the game key and a plain Fn key
+                r.layer_keys = bit(GAME_LED) | bit(GAME_LED + 1);
+                r.hints.game = bit(GAME_LED);
+            }
+            let (a, b) = (settle16(&mut on, 80), settle16(&mut off, 80));
+            let what = format!("{mode:?} slot {slot}");
+            let (pink, white) = (a.0[GAME_LED], b.0[GAME_LED]);
+            assert!(is_pink(pink), "{what}: {pink:?}");
+            // off: a dim neutral white, nothing like the pink, and not the Fn layer's cyan
+            assert!(
+                white.r == white.g && white.g == white.b && white.r > 0,
+                "{what}: {white:?}"
+            );
+            assert!(white.r * 3 < pink.r, "{what}: dim against the pink");
+            let cyan = b.0[GAME_LED + 1];
+            assert!(cyan.r == 0 && cyan.b > 0, "{what}: {cyan:?}");
+            // brighter than the indicator off Fn: holding Fn makes it stand out more
+            let mut base = game_rigs(mode, slot, 160).0;
+            assert!(pink.r > settle16(&mut base, 80).0[GAME_LED].r, "{what}");
+        }
+    }
+}
+
+#[test]
+fn game_mode_shows_on_the_other_layers_and_under_the_rescue_light() {
+    for layer in [Layer::Mouse, Layer::Nav, Layer::NoHrm, Layer::Cmd] {
+        let (mut on, mut off) = game_rigs(Mode::Reactive, 1, 160);
+        on.layer = layer;
+        off.layer = layer;
+        let (a, b) = (settle16(&mut on, 80), settle16(&mut off, 80));
+        assert!(is_pink(a.0[GAME_LED]), "{layer:?}");
+        assert!(!is_pink(b.0[GAME_LED]), "{layer:?}");
+    }
+    let (mut on, _) = game_rigs(Mode::Dark, 1, 160);
+    on.cfg.enabled = false;
+    on.rescue = true;
+    on.layer = Layer::Fn;
+    assert!(is_pink(settle16(&mut on, 10).0[GAME_LED]), "rescue light");
+}
+
+#[test]
+fn game_mode_shows_in_the_depth_view_while_its_key_is_at_rest() {
+    let (mut on, mut off) = game_rigs(Mode::Reactive, 1, 160);
+    on.depth_view = true;
+    off.depth_view = true;
+    let (a, b) = (settle16(&mut on, 80), settle16(&mut off, 80));
+    assert!(is_pink(a.0[GAME_LED]), "{:?}", a.0[GAME_LED]);
+    // off: the depth view's red at rest, like every key
+    assert_eq!(b.0[GAME_LED], b.0[GAME_LED + 1]);
+    // pressed, the key shows its travel like the others
+    on.depth[GAME_LED] = 600;
+    off.depth[GAME_LED] = 600;
+    let (a, b) = (on.frame16(), off.frame16());
+    assert_eq!(a.0[GAME_LED], b.0[GAME_LED]);
+    assert!(a.0[GAME_LED].g > 0);
+}
+
+#[test]
+fn game_mode_survives_the_knob_meter_and_a_brightness_edit_in_dark_mode() {
+    let (mut on, _) = game_rigs(Mode::Dark, 1, 96);
+    // the meter's row: R5 on the board, here the bottom row of the grid (never the game key)
+    on.e.knob_ui.row = core::array::from_fn(|n| (60 + n) as u8);
+    settle16(&mut on, 80);
+    on.cfg.nudge_brightness(3);
+    on.e.knob_ui.touch();
+    let f = on.frame16();
+    assert!(on.e.knob_ui.editing(on.now));
+    assert!(is_pink(f.0[GAME_LED]), "{:?}", f.0[GAME_LED]);
+}
+
+#[test]
+fn a_running_calibration_alerts_and_tests_cover_the_game_indicator() {
+    let (mut on, mut off) = game_rigs(Mode::Reactive, 1, 160);
+    on.cal = CalState::Running(0);
+    off.cal = CalState::Running(0);
+    assert_eq!(settle16(&mut on, 80), settle16(&mut off, 80), "calibration");
+    let (mut on, mut off) = game_rigs(Mode::Reactive, 1, 160);
+    let now = on.now;
+    on.e.raise(Alert::Error, now, 60_000);
+    off.e.raise(Alert::Error, now, 60_000);
+    assert_eq!(settle16(&mut on, 80), settle16(&mut off, 80), "alert");
+    let (mut on, mut off) = game_rigs(Mode::Reactive, 1, 160);
+    let now = on.now;
+    let _ = on.e.start_test(1, now);
+    let _ = off.e.start_test(1, now);
+    assert_eq!(
+        settle16(&mut on, 80),
+        settle16(&mut off, 80),
+        "test pattern"
+    );
+    // and the calibration-needed key (its own LED) still blinks: the game key is another
+    let (mut on, mut off) = game_rigs(Mode::Reactive, 1, 160);
+    on.cal = CalState::Needed;
+    off.cal = CalState::Needed;
+    for _ in 0..200 {
+        let (a, b) = (on.frame16(), off.frame16());
+        assert_eq!(a.0[0], b.0[0]);
+    }
+}
+
+/// What the game key shows frame by frame for `ms` after game mode changes to `to` (16 ms frames), beside a twin
+/// already in that state (the rest of the board must match it).
+fn game_flash_run(
+    to: bool,
+    ms: u32,
+) -> Vec<(u32, steno_leds::color::Rgb16, steno_leds::color::Rgb16)> {
+    let (mut r, mut twin) = game_rigs(Mode::Reactive, 1, 160);
+    r.game_mode = !to;
+    twin.game_mode = to;
+    settle16(&mut r, 80);
+    settle16(&mut twin, 80);
+    r.game_mode = to;
+    // times from the first frame that sees the change
+    let start = r.now + 16;
+    let mut out = Vec::new();
+    for _ in 0..ms / 16 {
+        let (f, t) = (r.frame16(), twin.frame16());
+        for i in 0..NUM_LEDS {
+            if i != GAME_LED {
+                assert_eq!(f.0[i], t.0[i], "LED {i}");
+            }
+        }
+        out.push((r.now - start, f.0[GAME_LED], t.0[GAME_LED]));
+    }
+    out
+}
+
+#[test]
+fn turning_game_mode_on_flashes_its_key_pink_twice_then_steady() {
+    let run = game_flash_run(true, 800);
+    let lit: Vec<bool> = run.iter().map(|&(_, c, _)| is_pink(c)).collect();
+    // two pulses: lit, dark, lit, then the steady indicator (lit again for good)
+    let mut edges = Vec::new();
+    for (n, w) in lit.windows(2).enumerate() {
+        if w[0] != w[1] {
+            edges.push(run[n + 1].0);
+        }
+    }
+    assert!(lit[0], "the first frame after the change is lit");
+    assert_eq!(edges.len(), 4, "{edges:?}");
+    assert!(*edges.last().unwrap() <= 400, "over in 400 ms: {edges:?}");
+    // the pulses are the full pink (`HINT_GAME`), brighter than the steady indicator after them
+    let pulse = run[0].1;
+    for &(t, c, steady) in &run {
+        if t > GAME_FLASH_ON_MS {
+            assert_eq!(c, steady, "{t} ms: steady");
+        }
+    }
+    assert!(pulse.r > run.last().unwrap().1.r);
+}
+
+#[test]
+fn turning_game_mode_off_flashes_its_key_white_once() {
+    let run = game_flash_run(false, 800);
+    let white = |c: steno_leds::color::Rgb16| c.r > 0 && c.r == c.g && c.g == c.b;
+    let flash: Vec<u32> = run
+        .iter()
+        .filter(|&&(_, c, _)| white(c))
+        .map(|&(t, ..)| t)
+        .collect();
+    assert!(!flash.is_empty() && flash[0] == run[0].0, "{flash:?}");
+    // one run of frames, over within 400 ms
+    assert!(flash.windows(2).all(|w| w[1] - w[0] == 16), "{flash:?}");
+    assert!(*flash.last().unwrap() <= 400);
+    for &(t, c, twin) in &run {
+        if t > GAME_FLASH_OFF_MS {
+            assert_eq!(c, twin, "{t} ms: as if it had always been off");
+        }
+    }
+}
+
+#[test]
+fn the_game_flash_covers_the_glow_of_the_key_that_toggled_it() {
+    let (mut r, _) = game_rigs(Mode::Reactive, 1, 160);
+    r.layer = Layer::Fn;
+    r.layer_keys = bit(GAME_LED);
+    r.hints.game = bit(GAME_LED);
+    r.game_mode = false;
+    settle16(&mut r, 80);
+    // Fn + the game key, pressed deep: game mode goes on
+    r.depth[GAME_LED] = 900;
+    r.pressed = bit(GAME_LED);
+    r.game_mode = true;
+    let f = r.frame16();
+    assert!(
+        is_pink(f.0[GAME_LED]),
+        "on: the pink pulse over the glow {:?}",
+        f.0[GAME_LED]
+    );
+}
+
+#[test]
+fn no_flash_at_power_up_with_game_mode_already_on() {
+    let (mut r, _) = game_rigs(Mode::Reactive, 1, 160);
+    let mut seen = Vec::new();
+    for _ in 0..80 {
+        seen.push(r.frame16().0[GAME_LED]);
+    }
+    // the fade in, never a dark pulse once lit
+    let first_lit = seen.iter().position(|c| is_pink(*c)).unwrap();
+    assert!(seen[first_lit..].iter().all(|c| is_pink(*c)), "{seen:?}");
+}
+
+#[test]
+fn game_flash_timings() {
+    assert_eq!(game_flash(true, 0), Some(HINT_GAME));
+    assert_eq!(game_flash(true, 99), Some(HINT_GAME));
+    assert_eq!(game_flash(true, 100), Some(Rgb::BLACK));
+    assert_eq!(game_flash(true, 180), Some(HINT_GAME));
+    assert_eq!(game_flash(true, 280), Some(Rgb::BLACK));
+    assert_eq!(game_flash(true, GAME_FLASH_ON_MS), None);
+    assert_eq!(game_flash(false, 0), Some(Rgb::WHITE));
+    assert_eq!(game_flash(false, GAME_FLASH_OFF_MS), None);
+    const { assert!(GAME_FLASH_ON_MS <= 400 && GAME_FLASH_OFF_MS <= 400) };
+}
+
+#[test]
+fn low_power_and_switched_off_leds_show_no_game_indicator_and_no_flash() {
+    // the low-power profile, unplugged, or a suspended host: the LEDs are off whatever game mode does
+    for usb in [Usb::Unconfigured, Usb::Suspended] {
+        let (mut r, _) = game_rigs(Mode::Solid, 0, 160);
+        r.usb = usb;
+        for n in 0..100 {
+            if n % 10 == 9 {
+                r.game_mode = !r.game_mode;
+            }
+            let (plan, f) = r.frame();
+            assert!(!plan.power && f.all_black(), "{usb:?}");
+        }
+    }
+    // the LEDs switched off (on / off key, `leds off`): nothing either
+    let (mut r, _) = game_rigs(Mode::Solid, 0, 160);
+    r.cfg.enabled = false;
+    for n in 0..100 {
+        if n % 10 == 9 {
+            r.game_mode = !r.game_mode;
+        }
+        let (plan, f) = r.frame();
+        assert!(!plan.power && f.all_black());
+    }
+}
+
+#[test]
+fn the_game_indicator_stays_under_the_cap() {
+    let (mut r, _) = game_rigs(Mode::Solid, 0, LedConfig::MAX_BRIGHTNESS);
+    r.uncapped = false;
+    r.cfg.colors = [Rgb::WHITE; SLOTS];
+    r.depth = [1000; NUM_LEDS];
+    r.pressed = !0;
+    for n in 0..200 {
+        if n % 30 == 29 {
+            r.game_mode = !r.game_mode;
+        }
+        let f = r.frame().1;
+        assert!(power::frame_ma(&f) <= power::MAX_TOTAL_MA);
+        assert!(r.e.last_ma <= power::MAX_TOTAL_MA);
+    }
 }

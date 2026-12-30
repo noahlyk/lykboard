@@ -7,7 +7,9 @@ use crate::keymaps::{Keymap, LAYER_BASE};
 use crate::keytable::NUM_KEYS;
 use crate::keytable::key_index;
 use crate::knob::codes;
-use crate::ledmap::{CAL_KEY, CAPS_KEY, LED_COUNT, LED_POS, RAW_GESTURE_KEY, led_of, peak_by_led};
+use crate::ledmap::{
+    CAL_KEY, CAPS_KEY, GAME_KEY, LED_COUNT, LED_POS, RAW_GESTURE_KEY, led_of, peak_by_led,
+};
 use crate::profile::RAW_SLOT;
 use crate::protocol::Status;
 use crate::protocol_led::{LedStatus, Request, TEST_STOP, apply, flag};
@@ -143,6 +145,8 @@ pub struct KeyboardState {
     pub roles: Roles,
     pub pressed: Mask,
     pub caps: bool,
+    /// Game mode is on (`ProfileService::game_mode`): the key, the host's game window or its flag.
+    pub game: bool,
     pub brain: Brain,
     pub cal: CalState,
     pub usb: Usb,
@@ -225,6 +229,11 @@ const fn inputs<'a>(
             (true, Some(l)) => bit(l),
             _ => 0,
         },
+        game_mode: kb.game,
+        game_keys: match led_of(GAME_KEY) {
+            Some(l) => bit(l),
+            None => 0,
+        },
         cal_keys: match led_of(CAL_KEY) {
             Some(l) => bit(l),
             None => 0,
@@ -283,6 +292,7 @@ impl LedService {
                 },
                 pressed: 0,
                 caps: false,
+                game: false,
                 brain: Brain::NotFitted,
                 cal: CalState::Ok,
                 usb: Usb::Unconfigured,

@@ -379,6 +379,8 @@ fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
         });
         let slot = s.profiles.engine.active_slot() as u8;
         st.slot = slot;
+        // the game mode indicator (R1C1 pink), whichever way game mode came on
+        st.game = s.profiles.game_mode();
         let layers = s.kb.layers();
         let gen_ = s.profiles.keymap_gen();
         // new layers, slot or keymap: their roles are worked out in slices after this one (`roles_slice`)
