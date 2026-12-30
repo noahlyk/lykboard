@@ -397,3 +397,98 @@ fn the_brains_flag_is_read_from_every_frame_and_goes_with_the_brain() {
     }
     assert!(!link.brain_text_entry(now));
 }
+
+/// The owner's board: keymux mirrors the steno keys for its overlay (Plover HID) and crack assist is on. The
+/// window's typed text is still every letter of the typing keymap, home-row mods and the bottom row included.
+#[test]
+fn typed_text_with_the_keys_mirror_and_crack_assist_on() {
+    let mut b = steno();
+    let mut cfg = b.svc.engine.slot(STENO).unwrap().stroke;
+    cfg.crack = [42, 60, 40, 0, 0, 0, 60, 40, 43, 40, 60];
+    b.svc.engine.set_stroke(STENO, cfg, false).unwrap();
+    b.keys.set_keys_mirror(true);
+    b.wait(3);
+    told(&mut b);
+    b.tap(Q);
+    assert!(b.reports.is_empty(), "steno");
+    assert_eq!(strokes(&told(&mut b)), 1);
+    b.keys.set_text_entry(true, false);
+    b.wait(3);
+    b.clear();
+    assert!(b.keys.text_mode());
+    let map = Keymap::default_for_slot(TYPING);
+    for usage in k::A..=k::Z {
+        let i = (0..steno_common::keytable::NUM_KEYS)
+            .find(|&i| matches!(map.layers[0][i], Action::Key(u) | Action::ModTap(u, _) if u == usage))
+            .expect("a key for the letter");
+        b.clear();
+        b.tap(id(i));
+        b.wait(300);
+        assert_eq!(b.reports, [vec![usage], vec![]], "letter {usage:#x}");
+    }
+    assert_eq!(strokes(&told(&mut b)), 0, "no stroke");
+    b.keys.set_text_entry(false, false);
+    b.wait(3);
+    b.clear();
+    b.tap(Q);
+    assert!(b.reports.is_empty(), "steno again");
+    assert_eq!(strokes(&told(&mut b)), 1);
+}
+
+/// The window's text is typed on the typing profile's key settings too: steno's actuation is deep and its rapid
+/// trigger off (a chord's keys must not flutter), which drops the light, fast presses of ordinary typing. A key on its
+/// way up from the stroke that opened the window is not pressed by the change.
+#[test]
+fn typed_text_runs_on_the_typing_profiles_actuation_and_rapid_trigger() {
+    let mut b = steno();
+    let (typing, steno_keys) = {
+        let slot = |n: usize| b.svc.engine.slot(n).unwrap().keys[idx(Q)];
+        (slot(TYPING), slot(STENO))
+    };
+    assert!(typing.actuation + 100 < steno_keys.actuation);
+    let light = typing.actuation + 50;
+    told(&mut b);
+    b.set_depth(Q, light);
+    b.wait(3);
+    b.set(Q, false);
+    b.wait(3);
+    assert!(b.reports.is_empty());
+    assert_eq!(
+        strokes(&told(&mut b)),
+        0,
+        "steno: too light a press for a stroke"
+    );
+    // the window opens while a key is still on its way up from the stroke: it is not pressed by the change
+    b.set_depth(Q, light);
+    b.keys.set_text_entry(true, false);
+    b.wait(5);
+    assert!(b.keys.text_mode());
+    assert!(
+        b.reports.is_empty(),
+        "a key part-way down types nothing when the settings change"
+    );
+    b.set(Q, false);
+    b.wait(3);
+    b.clear();
+    // typed text: the light press types
+    b.set_depth(Q, light);
+    b.wait(3);
+    b.set(Q, false);
+    b.wait(3);
+    assert_eq!(b.reports, [vec![k::Q], vec![]], "typing's actuation");
+    assert!(b.svc.engine.rt_active(idx(Q)), "typing's rapid trigger");
+    assert_eq!(b.slot(), STENO);
+    // steno again: its own settings
+    b.keys.set_text_entry(false, false);
+    b.wait(5);
+    b.clear();
+    assert!(!b.svc.engine.rt_active(idx(Q)));
+    b.set_depth(Q, light);
+    b.wait(3);
+    b.set(Q, false);
+    b.wait(3);
+    assert!(b.reports.is_empty());
+    assert_eq!(strokes(&told(&mut b)), 0);
+    b.tap(Q);
+    assert_eq!(strokes(&told(&mut b)), 1, "a full press is a stroke again");
+}

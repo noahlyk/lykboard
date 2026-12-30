@@ -387,7 +387,8 @@ stroke bits 0. Capture ends with `[1] = 0`, a hello without the bit, or keymux g
 
 With `[1] = 2` (both sides have `TEXT_ENTRY`; refused with `BAD_ARGUMENT` otherwise) the window takes typed text: the
 lookup's query, the add window's translation (its outline is struck: `[1] = 1` then). Once every key is up the
-board's steno keys go through the typing profile's keymap instead of making strokes (`ScanKeys` `Mode::Text`,
+board's steno keys go through the typing profile's keymap, on the typing profile's key settings (actuation, release
+point, rapid trigger: `Engine::set_text_keys`), instead of making strokes (`ScanKeys` `Mode::Text`,
 `ProfileService::set_text_keys`; the profile stays steno), keymux reads them from the board's keyboard nodes it grabbed,
 and the brain's record of hand typing does not follow them (they never reach the screen). The board's Esc is the
 `0x8E` with bits 0, as above, and steno again at once (until keymux asks anew). keymux sends `[1] = 2` again every

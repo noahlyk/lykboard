@@ -677,9 +677,12 @@ on the board; the default, **auto**, goes by the OS it detects from USB enumerat
 
 `{:add_translation}` and `{:lookup}` work with and without the PC. **While their window takes a word or a translation
 the board types QWERTY**: the steno keys go through the typing profile's keymap (letters, Shift, Backspace, Enter, its
-layers and home-row mods) and make no strokes. The profile stays steno (its LEDs, its 90 % actuation), and the keys are
-steno again, where steno was (no word, capital or join forgotten), as soon as the window is done. The switch waits for
-every key to be up, both ways. Esc on the board always ends it at once and closes the window.
+layers and home-row mods) on the typing profile's key settings (its actuation, release point and rapid trigger, not
+steno's deep actuation with rapid trigger off: a light, fast press types as it does in the typing profile) and make
+no strokes. The profile stays steno (its LEDs, its stroke settings), and the keys are steno again, where steno was (no
+word, capital or join forgotten), as soon as the window is done. The switch waits for every key to be up, both ways (a
+key still part-way down keeps its steno thresholds until it is up, so the switch itself types nothing). Esc on the
+board always ends it at once and closes the window.
 
 - **With keymux** its lookup window opens, as from keymux's own steno layer; type the word, Up / Down / Tab move in the
   rows, Enter or Esc closes it, and so does a switch to another window. The add window: stroke the outline (steno),

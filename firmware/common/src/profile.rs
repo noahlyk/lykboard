@@ -51,6 +51,8 @@ pub const SLOT_NAMES: [&str; NUM_SLOTS] = ["gaming", "typing", "steno", "raw"];
 pub const GAMING_SLOT: usize = 0;
 /// The raw profile's slot.
 pub const RAW_SLOT: usize = 3;
+/// The typing slot: its keymap and key settings also run in the steno slot while a window takes typed text.
+pub const TYPING_SLOT: usize = 1;
 /// The steno slot (rapid trigger stays off there in `auto` mode).
 pub const STENO_SLOT: usize = 2;
 /// Slot the board boots into when nothing valid is stored.

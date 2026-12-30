@@ -71,7 +71,7 @@ pub struct ProfileService<K = [Keymap; NUM_SLOTS]> {
     /// The game mode (keymux's): "base" is the gaming slot while it is on.
     game: bool,
     /// A lookup or add window takes typed text while steno runs (`set_text_keys`): the steno slot's keys go through
-    /// the typing slot's keymap meanwhile.
+    /// the typing slot's keymap, on the typing slot's key settings, meanwhile.
     text_keys: bool,
     /// The layer a profile key asked for, until its switch has happened.
     layer: Option<u8>,
@@ -268,13 +268,16 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
     }
 
     /// A lookup or add window takes typed text (`steno_hands::scankeys`, `Mode::Text`): the steno profile's keys
-    /// type as in the typing profile (its keymap: letters, Shift, Enter, its layers and home-row mods) until it is
-    /// over. Only the keymap changes, not the profile: its key settings, LEDs and the host's view stay steno's. The
-    /// caller switches it only with every key up (the steno mode switch); the `Keyboard` starts on the base layer.
+    /// type as in the typing profile until it is over: its keymap (letters, Shift, Enter, its layers and home-row
+    /// mods) and its key settings (actuation, release point, rapid trigger, dead zones: `Engine::set_text_keys`;
+    /// steno's deep actuation with rapid trigger off drops the light, fast presses of ordinary typing). The profile
+    /// does not change: its LEDs, stroke settings and the host's view stay steno's. The caller switches it only with
+    /// every key up (the steno mode switch); the `Keyboard` starts on the base layer.
     pub const fn set_text_keys(&mut self, on: bool) {
         if on != self.text_keys {
             self.text_keys = on;
             self.keymap_gen = self.keymap_gen.wrapping_add(1);
+            self.engine.set_text_keys(on);
         }
     }
 

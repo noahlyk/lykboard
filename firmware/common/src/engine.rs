@@ -45,6 +45,7 @@ use crate::keytable::NUM_KEYS;
 use crate::noisefloor::NoiseFloor;
 use crate::profile::{
     GAMING_SLOT, KeyParams, NUM_SLOTS, Profile, ProfileError, ProfileSet, RtMode, STENO_SLOT,
+    TYPING_SLOT,
 };
 use crate::rt::{KeyState, RtConfig, Scaler};
 use crate::socd::{MAX_SOCD_PAIRS, PairState, SocdPair};
@@ -82,6 +83,11 @@ pub struct Engine {
     dirty: bool,
     /// The host asked to forget the learned stroke envelope (`take_stroke_reset`).
     stroke_reset: bool,
+    /// A window takes typed text (`set_text_keys`): in the steno slot the keys run on the typing slot's parameters.
+    text_keys: bool,
+    /// `text_keys` changed since the running configuration was compiled: a key not at rest keeps what it has until
+    /// it is up (`compile`).
+    text_changed: bool,
     // Running configuration, precomputed by `compile`.
     cfg: [RtConfig; NUM_KEYS],
     scaler: [Scaler; NUM_KEYS],
@@ -151,6 +157,8 @@ impl Engine {
             pending_slot: None,
             dirty: false,
             stroke_reset: false,
+            text_keys: false,
+            text_changed: false,
             cfg: [typing; NUM_KEYS],
             scaler: [Scaler::new(&typing); NUM_KEYS],
             rt_allow: [true; NUM_KEYS],
@@ -507,7 +515,7 @@ impl Engine {
     }
 
     const fn touched(&mut self, n: usize) {
-        if n == self.active {
+        if n == self.active || n == self.keys_slot() {
             self.dirty = true;
         }
     }
@@ -515,11 +523,45 @@ impl Engine {
     /// Whether rapid trigger runs on key `i` now: its mode in the active slot (`auto`: its binding wants it, and the
     /// slot is not steno).
     const fn rt_wanted(&self, i: usize) -> bool {
-        let k = &self.slots[self.active].keys[i];
+        let slot = self.keys_slot();
+        let k = &self.slots[slot].keys[i];
         match k.mode() {
             RtMode::Off => false,
             RtMode::On => true,
-            RtMode::Auto => self.rt_allow[i] && self.active != STENO_SLOT,
+            RtMode::Auto => self.rt_allow[i] && slot != STENO_SLOT,
+        }
+    }
+
+    /// The slot whose per-key parameters run: the active one, or the typing slot's in the steno slot while a window
+    /// takes typed text ([`Self::set_text_keys`]).
+    const fn keys_slot(&self) -> usize {
+        if self.text_keys && self.active == STENO_SLOT {
+            TYPING_SLOT
+        } else {
+            self.active
+        }
+    }
+
+    /// A lookup or add window takes typed text (or no longer does): in the steno slot every key runs on the typing
+    /// slot's parameters meanwhile (actuation, release point, rapid trigger, dead zones), so what is typed into the
+    /// window is typed as in the typing profile, not at steno's deep actuation with rapid trigger off. Takes effect
+    /// at the start of the next scan; a key that is not at rest then keeps the thresholds it has until it is up (held
+    /// over), so the change itself never presses or releases a key. Everything else of the slot (SOCD, WASD, binds,
+    /// stroke settings) stays the steno slot's.
+    pub const fn set_text_keys(&mut self, on: bool) {
+        if on != self.text_keys {
+            self.text_keys = on;
+            if self.active_or_pending() == STENO_SLOT {
+                self.text_changed = true;
+                self.dirty = true;
+            }
+        }
+    }
+
+    const fn active_or_pending(&self) -> usize {
+        match self.pending_slot {
+            Some(n) => n,
+            None => self.active,
         }
     }
 
@@ -564,7 +606,7 @@ impl Engine {
     /// Key `i`'s configuration in the active slot as things are now: its parameters, the noise floor, its rapid
     /// trigger mode.
     fn key_cfg(&self, i: usize) -> RtConfig {
-        let k = self.slots[self.active].keys[i].to_rt();
+        let k = self.slots[self.keys_slot()].keys[i].to_rt();
         let mut c = self.noise.as_ref().map_or(k, |floor| floor.apply(i, k));
         c.rapid_trigger = self.rt_wanted(i);
         c
@@ -614,8 +656,16 @@ impl Engine {
         for i in 0..NUM_KEYS {
             let new = self.key_cfg(i);
             let changed = new != self.cfg[i];
-            // A key that is down when the slot changes stays on what it went down with, until it is up
-            if reseed.is_some() && changed && !self.rt[i].idle() && (switched || self.held_over[i])
+            // A key that is down when the slot changes stays on what it went down with, until it is up; so does a key
+            // not at rest when the typed-text parameters come or go (`set_text_keys`: typing's shallower actuation
+            // must not press a key that is on its way up from a stroke)
+            let resting = !self.text_changed
+                || reseed.is_none_or(|(depths, _)| {
+                    self.rt[i].idle() && Scaler::new(&new).apply(depths[i]) <= new.reset_point()
+                });
+            if reseed.is_some()
+                && changed
+                && (!resting || !self.rt[i].idle() && (switched || self.held_over[i]))
             {
                 self.held_over[i] = true;
                 self.any_held_over = true;
@@ -919,5 +969,6 @@ impl Engine {
         };
         self.dirty = false;
         self.compile(Some((depths, switched)));
+        self.text_changed = false;
     }
 }

@@ -988,3 +988,59 @@ fn the_esc_key_in_steno_is_keymuxs_escape() {
         "undo goes on: the history is kept"
     );
 }
+
+/// The owner's lookup strokes (PHRUP opens, PHR*UP toggles and PHRUPD closes, the last two sent when their first key
+/// that is not exempt comes up), struck as fingers strike them: keys down in any order, let go in every order, close
+/// together or far apart, the rest held on for a while. keymux gets each stroke's command once: a toggle sent twice
+/// would open its window and close it again.
+#[test]
+fn the_lookup_strokes_reach_keymux_once_however_the_keys_come_up() {
+    const LOOKUPS: &str = r#"{"KAT": "cat",
+        "PHRUP": "{:transparent}{:lookup:open}",
+        "PHR*UP": "{:firstup:except=PHRO*}{:transparent}{:lookup:toggle}",
+        "PHRUPD": "{:firstup:except=PHRO*}{:transparent}{:lookup:close}"}"#;
+    let mut rng = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move |n: u64| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng % n
+    };
+    for (stroke, command) in [
+        ("PHRUP", "overlay_control:lookup:open"),
+        ("PHR*UP", "overlay_control:lookup:toggle"),
+        ("PHRUPD", "overlay_control:lookup:close"),
+    ] {
+        for round in 0..120 {
+            let mut b = Board::with_dict(LOOKUPS);
+            b.keymux();
+            let mut keys = Board::keys_of(stroke);
+            // down in a shuffled order, 0 to 12 ms apart
+            for i in (1..keys.len()).rev() {
+                keys.swap(i, next(i as u64 + 1) as usize);
+            }
+            for &key in &keys {
+                b.held[key] = true;
+                b.wait(next(13) as u32);
+            }
+            b.wait(20 + next(60) as u32);
+            // up in another order: together, a few ms apart, or the rest held on (up to 700 ms)
+            for i in (1..keys.len()).rev() {
+                keys.swap(i, next(i as u64 + 1) as usize);
+            }
+            let gaps = match round % 4 {
+                0 => 1,
+                1 => 6,
+                2 => 40,
+                _ => 700,
+            };
+            for &key in &keys {
+                b.held[key] = false;
+                b.wait(next(gaps) as u32);
+            }
+            b.wait(400);
+            assert_eq!(b.commands(), [command], "{stroke} round {round}");
+            assert_eq!(b.screen, "", "{stroke} round {round}: nothing typed");
+        }
+    }
+}
