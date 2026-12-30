@@ -50,6 +50,7 @@ mod brain;
 mod config;
 mod crackfit;
 mod dictsync;
+mod gametune;
 mod kc;
 mod keymaps;
 mod knobs;
@@ -119,6 +120,7 @@ commands:
                a switch was fitted: those keys go back to learning (from their reading now), stored
   bootloader   reboot the board into its DFU bootloader
   profile ...  live sensitivity profiles, socd ...  SOCD pairs, wasd ...  analog WASD, bind ...  depth binds (below)
+  gametune ... the gaming keys on the least travel their own noise allows: dry run, on, off, save (below)
   keymap ...   keymaps, layer ...  layer priorities, modtap ...  mod-tap settings, mode ...  key modes,
   taps         tap statistics, heartbeat  host heartbeat and switch state (below)
   brain ...    the brain (rev B): status, flash, recover, bootlog; dict push, lexicon push, unicode (below)
@@ -253,7 +255,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             _ => {}
         }
     }
-    if let Some(group @ ("profile" | "socd" | "wasd" | "bind" | "stroke")) =
+    if let Some(group @ ("profile" | "socd" | "wasd" | "bind" | "stroke" | "gametune")) =
         args.first().map(String::as_str)
     {
         return Ok(Command::Profiles {
@@ -2264,11 +2266,12 @@ fn calibrate(b: &Board) -> Result<(), String> {
 fn run(cmd_: Command) -> Result<(), String> {
     if cmd_ == Command::Help {
         println!(
-            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
+            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
             typetest::USAGE,
             radio::USAGE,
             profiles::USAGE,
             stroke::USAGE,
+            gametune::USAGE,
             keymaps::USAGE,
             brain::USAGE,
             dictsync::USAGE,

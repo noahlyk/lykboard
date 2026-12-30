@@ -40,7 +40,7 @@ pub trait Link {
 }
 
 /// Whether rapid trigger runs on a key, and why: (active, mode name, reason).
-fn rt_status(
+pub fn rt_status(
     slot: u8,
     key: usize,
     k: &KeyParams,
@@ -212,6 +212,7 @@ pub enum BindCmd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
     Stroke(crate::stroke::StrokeCmd),
+    Tune(crate::gametune::TuneCmd),
     Profile(ProfileCmd),
     Socd(SocdCmd),
     Wasd(WasdCmd),
@@ -369,6 +370,7 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
     };
     match (group, words.as_slice()) {
         ("stroke", w) => crate::stroke::parse(w, &flags).map(Cmd::Stroke),
+        ("gametune", w) => crate::gametune::parse(w, &flags).map(Cmd::Tune),
         ("profile", ["list"]) => no_flags("profile list").map(|()| Cmd::Profile(ProfileCmd::List)),
         ("profile", ["get", s]) => no_flags("profile get").and_then(|()| {
             Ok(Cmd::Profile(ProfileCmd::Get {
@@ -666,7 +668,7 @@ pub fn json_str(s: &str) -> String {
     o
 }
 
-fn key_label(i: usize) -> String {
+pub fn key_label(i: usize) -> String {
     format!("{} ({})", KEY_IDS[i], legend(BASE[i]))
 }
 
@@ -965,6 +967,7 @@ pub fn run(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
         }
         Cmd::Wasd(_) | Cmd::Bind(_) => run_extras(link, cmd, json),
         Cmd::Stroke(c) => crate::stroke::run(link, c, json),
+        Cmd::Tune(c) => crate::gametune::run(link, c, json),
     }
 }
 
@@ -1244,7 +1247,7 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
                 format!("slot {slot} bind {index} cleared (RAM only)\n")
             })
         }
-        Cmd::Profile(_) | Cmd::Socd(_) | Cmd::Stroke(_) => {
+        Cmd::Profile(_) | Cmd::Socd(_) | Cmd::Stroke(_) | Cmd::Tune(_) => {
             unreachable!("run_extras gets only wasd and bind commands")
         }
     }
