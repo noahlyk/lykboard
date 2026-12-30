@@ -261,6 +261,13 @@ impl ScanKeys {
         }
     }
 
+    /// Outside the steno profile the filter hands every key on that is not muted: steno is off for good (`Mode`
+    /// switches only with every key up, so steno may still run after its profile was left) and no machine-mode keys
+    /// are being held back. One of the conditions of a key edge's report first (`steno_common::early`).
+    pub fn passes_keys(&self) -> bool {
+        self.mode.mode() == Mode::Plain && !self.machine
+    }
+
     pub const fn calm(&self) -> bool {
         !self.touched && !self.settling && self.capture.timers_idle() && self.plover_out.is_none()
     }

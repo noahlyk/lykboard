@@ -317,6 +317,11 @@ impl Typer {
             && self.pause == 0
     }
 
+    /// [`Self::poll_paced`] has nothing to give and nothing to wait for: the keyboard report is the keys' own.
+    pub fn rests(&self) -> bool {
+        !self.unconfirmed && !self.running && self.idle()
+    }
+
     pub const fn queued(&self) -> usize {
         self.len
     }

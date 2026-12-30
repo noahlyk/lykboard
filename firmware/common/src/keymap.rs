@@ -947,6 +947,17 @@ impl Keyboard {
             && self.out.knob_pressed == KnobInput::IDLE
     }
 
+    /// Nothing but keyboard usages came of the presses and releases so far: no event for the board, no WASD toggle,
+    /// no mouse or knob key down. With it `reports` is all that the scan's later stages make of them
+    /// (`early`).
+    pub fn only_keys(&self) -> bool {
+        self.out.events.is_empty()
+            && !self.out.toggle
+            && self.out.mouse_held == 0
+            && self.out.knob_held == 0
+            && self.out.knob_pressed == KnobInput::IDLE
+    }
+
     /// Something is still to be shown (taps, ordered events): reports may change without a key edge.
     pub const fn busy(&self) -> bool {
         self.out.queue.busy()

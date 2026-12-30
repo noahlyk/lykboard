@@ -328,6 +328,7 @@ fn main() {
             && keys_engine.calm();
         gate.ran(
             calm,
+            calm,
             probe,
             Kept {
                 any_down: s.any_down,

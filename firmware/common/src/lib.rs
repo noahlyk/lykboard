@@ -41,6 +41,7 @@ pub mod debug;
 pub mod dfu;
 pub mod diag;
 pub mod dry;
+pub mod early;
 pub mod engine;
 pub mod extras;
 pub mod filter;

@@ -53,6 +53,8 @@ pub struct Kept {
 pub struct Rest {
     /// The probe and results of the last full pass, if it was calm and no full pass is owed since.
     calm: Option<(Probe, Kept)>,
+    /// The probe of the last full pass, if nothing but its keys kept it from being calm (`ran`).
+    quiet: Option<Probe>,
     /// Passes rested and passes run in full since power-up (wrapping), for `diag`.
     pub rested: u32,
     pub full: u32,
@@ -62,6 +64,7 @@ impl Rest {
     pub const fn new() -> Self {
         Self {
             calm: None,
+            quiet: None,
             rested: 0,
             full: 0,
         }
@@ -70,6 +73,7 @@ impl Rest {
     /// The next pass runs in full whatever it finds (a failed scan, a reset of the keys, the bench switch).
     pub const fn clear(&mut self) {
         self.calm = None;
+        self.quiet = None;
     }
 
     /// This pass may rest: the last one was calm (or rested) and `probe` is that pass's. `moved`: the engine moved
@@ -89,8 +93,18 @@ impl Rest {
         }
     }
 
+    /// The last pass in full was quiet (or calm, or the passes since rested) and `probe` is that pass's: whatever
+    /// makes this pass run in full is of this pass's keys alone. A key edge's report may then go first
+    /// (`crate::early`).
+    pub fn quiet_at(&self, probe: &Probe) -> bool {
+        self.quiet == Some(*probe)
+    }
+
     /// A full pass has run with `probe`: `calm` as in the module comment, `kept` its results for rest passes.
-    pub const fn ran(&mut self, calm: bool, probe: Probe, kept: Kept) {
+    /// `quiet`: calm but for the keys the engine moved on it and the report they made (every stage still says that
+    /// it would do nothing on the same keys at any later time); a calm pass is quiet.
+    pub const fn ran(&mut self, calm: bool, quiet: bool, probe: Probe, kept: Kept) {
         self.calm = if calm { Some((probe, kept)) } else { None };
+        self.quiet = if calm || quiet { Some(probe) } else { None };
     }
 }

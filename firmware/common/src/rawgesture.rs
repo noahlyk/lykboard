@@ -23,6 +23,8 @@ const FN: usize = match key_index(FN_ID) {
     Some(k) => k,
     None => panic!("no Fn key in pcb/layout.json"),
 };
+/// The Fn key's index.
+pub const FN_KEY: usize = FN;
 const SPACE: usize = match key_index(SPACE_ID) {
     Some(k) => k,
     None => panic!("no Space key in pcb/layout.json"),
