@@ -167,7 +167,7 @@ Keys not listed do what they do without Fn. A key keeps the action it had when i
 | [ ] | Zoom out, in |
 | A S D F | Super, Alt, Ctrl, Shift (plain modifiers) |
 | ; | right Super |
-| G | analog WASD on / off for the active profile (G gold while it is on, dim white while off) |
+| G | analog WASD on / off for the active profile (G gold while it is on, purple in Rocket League mode, dim white while off); in Rocket League mode it leaves it |
 | H J K L | Left, Down, Up, Right |
 | \ | Lock screen |
 | Z X C V | Mail, Files, Calculator, Task manager |
@@ -324,8 +324,9 @@ each key goes:
 | map | W | A | S | D | for |
 |---|---|---|---|---|---|
 | `stick` (default) | left stick up | left stick left | left stick down | left stick right | games that walk with the left stick |
-| `racing` | right trigger (throttle) | left stick left | left trigger (brake / reverse) | left stick right | driving games, **Rocket League** |
-| your own | `--map W=RT,S=LT,A=LX-,D=LX+`: each key its own stick direction (`LY-` `LX-` `LY+` `LX+`), `RT`, `LT` or `none`; keys not listed stay on the stick | | | | |
+| `racing` | right trigger (throttle) | left stick left | left trigger (brake / reverse) | left stick right | driving games, Rocket League on the pad alone |
+| `rocket` | types `w` | left stick left | types `s` | left stick right | **Rocket League mode** (below): W/S drive as keys, A/D steer analog |
+| your own | `--map W=RT,S=LT,A=LX-,D=LX+`: each key its own stick direction (`LY-` `LX-` `LY+` `LX+`), `RT`, `LT` or `none` (not on the pad: the key types as usual); keys not listed stay on the stick | | | | |
 
 ```
 calib wasd set gaming analog --map racing && calib profile save gaming
@@ -337,16 +338,45 @@ calib wasd get gaming            # mode, keys, map: "map racing (W=RT A=LX- S=LT
 - **To make it stick**, save that profile: `calib profile save gaming` (or `calib wasd set gaming analog && calib
   profile save gaming` without switching to it).
 - **How you see it:**
-  - on: W A S D steady gold (`ffc800`) in every look, also held Fn and in the depth view at rest; off: nothing extra.
-  - held Fn: G bright gold when on, dim white when off.
+  - on: the keys on the pad steady gold (`ffc800`; all four with `stick` and `racing`) in every look, also held Fn
+    and in the depth view at rest; off (WASD digital): nothing extra. Rocket League mode: A and D purple instead.
+  - held Fn: G bright gold when on (purple in Rocket League mode), dim white when off.
   - toggled: the four keys pulse gold twice (on) or flash white once (off), under 0.4 s.
   - `calib heartbeat` says `analog WASD on` / `off` for the active profile (`"analog_wasd"` with `--json`);
     `calib wasd get <profile>` for any profile; the WebHID page's settings list it for the active profile.
 - The LEDs off, the low-power profile or an unconfigured USB show nothing, as for every indicator.
 
-**Rocket League:** use `racing`. On a controller the game drives with the triggers (RT throttle, LT brake and
-reverse); the left stick's up and down only pitch the car in the air. With `stick`, A and D steer but W and S do
-nothing on the ground. `racing` leaves the stick's up/down empty (no air pitch from W/S). Linux: Steam and Proton see
+### Rocket League mode
+
+Rocket League reads the keyboard and a controller at the same time, so the board can drive with W and S as plain keys
+(the game's keyboard throttle and reverse) and steer analog with A and D on the gamepad stick (how deep a key is
+pressed is how hard you steer). That is the map `rocket` in analog mode.
+
+- **On:** hold **Fn** and strike the steno chord **ROBGT** (`R-` `O-` `-B` `-G` `-T`: **F**, the **inner left thumb
+  key** (Enter), **K**, **L**, **P**), all five down together. Only the active profile changes, in RAM, like Fn+G.
+  - The rule: all five go down while Fn is held, starting with none of them down, and are all down together before any
+    is let go; the last within 80 ms of the first.
+  - Their Fn-layer keys (Shift on F, Enter, Up, Right, Insert) do not fire when the chord is struck: while the chord
+    may still come they are held back. Anything else lets them go at once, in the order pressed: another key, a
+    chord key let go (a quick tap is replayed as a tap), Fn let go, or 80 ms without the fifth. So Fn+K alone (Up)
+    starts 80 ms late; Fn+F held as Shift and then an arrow or any other key goes at once. Without Fn nothing changes.
+  - Wireless: the inner thumb key with Fn is also the radio's Bluetooth key; the chord's press does not switch to
+    Bluetooth.
+- **Off:** **any Fn+G** leaves Rocket League mode for plain digital WASD and puts back the map the profile had before
+  (`stick` if it was saved in rocket mode); the next Fn+G is analog with that map, as always.
+- **Keep it:** `calib profile save gaming` (or set it without the chord: `calib wasd set gaming rocket`).
+- **The LEDs:** A and D steady **purple** (`7800ff`), W and S not lit by it; held Fn, G is purple. On: A and D pulse
+  purple twice; off: one white flash. With the plain gamepad all four keys are gold, with WASD digital (game mode
+  without the pad) none of them are lit by it.
+- `calib wasd get gaming` says `WASD rocket (Rocket League: A D steer on the stick, W S type)`, `calib heartbeat`
+  says `analog WASD rocket` (`"wasd_mode":"rocket"` with `--json`), the WebHID page says ROCKET LEAGUE.
+
+In the game, keep the keyboard bindings for throttle and reverse on W and S and steer with the controller's left
+stick (Steam Input as below if the game does not see the pad).
+
+**Rocket League on the pad alone:** use `racing`. On a controller the game drives with the triggers (RT throttle, LT
+brake and reverse); the left stick's up and down only pitch the car in the air. With `stick`, A and D steer but W and
+S do nothing on the ground. `racing` leaves the stick's up/down empty (no air pitch from W/S). Linux: Steam and Proton see
 the board as a gamepad with the triggers in place (SDL maps it by itself); Windows: Steam Input with "Generic Gamepad
 Configuration Support" on, then map the pad once in Steam's controller setup (Rocket League does not read a plain
 DirectInput pad itself).
@@ -363,7 +393,7 @@ DirectInput pad itself).
   right trigger.
 - Nothing moves at all: the slot is digital (`calib wasd get <slot>`, Fn+G) or another slot is active.
 
-The keys keep rapid trigger and SOCD for typing; in analog mode they send no keyboard output, so neither changes the
+The keys keep rapid trigger and SOCD for typing; in analog mode the keys on the pad send no keyboard output, so neither changes the
 pad (W and S both held is throttle and brake at once: the game decides). The BIOS / boot keyboard path is unchanged.
 
 ## Steno

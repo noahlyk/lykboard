@@ -277,8 +277,9 @@ and the **depth stream** (interface 5, below); interfaces 0 to 3 are unchanged. 
   this mode (the SOCD pairs of the slot are not used for the stick).
 - Which four keys: `SetExtras` (default: the QWERTY W A S D). Any four different keys work, e.g. the arrows.
 - Where they go (analog): the slot's **WASD map** (`extras::WasdMap`), 2 bits a key (W bits 0-1, A 2-3, S 4-5, D 6-7):
-  0 its own stick direction, 1 right trigger, 2 left trigger, 3 nothing. Presets `stick` (0x00) and `racing` (0x21:
-  W right trigger, S left trigger, A/D the stick's X). Two keys on one trigger give the deeper; a trigger is the depth on
+  0 its own stick direction, 1 right trigger, 2 left trigger, 3 not on the pad (the key types as a normal key). Presets
+  `stick` (0x00), `racing` (0x21: W right trigger, S left trigger, A/D the stick's X) and `rocket` (0x33: A/D the
+  stick's X, W/S type; analog + `rocket` is Rocket League mode, Fn + ROBGT, `steno_common::rocket`). Two keys on one trigger give the deeper; a trigger is the depth on
   the same line as the stick (`gamepad::trigger`). Wire: `SetExtras` byte 9, the `GetExtras` answer's byte 11 (0 from
   a tool or a board before the map: `stick`). Page: byte 7 of the slot's extras (reserved and 0 before, so no page
   version change; a firmware from before the map refuses a page with a non-`stick` map and boots the defaults).
