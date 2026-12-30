@@ -560,6 +560,11 @@ sample only when its task got the CPU in time, so each of those cost samples.
   and everything after it run once, on the newest. Before, those periods had no sample at all; the engine and the
   stages see the same cadence as before, the filter and the learner see every sample. Nothing is dropped unless the
   task is more than 30 scans behind (counted). The pass uses the clock as read when it runs, as before.
+- **A wait after every pass** (2026-12-30, `Reader::must_wait`, `sampler::next_word`). The task gives the executor up
+  after every pass and is woken by the timer's next word (at most a period away), whatever is in the ring. Without
+  it (as first flashed) a pass with a key edge, 182 us, always found a scan waiting and went on: the USB task did
+  not run until the passes rested again, and the keyboard reports in between were replaced unsent, so a mod-tap's
+  tap typed nothing. `hands/tests/rest.rs` `timed` holds the loop and the timer side by side at the host's end.
 - **What "missed" means now:** a scan period in which the timer took no scan, counted in the interrupt from the cycle
   counter between two scan starts. Only code that masks interrupts for a period can cause one (a flash erase stalls
   the whole chip, as before). The USB driver's endpoint-0 stop, which masked everything for up to 2 ms, now masks
