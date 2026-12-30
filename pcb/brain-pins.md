@@ -12,8 +12,8 @@ Espressif ESP32-S3 Hardware Design Guidelines (schematic checklist), Winbond W25
 | SPI clock | 78 PC10 | SPI3_SCK, AF6 | `BRAIN_SCK` | 17 GPIO12 | FSPICLK | 3 |
 | SPI MISO | 79 PC11 | SPI3_MISO, AF6 | `BRAIN_MISO` | 18 GPIO13 | FSPIQ | 2 |
 | SPI MOSI | 80 PC12 | SPI3_MOSI, AF6 | `BRAIN_MOSI` | 16 GPIO11 | FSPID | 4 |
-| Brain → F723 data ready | 59 PD12 | input, EXTI12 (vector `EXTI15_10`) | `BRAIN_IRQ` | 14 GPIO9 | output | 6 |
-| F723 → brain | 60 PD13 | output | `HOST_IRQ` | 19 GPIO14 | input | 1 |
+| Brain → F723 data ready, and slave armed (the grant) | 59 PD12 | input, EXTI12 (vector `EXTI15_10`) | `BRAIN_IRQ` | 14 GPIO9 | output | 6 |
+| F723 → brain: asks to send a frame, low until it is clocked | 60 PD13 | output | `HOST_IRQ` | 19 GPIO14 | input | 1 |
 | Brain enable | 61 PD14 | output, push-pull (high = run) | `BRAIN_EN` | 4 CHIP_PU | R400 100 k to GND | 8 |
 | Brain boot strap | 62 PD15 | output, open-drain (firmware; R402 pulls up) | `BRAIN_BOOT` | 5 GPIO0 | R402 10 k to +3V3B | 7 |
 | F723 TX → brain RX | 86 PD5 | USART2_TX, AF7 | `BRAIN_RXD` | 50 U0RXD (GPIO44) | UART0 (ROM loader) | 9 |
