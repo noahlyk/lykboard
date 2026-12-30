@@ -19,6 +19,7 @@ use crate::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileError, field};
 use crate::protocol_keymap::cmd as km;
 use crate::protocol_knob::cmd as knob;
 use crate::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
+use crate::stick::StickSocd;
 use crate::strokecfg::{DepthStrokeCfg, PARAMS_LEN};
 
 pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
@@ -337,13 +338,15 @@ pub enum Request {
         slot: u8,
     },
     /// Set them. RAM only. The mode takes effect at the start of the next scan, with every WASD output released
-    /// first. `map` is byte 9 (a request from before the map has none and sets `stick`).
+    /// first. `map` is byte 9 (a request from before the map has none and sets `stick`). `stick` is byte 10: 0
+    /// keeps the slot's stick SOCD (a request from before it), 1 + `StickSocd` sets it.
     SetExtras {
         slot: u8,
         mode: WasdMode,
         wasd: WasdKeys,
         tap_hold: u16,
         map: WasdMap,
+        stick: Option<StickSocd>,
     },
     /// Depth bind `index` of a slot.
     GetBind {
@@ -516,12 +519,14 @@ impl Request {
                 wasd,
                 tap_hold,
                 map,
+                stick,
             } => {
                 b[1] = slot;
                 b[2] = mode as u8;
                 b[3..7].copy_from_slice(&wasd);
                 put16(&mut b, 7, tap_hold);
                 b[9] = map.0;
+                b[10] = stick.map_or(0, |s| s as u8 + 1);
                 cmd::SET_EXTRAS
             }
             Self::GetBind { slot, index } => {
@@ -738,6 +743,10 @@ impl Request {
                     wasd,
                     tap_hold,
                     map: WasdMap(b.get(9).copied().unwrap_or(0)),
+                    stick: match b.get(10).copied().unwrap_or(0) {
+                        0 => None,
+                        v => Some(StickSocd::from_u8(v - 1).ok_or(Status::BadArgument)?),
+                    },
                 }
             }
             cmd::GET_BIND => Self::GetBind {
@@ -1062,13 +1071,15 @@ pub enum Response {
         pair: u8,
         cfg: SocdPair,
     },
-    /// `map` is byte 11 (after the bind count); a board from before the map answers 0 there: `stick`.
+    /// `map` is byte 11 (after the bind count); a board from before the map answers 0 there: `stick`. `stick` is
+    /// byte 12, 1 + `StickSocd`; a board from before stick SOCD answers 0 there (`None`: its stick is `classic`).
     Extras {
         slot: u8,
         mode: WasdMode,
         wasd: WasdKeys,
         tap_hold: u16,
         map: WasdMap,
+        stick: Option<StickSocd>,
     },
     Bind {
         slot: u8,
@@ -1288,6 +1299,7 @@ impl Response {
                 wasd,
                 tap_hold,
                 map,
+                stick,
             } => {
                 b[0] = cmd::GET_EXTRAS;
                 b[1] = Status::Ok as u8;
@@ -1297,6 +1309,7 @@ impl Response {
                 put16(&mut b, 8, *tap_hold);
                 b[10] = MAX_BINDS as u8;
                 b[11] = map.0;
+                b[12] = stick.map_or(0, |s| s as u8 + 1);
             }
             Self::Bind { slot, index, bind } => {
                 b[0] = cmd::GET_BIND;
@@ -1676,6 +1689,11 @@ impl Response {
                 wasd: [b[4], b[5], b[6], b[7]],
                 tap_hold: get16(b, 8),
                 map: WasdMap(b.get(11).copied().unwrap_or(0)),
+                // 0: a board from before stick SOCD (or a value this host does not know)
+                stick: b
+                    .get(12)
+                    .copied()
+                    .and_then(|v| StickSocd::from_u8(v.checked_sub(1)?)),
             },
             cmd::GET_BIND => Self::Bind {
                 slot: b[2],

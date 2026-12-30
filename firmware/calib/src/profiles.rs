@@ -21,6 +21,7 @@ use steno_common::protocol::{
 use steno_common::rtauto;
 use steno_common::settings::{TRAVEL_FULL, TRAVEL_MM100, travel_mm100};
 use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
+use steno_common::stick::{AxisRule, StickSocd};
 
 /// A connection that answers one request with one response.
 pub trait Link {
@@ -185,6 +186,8 @@ pub enum WasdCmd {
         keys: Option<[u8; 4]>,
         map: Option<WasdMap>,
         tap_scans: Option<u16>,
+        /// The stick SOCD (`--socd`); `None` keeps the slot's.
+        socd: Option<StickSocd>,
     },
     /// Flip the mode of the active slot.
     Toggle,
@@ -231,11 +234,18 @@ profile / socd commands (travel values are thousandths of the calibrated travel,
   wasd get <slot>                   analog WASD mode (digital, analog or rocket), the four keys, where they go (map)
                                     and the tap length of a slot
   wasd set <slot> <digital|analog|rocket> [--keys W,A,S,D as four key ids] [--map M] [--tap-scans N]
+                                    [--socd auto|last|first|neutral|depth|classic]
                                     M: stick (W A S D on the left stick), racing (W right trigger, S left trigger,
                                     A D the stick's X: driving games), rocket (A D the stick's X, W S type: Rocket
                                     League mode, what `rocket` sets and Fn + ROBGT turns on) or a list
                                     W=RT,S=LT,A=LX-,D=LX+ (each key: its own stick direction, RT, LT or none = not on
                                     the pad, it types; unlisted keys: stick)
+                                    --socd: the stick's axes while both keys of one are down (A D, W S): which way
+                                    by the rule, how far by the deeper key, so a switch is instant. last (the key
+                                    pressed last; a rapid-trigger re-press or a key rising past the other takes it
+                                    back), first, neutral (centred while both are down), depth (the deeper key),
+                                    classic (no SOCD: right minus left), auto (default: the slot's SOCD pair on
+                                    those keys, else last)
   wasd toggle                       flip the mode of the active slot (what Fn+G does; from rocket: digital)
   bind list <slot>                  the depth binds of a slot
   bind set <slot> <0-11> <key> <depth 1-1000> <usage> [--mute on|off] [--when down|up|held]
@@ -448,7 +458,7 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
         }),
         ("wasd", ["toggle"]) => no_flags("wasd toggle").map(|()| Cmd::Wasd(WasdCmd::Toggle)),
         ("wasd", ["set", s, mode]) => {
-            let (mut keys, mut map, mut tap_scans) = (None, None, None);
+            let (mut keys, mut map, mut tap_scans, mut socd) = (None, None, None, None);
             for (f, v) in flags {
                 match f {
                     "--keys" => {
@@ -463,6 +473,13 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
                         keys = Some(k);
                     }
                     "--map" => map = Some(WasdMap::parse(v).map_err(|e| format!("--map: {e}"))?),
+                    "--socd" => {
+                        socd = Some(StickSocd::from_name(v).ok_or_else(|| {
+                            format!(
+                                "--socd: {v:?} is none of auto, last, first, neutral, depth, classic"
+                            )
+                        })?);
+                    }
                     "--tap-scans" => {
                         tap_scans =
                             Some(v.parse::<u16>().map_err(|_| format!("{f}: not a number"))?);
@@ -487,6 +504,7 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
                 keys,
                 map,
                 tap_scans,
+                socd,
             }))
         }
         ("bind", ["list", s]) => no_flags("bind list").and_then(|()| {
@@ -945,8 +963,9 @@ pub fn run(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
     }
 }
 
-/// Mode, keys, tap length and map of a slot's analog WASD.
-pub type WasdSettings = (WasdMode, [u8; 4], u16, WasdMap);
+/// Mode, keys, tap length, map and stick SOCD of a slot's analog WASD (`None`: a firmware from before stick SOCD, whose
+/// stick is `classic`).
+pub type WasdSettings = (WasdMode, [u8; 4], u16, WasdMap, Option<StickSocd>);
 
 pub fn read_extras(link: &dyn Link, slot: u8) -> Result<WasdSettings, String> {
     match link.call(Request::GetExtras { slot })? {
@@ -955,10 +974,26 @@ pub fn read_extras(link: &dyn Link, slot: u8) -> Result<WasdSettings, String> {
             wasd,
             tap_hold,
             map,
+            stick,
             ..
-        } => Ok((mode, wasd, tap_hold, map)),
+        } => Ok((mode, wasd, tap_hold, map, stick)),
         Response::Ack { status, .. } => Err(format!("board refused: {status:?}")),
         other => Err(format!("unexpected answer {other:?}")),
+    }
+}
+
+/// The stick SOCD as `wasd get` says it: `last`, `auto (X last, Y depth)` with what auto gives on each axis, or
+/// `classic` for a firmware from before it. `pairs`: the slot's SOCD pairs, `keys` its W A S D.
+pub fn stick_text(stick: Option<StickSocd>, keys: [u8; 4], pairs: &[SocdPair]) -> String {
+    use steno_common::extras::{A, D, S, W};
+    match stick {
+        None => "classic (firmware before stick SOCD)".into(),
+        Some(StickSocd::Auto) => {
+            let x = AxisRule::resolve(StickSocd::Auto, keys[A], keys[D], pairs);
+            let y = AxisRule::resolve(StickSocd::Auto, keys[W], keys[S], pairs);
+            format!("auto (X {}, Y {})", x.mode.name(), y.mode.name())
+        }
+        Some(s) => s.name().into(),
     }
 }
 
@@ -1029,7 +1064,9 @@ pub fn bind_text(i: usize, b: DepthBind) -> String {
 fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
     match cmd {
         Cmd::Wasd(WasdCmd::Get { slot }) => {
-            let (mode, k, tap, map) = read_extras(link, *slot)?;
+            let (mode, k, tap, map, stick) = read_extras(link, *slot)?;
+            let pairs = read_pairs(link, *slot)?;
+            let socd = stick_text(stick, k, &pairs);
             let names: Vec<String> = k.iter().map(|&i| KEY_IDS[i as usize].to_owned()).collect();
             Ok(if json {
                 let targets: Vec<String> = WASD_LETTERS
@@ -1039,7 +1076,7 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
                     .map(|(n, (l, t))| format!("\"{l}\":{}", json_str(t.name(n))))
                     .collect();
                 format!(
-                    "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\",\"keys\":[{}],\"tap_scans\":{tap},\"map\":{},\"targets\":{{{}}}}}\n",
+                    "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\",\"keys\":[{}],\"tap_scans\":{tap},\"map\":{},\"targets\":{{{}}},\"stick_socd\":{},\"stick_socd_text\":{}}}\n",
                     show_name(mode, map),
                     names
                         .iter()
@@ -1047,11 +1084,13 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
                         .collect::<Vec<_>>()
                         .join(","),
                     json_str(map.preset().unwrap_or("custom")),
-                    targets.join(",")
+                    targets.join(","),
+                    json_str(stick.map_or("classic", |s| s.name())),
+                    json_str(&socd)
                 )
             } else {
                 format!(
-                    "slot {slot} ({}): WASD {}{} on {}, map {}, taps last {tap} scans\n",
+                    "slot {slot} ({}): WASD {}{} on {}, map {}, stick SOCD {socd}, taps last {tap} scans\n",
                     slot_name(*slot),
                     show_name(mode, map),
                     if show_name(mode, map) == "rocket" {
@@ -1070,8 +1109,12 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
             keys,
             map,
             tap_scans,
+            socd,
         }) => {
-            let (_, k, tap, m) = read_extras(link, *slot)?;
+            let (_, k, tap, m, had) = read_extras(link, *slot)?;
+            if socd.is_some() && had.is_none() {
+                return Err("--socd: this firmware has no stick SOCD (its stick is classic); flash a newer one".into());
+            }
             let map = map.unwrap_or(m);
             ack(
                 link,
@@ -1081,19 +1124,23 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
                     wasd: keys.unwrap_or(k),
                     tap_hold: tap_scans.unwrap_or(tap),
                     map,
+                    stick: *socd,
                 },
             )?;
+            let stick = socd.or(had);
             Ok(if json {
                 format!(
-                    "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\",\"map\":{}}}\n",
+                    "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\",\"map\":{},\"stick_socd\":{}}}\n",
                     show_name(*mode, map),
-                    json_str(&map_list(map))
+                    json_str(&map_list(map)),
+                    json_str(stick.map_or("classic", |s| s.name()))
                 )
             } else {
                 format!(
-                    "slot {slot} WASD {}, map {} (RAM only; `profile save` keeps it)\n",
+                    "slot {slot} WASD {}, map {}, stick SOCD {} (RAM only; `profile save` keeps it)\n",
                     show_name(*mode, map),
-                    map_text(map)
+                    map_text(map),
+                    stick.map_or("classic", |s| s.name())
                 )
             })
         }
@@ -1502,6 +1549,37 @@ mod tests {
         assert!(go(&f, "wasd", "set gaming rocket --map stick", false).is_err());
         go(&f, "wasd", "set gaming analog --map stick", false).unwrap();
         assert_eq!(f.engine_slot_map(0), WasdMap::STICK);
+        // stick SOCD: auto by default (what it gives on each axis), --socd sets it, a set without it keeps it
+        let g = go(&f, "wasd", "get gaming", false).unwrap();
+        assert!(g.contains("stick SOCD auto (X last, Y last)"), "{g}");
+        go(
+            &f,
+            "socd",
+            "set gaming 0 R4C2 R4C4 depth --hysteresis 60",
+            false,
+        )
+        .unwrap();
+        let g = go(&f, "wasd", "get gaming", false).unwrap();
+        assert!(
+            g.contains("stick SOCD auto (X depth, Y last)"),
+            "the A/D pair: {g}"
+        );
+        let out = go(&f, "wasd", "set gaming analog --socd neutral", false).unwrap();
+        assert!(out.contains("stick SOCD neutral"), "{out}");
+        go(&f, "wasd", "set gaming analog --tap-scans 64", false).unwrap();
+        let j = go(&f, "wasd", "get gaming", true).unwrap();
+        assert!(
+            j.contains("\"stick_socd\":\"neutral\"")
+                && j.contains("\"stick_socd_text\":\"neutral\""),
+            "{j}"
+        );
+        assert_eq!(
+            f.svc.borrow().engine.slot(0).unwrap().extras.stick,
+            steno_common::stick::StickSocd::Neutral
+        );
+        assert!(go(&f, "wasd", "set gaming analog --socd sum", false).is_err());
+        go(&f, "wasd", "set gaming analog --socd auto", false).unwrap();
+        go(&f, "socd", "set gaming 0 R4C2 R4C4 off", false).unwrap();
         // the active slot is typing (digital): toggle flips it
         assert!(go(&f, "wasd", "toggle", false).unwrap().contains("analog"));
         assert!(go(&f, "wasd", "toggle", false).unwrap().contains("digital"));

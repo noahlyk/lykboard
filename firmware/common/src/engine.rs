@@ -19,7 +19,9 @@
 //! O(keys + pairs) pass between two scans, never inside one.
 //!
 //! Extras (`extras`): in analog WASD mode the four WASD keys send no keyboard output and their scaled depths become the
-//! left stick or the triggers, as the slot's `WasdMap` says (`gamepad()`); depth binds add taps to the keyboard report (`taps()`), optionally muting the key's own
+//! left stick or the triggers, as the slot's `WasdMap` says (`gamepad()`), each stick axis through the slot's stick SOCD
+//! (`stick`: direction by the SOCD rule, magnitude by the deeper key; in a function of its own, out of the ITCM, run
+//! only in analog mode); depth binds add taps to the keyboard report (`taps()`), optionally muting the key's own
 //! press. A mode change releases the keys it hands over: going analog drops their key output at once, going digital
 //! keeps a key that is still held silent until it has been released (no stray press from the switch itself).
 //!
@@ -31,13 +33,14 @@
 use crate::extras::{
     A, BindState, D, DepthBind, Extras, MAX_BINDS, S, W, WasdKeys, WasdMap, WasdMode, WasdTarget,
 };
-use crate::gamepad::{GamepadReport, left_stick, trigger};
+use crate::gamepad::{GamepadReport, stick_from_axes, trigger};
 use crate::hid::NkroReport;
 use crate::keytable::NUM_KEYS;
 use crate::noisefloor::NoiseFloor;
 use crate::profile::{KeyParams, NUM_SLOTS, Profile, ProfileError, ProfileSet, RtMode, STENO_SLOT};
 use crate::rt::{KeyState, RtConfig, Scaler};
 use crate::socd::{MAX_SOCD_PAIRS, PairState, SocdPair};
+use crate::stick::{AxisRule, AxisState, StickSocd};
 use crate::strokecfg::DepthStrokeCfg;
 
 /// A second rapid trigger step on the same depth does nothing with these thresholds (`rt::KeyState::update_scaled`:
@@ -99,6 +102,9 @@ pub struct Engine {
     rocket_prev: [Option<WasdMap>; NUM_SLOTS],
     /// keymux's WASD for one slot (`HostWasd`), in place of that slot's own while it is active.
     host_wasd: Option<HostWasd>,
+    /// Stick SOCD of the X (A/D) and Y (W/S) axes: the rule compiled from the slot (`compile_extras`) and its state.
+    axis_rule: [AxisRule; 2],
+    axis: [AxisState; 2],
     stick: GamepadReport,
     taps: NkroReport,
     // Wireless mode only (both off, and not touched by `process`'s wired loop, until the app sets them).
@@ -156,6 +162,8 @@ impl Engine {
             any_masked: false,
             rocket_prev: [None; NUM_SLOTS],
             host_wasd: None,
+            axis_rule: [AxisRule::LAST; 2],
+            axis: [AxisState::new(); 2],
             stick: GamepadReport::ZERO,
             taps: NkroReport([0; crate::hid::NKRO_REPORT_LEN]),
             noise: None,
@@ -377,6 +385,22 @@ impl Engine {
         self.rocket_prev[n] = None;
         self.touched(n);
         Ok(())
+    }
+
+    /// Sets the stick SOCD of slot `n` (`stick::StickSocd`). RAM only; a save keeps it with the slot's extras.
+    pub fn set_stick_socd(&mut self, n: usize, stick: StickSocd) -> Result<(), ProfileError> {
+        self.slots
+            .get_mut(n)
+            .ok_or(ProfileError::BadSlot)?
+            .extras
+            .stick = stick;
+        self.touched(n);
+        Ok(())
+    }
+
+    /// The stick SOCD rules in force on the X (A/D) and Y (W/S) axes (what `auto` gave, with the band).
+    pub const fn stick_rules(&self) -> [AxisRule; 2] {
+        self.axis_rule
     }
 
     /// Sets depth bind `index` of slot `n`. All or nothing. RAM only.
@@ -647,6 +671,21 @@ impl Engine {
             }
         }
         self.taps = NkroReport([0; crate::hid::NKRO_REPORT_LEN]);
+        // The stick's axes: the slot's rule against its SOCD pairs (compiled above). A new rule, other keys or another
+        // mode or map starts the axes afresh (keys held then: the deeper one has the axis).
+        let w = new.wasd;
+        let rules = [
+            AxisRule::resolve(new.stick, w[A], w[D], &self.pairs),
+            AxisRule::resolve(new.stick, w[W], w[S], &self.pairs),
+        ];
+        let o = &self.extras;
+        if all
+            || rules != self.axis_rule
+            || (o.mode, o.wasd, o.map) != (new.mode, new.wasd, new.map)
+        {
+            self.axis = [AxisState::new(); 2];
+        }
+        self.axis_rule = rules;
         self.extras = new;
         if self.extras.mode == WasdMode::Digital {
             self.stick = GamepadReport::ZERO;
@@ -786,37 +825,11 @@ impl Engine {
 
     /// Analog WASD and depth binds, on top of rapid trigger and SOCD. Nothing runs in digital mode without binds.
     fn process_extras(&mut self) {
-        let wasd = self.extras.wasd.map(usize::from);
         if self.extras.mode == WasdMode::Analog {
-            // Opposite keys subtract in `left_stick`, so SOCD has nothing to decide here; two keys on one trigger
-            // give the deeper one.
-            let map = self.extras.map;
-            let (mut stick, mut lt, mut rt) = ([0u16; 4], 0u16, 0u16);
-            for k in [W, A, S, D] {
-                let d = self.scaled[wasd[k]];
-                match map.target(k) {
-                    WasdTarget::Stick => stick[k] = d,
-                    WasdTarget::LeftTrigger => lt = lt.max(d),
-                    WasdTarget::RightTrigger => rt = rt.max(d),
-                    WasdTarget::Off => {}
-                }
-            }
-            let (x, y) = left_stick(stick[W], stick[A], stick[S], stick[D]);
-            self.stick = GamepadReport {
-                x,
-                y,
-                lt: trigger(lt),
-                rt: trigger(rt),
-                ..GamepadReport::ZERO
-            };
-            for k in [W, A, S, D] {
-                // a key on `none` is not on the pad: it types as a normal key
-                if map.on_pad(k) {
-                    self.out[wasd[k]] = false;
-                }
-            }
+            self.analog_pad();
         }
         if self.any_masked {
+            let wasd = self.extras.wasd.map(usize::from);
             for (m, &k) in self.wasd_masked.iter_mut().zip(&wasd) {
                 if *m && !self.rt[k].pressed() {
                     *m = false;
@@ -842,6 +855,46 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// Analog WASD: the stick and the triggers from the keys on the pad, which send no key output. Every scan in analog
+    /// mode only, so a function of its own in flash: the pass that calls it runs from the ITCM, which has no room
+    /// for what a digital pass never runs.
+    #[inline(never)]
+    fn analog_pad(&mut self) {
+        let wasd = self.extras.wasd.map(usize::from);
+        let map = self.extras.map;
+        let (mut stick, mut down, mut lt, mut rt) = ([0u16; 4], [false; 4], 0u16, 0u16);
+        for k in [W, A, S, D] {
+            let i = wasd[k];
+            let d = self.scaled[i];
+            match map.target(k) {
+                WasdTarget::Stick => {
+                    stick[k] = d;
+                    down[k] = if self.confirm {
+                        self.conf[i]
+                    } else {
+                        self.rt[i].pressed()
+                    };
+                }
+                // two keys on one trigger give the deeper one
+                WasdTarget::LeftTrigger => lt = lt.max(d),
+                WasdTarget::RightTrigger => rt = rt.max(d),
+                // not on the pad: it types as a normal key
+                WasdTarget::Off => continue,
+            }
+            self.out[i] = false;
+        }
+        let x = self.axis[0].step(self.axis_rule[0], [stick[A], stick[D]], [down[A], down[D]]);
+        let y = self.axis[1].step(self.axis_rule[1], [stick[W], stick[S]], [down[W], down[S]]);
+        let (x, y) = stick_from_axes(i32::from(x), i32::from(y));
+        self.stick = GamepadReport {
+            x,
+            y,
+            lt: trigger(lt),
+            rt: trigger(rt),
+            ..GamepadReport::ZERO
+        };
     }
 
     /// Cold: a slot switch or an edit of the active slot, applied between scans.

@@ -19,6 +19,12 @@
 //! A key mapped to `none` is not on the pad at all: it stays a normal key and types (its keymap action, as in digital
 //! mode).
 //!
+//! **Stick SOCD** (`Extras::stick`, `stick::StickSocd`): while both keys of a stick axis are down (A and D, or W and S),
+//! the axis points the way the slot's SOCD rule says (`last` by default: the key pressed last) and goes as far as the
+//! deeper of the two keys, so a switch from one side to the other is instant, with no dip through the middle;
+//! `classic` is the old difference of the two depths. The rules are in `stick`. Triggers are not paired: two keys on
+//! one trigger give the deeper one.
+//!
 //! **Rocket League mode** is the preset `rocket` in analog mode (`WasdMap::ROCKET`, `Extras::is_rocket`): only A and
 //! D are on the pad (the left stick's X, analog by depth: steering), W and S are `none`, so they keep typing their
 //! letters (the game takes keyboard and controller at once: W/S drive as keys, A/D steer). Fn held + the steno chord
@@ -42,6 +48,7 @@
 use crate::hid::{NKRO_MAX_USAGE, key as hid_key};
 use crate::keytable::{NUM_KEYS, key_index};
 use crate::settings::TRAVEL_FULL;
+use crate::stick::StickSocd;
 
 /// Binds per profile slot.
 pub const MAX_BINDS: usize = 12;
@@ -353,6 +360,8 @@ pub struct Extras {
     pub wasd: WasdKeys,
     /// Where the four keys go in analog mode (byte 7 of the encoding, reserved and 0 before the map: `stick`).
     pub map: WasdMap,
+    /// SOCD of the stick's two axes (bits 4-6 of byte 0, 0 before stick SOCD: `auto`).
+    pub stick: StickSocd,
     pub tap_hold: u16,
     pub binds: [DepthBind; MAX_BINDS],
 }
@@ -369,6 +378,7 @@ impl Extras {
             mode: WasdMode::Digital,
             wasd: DEFAULT_WASD_KEYS,
             map: WasdMap::STICK,
+            stick: StickSocd::Auto,
             tap_hold: DEFAULT_TAP_HOLD,
             binds: [DepthBind {
                 key: 0,
@@ -422,7 +432,7 @@ impl Extras {
 
     pub fn encode(&self) -> [u8; EXTRAS_LEN] {
         let mut b = [0u8; EXTRAS_LEN];
-        b[0] = self.mode as u8;
+        b[0] = self.mode as u8 | (self.stick as u8) << 4;
         b[1..5].copy_from_slice(&self.wasd);
         b[5..7].copy_from_slice(&self.tap_hold.to_le_bytes());
         b[7] = self.map.0;
@@ -438,7 +448,9 @@ impl Extras {
         let b = b.get(..EXTRAS_LEN)?;
         let mut e = Self::new();
         e.map = WasdMap(b[7]);
-        e.mode = WasdMode::from_u8(b[0])?;
+        // byte 0: the mode in bits 0-3, the stick SOCD in 4-7 (a page from before it has 0 there: `auto`)
+        e.mode = WasdMode::from_u8(b[0] & 0x0F)?;
+        e.stick = StickSocd::from_u8(b[0] >> 4)?;
         e.wasd.copy_from_slice(&b[1..5]);
         e.tap_hold = u16::from_le_bytes([b[5], b[6]]);
         for (n, bind) in e.binds.iter_mut().enumerate() {
@@ -568,6 +580,7 @@ mod tests {
         e.mode = WasdMode::Analog;
         e.tap_hold = 100;
         e.map = WasdMap::RACING;
+        e.stick = StickSocd::Depth;
         e.binds[0] = bind(7, 250, hid_key::E, bind_flag::ENABLED);
         e.binds[3] = bind(7, 900, hid_key::E, bind_flag::ENABLED | bind_flag::MUTE_KEY);
         assert_eq!(Extras::decode(&e.encode()), Some(e));
@@ -577,6 +590,8 @@ mod tests {
     fn decode_refuses_garbage() {
         let mut b = Extras::new().encode();
         b[0] = 2; // mode
+        assert_eq!(Extras::decode(&b), None);
+        b[0] = 6 << 4; // stick SOCD
         assert_eq!(Extras::decode(&b), None);
         let mut b = Extras::new().encode();
         b[1] = b[2]; // two WASD keys the same
@@ -608,6 +623,19 @@ mod tests {
         let old = Extras::new().encode();
         assert_eq!(old[7], 0);
         assert_eq!(Extras::decode(&old).unwrap().map, WasdMap::STICK);
+        // so was the top of byte 0: an old page has the stick SOCD `auto`, in both modes
+        for mode in [0u8, 1] {
+            let mut old = Extras::new().encode();
+            old[0] = mode;
+            let e = Extras::decode(&old).unwrap();
+            assert_eq!((e.mode as u8, e.stick), (mode, StickSocd::Auto));
+        }
+        for s in StickSocd::ALL {
+            let mut e = Extras::new();
+            e.mode = WasdMode::Analog;
+            e.stick = s;
+            assert_eq!(Extras::decode(&e.encode()), Some(e));
+        }
         for m in 0..=255u8 {
             let mut e = Extras::new();
             e.map = WasdMap(m);

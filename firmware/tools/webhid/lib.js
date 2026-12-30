@@ -74,11 +74,12 @@ function makeLib(K) {
       b[6] = c.hysteresis & 255; b[7] = c.hysteresis >> 8;
       return b;
     },
-    // map: the WASD map byte (K.wasd_map; 0 = stick)
-    setExtras: (slot, mode, wasd, tap, map = 0) => {
+    // map: the WASD map byte (K.wasd_map; 0 = stick); stick: the stick SOCD (index into K.stick_socd), null keeps the slot's
+    setExtras: (slot, mode, wasd, tap, map = 0, stick = null) => {
       const b = req(C.SET_EXTRAS, slot, mode, wasd[0], wasd[1], wasd[2], wasd[3]);
       b[7] = tap & 255; b[8] = tap >> 8;
       b[9] = map & 255;
+      b[10] = stick === null ? 0 : stick + 1;
       return b;
     },
   };
@@ -194,8 +195,10 @@ function makeLib(K) {
         return { type: 'stroke', slot: b[2], enabled: (b[p] & 1) !== 0, plover: b[p + 1], crack };
       }
       case C.GET_EXTRAS:
-        // byte 11: the WASD map (a board from before it answers 0 there: stick)
-        return { type: 'extras', slot: b[2], mode: b[3], wasd: [b[4], b[5], b[6], b[7]], tap_hold: u16(b, 8), map: b[11] || 0 };
+        // byte 11: the WASD map (a board from before it answers 0 there: stick); byte 12: 1 + the stick SOCD (index into
+        // K.stick_socd), 0 from a board from before it (null: its stick is classic)
+        return { type: 'extras', slot: b[2], mode: b[3], wasd: [b[4], b[5], b[6], b[7]], tap_hold: u16(b, 8), map: b[11] || 0,
+          stick: b[12] && b[12] <= K.stick_socd.length ? b[12] - 1 : null };
       default:
         // a command without a payload: only the status matters
         return { type: 'ack', cmd: b[0], status: 0, detail: u16(b, 2) };

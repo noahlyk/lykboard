@@ -533,7 +533,9 @@ function renderSettings() {
   if (extras) rowsS.push(['analog WASD (' + lib.slotName(extras.slot) + ')', (analogNow && rocketMap && (extras.map & 255) === rocketMap.map
     ? 'ROCKET LEAGUE: A D steer on the stick (they glow purple), W S type; Fn+G leaves it'
     : analogNow ? 'ON: the keys on the pad are a gamepad (they glow gold)' : 'off: W A S D type letters') +
-    ', map ' + lib.wasdMapText(extras.map || 0) + '; Fn+G toggles it, profile save keeps it; tap-hold ' + extras.tap_hold + ' ms']);
+    ', map ' + lib.wasdMapText(extras.map || 0) +
+    (analogNow && extras.stick !== null && extras.stick !== undefined ? ', stick SOCD ' + K.stick_socd[extras.stick] : '') +
+    '; Fn+G toggles it, profile save keeps it; tap-hold ' + extras.tap_hold + ' ms']);
   if (ploverNow !== undefined) rowsS.push(['Plover HID', ploverNow ? ploverNow.mode : 'not in this firmware']);
   if (ploverNow) rowsS.push(['crack assist (steno)', lib.crackText(ploverNow.crack)]);
   if (layerNow) rowsS.push(['layers on', String(layerNow.on.toString(2).padStart(K.num_layers, '0'))]);

@@ -22,6 +22,9 @@
 //! | 16 + s * SLOT_LEN | ...   | slot s: `NUM_KEYS` x `KEY_PARAMS_LEN`, `MAX_SOCD_PAIRS` x `SOCD_PAIR_LEN`, `EXTRAS_LEN` (WASD mode, depth binds), `STROKE_LEN` (depth-aware stroke settings and the Plover HID mode, version 3 and later) |
 //! | `PAGE_CRC_OFFSET` | 4     | CRC-32 of everything before it                                |
 //!
+//! Extras byte 0 carries the WASD mode in bits 0-3 and the stick SOCD in bits 4-6 (`stick::StickSocd`; 0 = `auto` in
+//! every page written before it): same layout and version, a page saved before loads unchanged.
+//!
 //! A version 2 page (no stroke settings, `SLOT_LEN_V2` per slot) still loads: its slots get the stroke settings off, and
 //! the next save writes the current version. So does a page of version 3, 4 or 5 (version 6 added the Plover HID mode: older pages load with it off). A page older than version 5 stored
 //! slot 3 as the removed `practice` profile (typing's numbers): it loads with slot 3 replaced by the `raw` defaults

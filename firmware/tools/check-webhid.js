@@ -76,7 +76,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     get_socd_3_7: () => E.getSocd(3, 7), get_extras_2: () => E.getExtras(2), save_profile_1: () => E.saveProfile(1),
     set_key_params: () => E.setKeyParams(2, K.field_all, { actuation: 333, release_point: 300, rapid_trigger: true, rt_press: 21, rt_release: 22, top_deadzone: 23, bottom_deadzone: 24 }, [0, 9, 75]),
     set_socd: () => E.setSocd(1, 5, { key_a: 3, key_b: 70, mode: K.socd_modes.indexOf('depth'), hysteresis: 150 }),
-    set_extras: () => E.setExtras(3, 1, [4, 5, 6, 7], 0x0102, 0x21),
+    set_extras: () => E.setExtras(3, 1, [4, 5, 6, 7], 0x0102, 0x21, K.stick_socd.indexOf('depth')),
     get_keymap_2_1_14: () => E.getKeymap(2, 1, 14), get_layers_2: () => E.getLayers(2),
     host_heartbeat: () => E.heartbeat(), dry_on: () => E.dry(1), dry_off: () => E.dry(0), dry_beat: () => E.dry(3), dry_on_typed: () => E.dry(4), get_key_modes_2: () => E.getKeyModes(2),
     set_key_modes_raw_all: () => E.setKeyModes(1, K.key_mode.raw, Array.from({ length: K.num_keys }, (_, i) => i)),
@@ -145,6 +145,15 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     const a = golden.vectors.answers.find((x) => x.name === 'extras');
     const b = unhex(a.bytes); b[11] = 0;
     assert.strictEqual(lib.decode(K.cmd.GET_EXTRAS, b).map, 0);
+  });
+  await test('wasd: the stick SOCD in the extras answer, none from a board before it', () => {
+    assert.deepStrictEqual(K.stick_socd, ['auto', 'last', 'first', 'neutral', 'depth', 'classic']);
+    const a = golden.vectors.answers.find((x) => x.name === 'extras');
+    assert.strictEqual(K.stick_socd[lib.decode(K.cmd.GET_EXTRAS, unhex(a.bytes)).stick], 'neutral');
+    const b = unhex(a.bytes); b[12] = 0;
+    assert.strictEqual(lib.decode(K.cmd.GET_EXTRAS, b).stick, null);
+    // setExtras without a stick SOCD keeps the slot's (byte 10 = 0)
+    assert.strictEqual(E.setExtras(0, 1, [1, 2, 3, 4], 64)[10], 0);
   });
   await test('crack: the levels in words', () => {
     assert.strictEqual(lib.crackText(new Array(K.crack.names.length).fill(0)), 'off');

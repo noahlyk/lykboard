@@ -19,6 +19,7 @@ use steno_common::calib::{
 use steno_common::crack;
 use steno_common::dry::{detail as dry_detail, mode as dry_mode};
 use steno_common::extras::{STICK_NAMES, WASD_LETTERS, WasdMap, WasdMode};
+use steno_common::stick::StickSocd;
 
 /// The WASD map for the page: the bit layout's names, the presets, and examples with the CLI's words for them
 /// (`profiles::map_text`).
@@ -214,6 +215,8 @@ fn constants() -> Value {
         "wasd_modes": [WasdMode::Digital.name(), WasdMode::Analog.name()],
         // `WasdMap`: 2 bits per key, W in bits 0-1 ... D in 6-7; target 0 = the key's own stick direction
         "wasd_map": wasd_map_json(),
+        // `StickSocd` by value; `GetExtras` byte 12 is 1 + it, 0 from a board without stick SOCD
+        "stick_socd": StickSocd::ALL.iter().map(|m| m.name()).collect::<Vec<_>>(),
         "num_slots": NUM_SLOTS,
         // `GetStroke`: the parameter bytes after the slot, and the crack assist levels in them (`strokecfg`, `crack`)
         "stroke_params_len": STROKE_PARAMS_LEN,
@@ -934,6 +937,7 @@ fn vectors() -> Value {
                 wasd: [4, 5, 6, 7],
                 tap_hold: 0x0102,
                 map: WasdMap::RACING,
+                stick: Some(StickSocd::Depth),
             },
         ),
     ];
@@ -1121,8 +1125,8 @@ fn vectors() -> Value {
     }));
     answers.push(json!({
         "name": "extras", "request": cmd::GET_EXTRAS,
-        "bytes": checked(cmd::GET_EXTRAS, &Response::Extras { slot: 2, mode: WasdMode::Analog, wasd: [4, 5, 6, 7], tap_hold: 0x0102, map: WasdMap::RACING }),
-        "expect": { "type": "extras", "slot": 2, "mode": 1, "wasd": [4, 5, 6, 7], "tap_hold": 0x0102, "map": WasdMap::RACING.0 },
+        "bytes": checked(cmd::GET_EXTRAS, &Response::Extras { slot: 2, mode: WasdMode::Analog, wasd: [4, 5, 6, 7], tap_hold: 0x0102, map: WasdMap::RACING, stick: Some(StickSocd::Neutral) }),
+        "expect": { "type": "extras", "slot": 2, "mode": 1, "wasd": [4, 5, 6, 7], "tap_hold": 0x0102, "map": WasdMap::RACING.0, "stick": StickSocd::Neutral as u8 },
     }));
     // the steno slot's stroke settings, Plover HID mode in parameter byte 1, crack assist levels in bytes 2..13
     let mut edges = crack::OFF;

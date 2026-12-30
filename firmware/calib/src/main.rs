@@ -711,16 +711,10 @@ impl keymaps::KeyLink for Board {
         pk::Response::decode(body[0], &buf).ok_or_else(|| "bad answer".into())
     }
 
-    fn wasd(
-        &self,
-        slot: u8,
-    ) -> Option<(
-        steno_common::extras::WasdMode,
-        steno_common::extras::WasdMap,
-    )> {
+    fn wasd(&self, slot: u8) -> Option<keymaps::WasdNow> {
         profiles::read_extras(self, slot)
             .ok()
-            .map(|(mode, _, _, map)| (mode, map))
+            .map(|(mode, _, _, map, stick)| (mode, map, stick))
     }
 }
 

@@ -22,6 +22,7 @@ use steno_common::protocol::{KEYS_PER_STATUS, KeyStatus, Request, Response, Targ
 use steno_common::protocol_keymap as pk;
 use steno_common::protocol_led as pl;
 use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair, pairs_consistent};
+use steno_common::stick::StickSocd;
 use steno_common::strokecfg::{MAX_REACH, MIN_REACH};
 use steno_hands::capture::StenoMap;
 use steno_leds::color::Rgb;
@@ -568,14 +569,24 @@ fn parse_slot(name: &str, n: &Node, notes: &mut Vec<String>) -> Result<SlotCfg, 
                 }
             }
             "wasd" => {
-                // `map` is optional (a config from before the map is the stick)
-                let (map_f, rest): (Vec<_>, Vec<_>) =
-                    v.as_struct("wasd")?.iter().cloned().partition(|(n, _, _)| n == "map");
-                let map = match map_f.first() {
+                // `map` is optional (a config from before the map is the stick), so is `socd` (from before stick
+                // SOCD: the board keeps the slot's)
+                let (opt_f, rest): (Vec<_>, Vec<_>) = v
+                    .as_struct("wasd")?
+                    .iter()
+                    .cloned()
+                    .partition(|(n, _, _)| n == "map" || n == "socd");
+                let map = match opt_f.iter().find(|(n, _, _)| n == "map") {
                     Some((_, m, ml)) => {
                         WasdMap::parse(m.as_str("map")?).map_err(|e| err(*ml, format!("wasd map: {e}")))?
                     }
                     None => WasdMap::STICK,
+                };
+                let stick = match opt_f.iter().find(|(n, _, _)| n == "socd") {
+                    Some((_, m, ml)) => Some(StickSocd::from_name(m.as_str("socd")?).ok_or_else(|| {
+                        err(*ml, "wasd socd: auto, last, first, neutral, depth or classic")
+                    })?),
+                    None => None,
                 };
                 let g = named(&rest, "wasd", &["mode", "w", "a", "s", "d", "tap_scans"])?;
                 let mut keys = [0u8; 4];
@@ -584,7 +595,7 @@ fn parse_slot(name: &str, n: &Node, notes: &mut Vec<String>) -> Result<SlotCfg, 
                 }
                 let tap = g[5].as_int("tap_scans", 0, 65535)? as u16;
                 steno_common::extras::Extras::validate_wasd(&keys, tap).map_err(|e| err(v.line, e))?;
-                sc.wasd = Some((ident_enum(g[0], "mode", &WASD_MODES)?, keys, tap, map));
+                sc.wasd = Some((ident_enum(g[0], "mode", &WASD_MODES)?, keys, tap, map, stick));
             }
             "binds" => {
                 let l = v.as_list("binds")?;
@@ -1178,12 +1189,12 @@ fn dump_slot<L: ConfigLink>(link: &L, slot: u8, s: &mut String) -> Result<(), St
     }
     let _ = writeln!(s, "{:i$}],", "");
     s.push('\n');
-    let (wm, wk, wt, wmap) = profiles::read_extras(link, slot)?;
+    let (wm, wk, wt, wmap, wstick) = profiles::read_extras(link, slot)?;
     c(s, i, "=== ANALOG WASD (keyboard only) ===");
     c(
         s,
         i,
-        "mode: Digital (W A S D are keys) or Analog (they drive the gamepad by depth). w a s d: the four keys.\ntap_scans: how long a quick tap on a key still counts as a tap (scans).\nmap (analog): \"stick\" (left stick), \"racing\" (W right trigger, S left trigger, A D stick X: Rocket League)\nor \"W=RT,A=LX-,S=LT,D=LX+\" (each key: its own stick direction, RT, LT or none).",
+        "mode: Digital (W A S D are keys) or Analog (they drive the gamepad by depth). w a s d: the four keys.\ntap_scans: how long a quick tap on a key still counts as a tap (scans).\nmap (analog): \"stick\" (left stick), \"racing\" (W right trigger, S left trigger, A D stick X: Rocket League)\nor \"W=RT,A=LX-,S=LT,D=LX+\" (each key: its own stick direction, RT, LT or none).\nsocd (analog, the stick's axes while both keys of one are down): \"auto\" (the slot's SOCD pair on those keys,\nelse last), \"last\", \"first\", \"neutral\", \"depth\" or \"classic\" (right minus left, no SOCD).",
     );
     let wn = WASD_MODES
         .iter()
@@ -1191,7 +1202,7 @@ fn dump_slot<L: ConfigLink>(link: &L, slot: u8, s: &mut String) -> Result<(), St
         .map_or("Digital", |(n, _)| n);
     let _ = writeln!(
         s,
-        "{:i$}wasd: (mode: {wn}, w: {}, a: {}, s: {}, d: {}, tap_scans: {wt}, map: \"{}\"),",
+        "{:i$}wasd: (mode: {wn}, w: {}, a: {}, s: {}, d: {}, tap_scans: {wt}, map: \"{}\"{}),",
         "",
         KEY_IDS[usize::from(wk[0])],
         KEY_IDS[usize::from(wk[1])],
@@ -1199,6 +1210,8 @@ fn dump_slot<L: ConfigLink>(link: &L, slot: u8, s: &mut String) -> Result<(), St
         KEY_IDS[usize::from(wk[3])],
         wmap.preset()
             .map_or_else(|| profiles::map_list(wmap), str::to_owned),
+        // a firmware from before stick SOCD has none to show
+        wstick.map_or_else(String::new, |st| format!(", socd: \"{}\"", st.name())),
     );
     s.push('\n');
     c(s, i, "=== DEPTH BINDS (keyboard only) ===");
@@ -1441,13 +1454,14 @@ fn changes(k: &KeyParams, n: &KeyParams) -> String {
     out.join(", ")
 }
 
-fn wasd_text((mode, k, tap, map): profiles::WasdSettings) -> String {
+fn wasd_text((mode, k, tap, map, stick): profiles::WasdSettings) -> String {
     let names: Vec<&str> = k.iter().map(|&i| KEY_IDS[usize::from(i)]).collect();
     format!(
-        "{} on {}, map {}, taps {tap}",
+        "{} on {}, map {}, taps {tap}{}",
         mode.name(),
         names.join(" "),
-        profiles::map_text(map)
+        profiles::map_text(map),
+        stick.map_or_else(String::new, |s| format!(", stick SOCD {}", s.name()))
     )
 }
 
@@ -1608,8 +1622,12 @@ fn plan_slot<L: ConfigLink>(
             }
         }
     }
-    if let Some(w) = sc.wasd {
+    if let Some(mut w) = sc.wasd {
         let have = profiles::read_extras(link, s)?;
+        // a config without `socd` keeps the board's
+        if w.4.is_none() {
+            w.4 = have.4;
+        }
         if have != w {
             p.lines.push(format!(
                 "wasd {name}: {} -> {}",
@@ -1622,6 +1640,7 @@ fn plan_slot<L: ConfigLink>(
                 wasd: w.1,
                 tap_hold: w.2,
                 map: w.3,
+                stick: w.4,
             }));
         }
     }
@@ -2471,7 +2490,11 @@ mod tests {
             "socd: [\n                (a: R3C2, b: R3C4, mode: DepthWins, hysteresis: 50),\n                //",
         );
         t = edit_in_typing(&t, "wasd: (mode: Digital", "wasd: (mode: Analog");
-        t = edit_in_typing(&t, "map: \"stick\")", "map: \"racing\")");
+        t = edit_in_typing(
+            &t,
+            "map: \"stick\", socd: \"auto\")",
+            "map: \"racing\", socd: \"depth\")",
+        );
         t = edit_in_typing(
             &t,
             "binds: [\n",
@@ -2513,6 +2536,15 @@ mod tests {
         assert_eq!(b.wasd.unwrap().0, WasdMode::Analog);
         assert_eq!(b.wasd.unwrap().3, WasdMap::RACING);
         assert!(back.contains("map: \"racing\""), "the dump shows the map");
+        assert_eq!(b.wasd.unwrap().4, Some(StickSocd::Depth));
+        assert!(
+            back.contains("socd: \"depth\""),
+            "the dump shows the stick SOCD"
+        );
+        // a config from before stick SOCD keeps the board's (none in the plan); a bad one is refused
+        let no_socd = t.replace(", socd: \"depth\"", "");
+        assert_eq!(ty(&parse_config(&no_socd).unwrap()).wasd.unwrap().4, None);
+        assert!(parse_config(&t.replace("socd: \"depth\"", "socd: \"sum\"")).is_err());
         // a config from before the map: the stick; a bad map is refused
         let old = t.replace(", map: \"racing\"", "");
         assert_eq!(

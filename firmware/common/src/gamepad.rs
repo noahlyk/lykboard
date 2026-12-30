@@ -135,18 +135,25 @@ pub fn trigger(depth: u16) -> u16 {
     (u32::from(depth.min(TRAVEL_FULL)) * u32::from(TRIGGER_MAX) / u32::from(TRAVEL_FULL)) as u16
 }
 
-/// Left stick from the four scaled depths (0..=`TRAVEL_FULL`, rapid trigger dead zones already removed):
-/// X = right - left, Y = down - up.
+/// Left stick from the four scaled depths (0..=`TRAVEL_FULL`, dead zones removed): X = right - left, Y = down - up.
+///
+/// That is `stick::StickSocd::Classic`; the other rules make the axes with `stick::AxisState` and go through
+/// `stick_from_axes`.
+pub fn left_stick(up: u16, left: u16, down: u16, right: u16) -> (i16, i16) {
+    let axis =
+        |neg: u16, pos: u16| i32::from(pos.min(TRAVEL_FULL)) - i32::from(neg.min(TRAVEL_FULL));
+    stick_from_axes(axis(left, right), axis(up, down))
+}
+
+/// Left stick from its two axes in thousandths of travel (-`TRAVEL_FULL`..=`TRAVEL_FULL`, clamped).
 ///
 /// A diagonal would be the corner of a square (1.41 times a full push) on its own; a real stick is a disc, so the
 /// vector is pulled back to full deflection when it is longer than that. One integer square root, only in analog
 /// mode.
-pub fn left_stick(up: u16, left: u16, down: u16, right: u16) -> (i16, i16) {
-    let axis = |neg: u16, pos: u16| {
-        let d = i32::from(pos.min(TRAVEL_FULL)) - i32::from(neg.min(TRAVEL_FULL));
-        d * i32::from(AXIS_MAX) / i32::from(TRAVEL_FULL)
-    };
-    let (x, y) = (axis(left, right), axis(up, down));
+pub fn stick_from_axes(x: i32, y: i32) -> (i16, i16) {
+    let full = i32::from(TRAVEL_FULL);
+    let scale = |a: i32| a.clamp(-full, full) * i32::from(AXIS_MAX) / full;
+    let (x, y) = (scale(x), scale(y));
     // 32-bit throughout: |x|, |y| <= 32767, so x^2 + y^2 < 2^32 and x * max < 2^31. The board divides 32-bit
     // numbers in hardware; a 64-bit division would be a library call on every scan of a diagonal.
     let max = i32::from(AXIS_MAX);
@@ -237,6 +244,18 @@ mod tests {
     fn depths_beyond_travel_are_clamped() {
         assert_eq!(left_stick(0, 0, 0, 5000), (32767, 0));
         assert_eq!(trigger(5000), TRIGGER_MAX);
+    }
+
+    #[test]
+    fn axes_are_the_same_curve_as_the_depths() {
+        assert_eq!(stick_from_axes(1000, 0), (32767, 0));
+        assert_eq!(stick_from_axes(-1000, 0), (-32767, 0));
+        assert_eq!(stick_from_axes(0, -5000), (0, -32767), "clamped");
+        for d in [0u16, 1, 333, 500, 999, 1000] {
+            assert_eq!(stick_from_axes(i32::from(d), 0), left_stick(0, 0, 0, d));
+            assert_eq!(stick_from_axes(0, -i32::from(d)), left_stick(d, 0, 0, 0));
+        }
+        assert_eq!(stick_from_axes(1000, -1000), left_stick(1000, 0, 0, 1000));
     }
 
     #[test]

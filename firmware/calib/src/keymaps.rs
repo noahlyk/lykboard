@@ -35,14 +35,19 @@ use steno_common::protocol::{Status, Target};
 use steno_common::protocol_keymap::{
     ACTIONS_PER_REPORT, HostWasdOp, Request, Response, SwitchState, TAP_STATS_PER_REPORT,
 };
+use steno_common::stick::StickSocd;
+
+/// A slot's analog WASD as the heartbeat shows it: mode, map and stick SOCD (`None`: a firmware from before it, or
+/// keymux's WASD, which leaves the slot's own stick SOCD in force).
+pub type WasdNow = (WasdMode, WasdMap, Option<StickSocd>);
 
 /// A connection that answers one protocol 5 request with one response.
 pub trait KeyLink {
     fn call5(&self, req: Request) -> Result<Response, String>;
 
-    /// Analog WASD in `slot` (protocol 4 `GetExtras`: mode and map), when this link can read it: `heartbeat` shows
-    /// it.
-    fn wasd(&self, _slot: u8) -> Option<(WasdMode, WasdMap)> {
+    /// Analog WASD in `slot` (protocol 4 `GetExtras`: mode, map and stick SOCD), when this link can read it:
+    /// `heartbeat` shows it.
+    fn wasd(&self, _slot: u8) -> Option<WasdNow> {
         None
     }
 }
@@ -878,12 +883,12 @@ pub fn run(link: &dyn KeyLink, cmd: &Cmd, json: bool) -> Result<String, String> 
                 Ok(Response::HostWasd(Some(w))) if w.slot == s.active => Some(w),
                 _ => None,
             };
-            let wasd = host
-                .map(|w| (w.mode, w.map))
-                .or_else(|| link.wasd(s.active));
+            let own = link.wasd(s.active);
+            // keymux's WASD sets mode and map only: the slot's own stick SOCD stays in force
+            let wasd = host.map(|w| (w.mode, w.map, own.and_then(|o| o.2))).or(own);
             o = if json {
                 format!(
-                    "{{\"ok\":true,\"active\":{},\"override\":{},\"raw_on\":{},\"pending\":{},\"keymap_page\":{},\"analog_wasd\":{},\"wasd_mode\":{},\"host_wasd\":{}}}",
+                    "{{\"ok\":true,\"active\":{},\"override\":{},\"raw_on\":{},\"pending\":{},\"keymap_page\":{},\"analog_wasd\":{},\"wasd_mode\":{},\"host_wasd\":{},\"stick_socd\":{}}}",
                     s.active,
                     s.override_on,
                     s.raw_on,
@@ -891,33 +896,40 @@ pub fn run(link: &dyn KeyLink, cmd: &Cmd, json: bool) -> Result<String, String> 
                     s.keymap_page,
                     wasd.map_or_else(
                         || "null".into(),
-                        |(m, _)| (m == WasdMode::Analog).to_string()
+                        |(m, _, _)| (m == WasdMode::Analog).to_string()
                     ),
                     wasd.map_or_else(
                         || "null".into(),
-                        |(m, map)| format!("\"{}\"", show_name(m, map))
+                        |(m, map, _)| format!("\"{}\"", show_name(m, map))
                     ),
-                    host.is_some()
+                    host.is_some(),
+                    wasd.and_then(|w| w.2)
+                        .map_or_else(|| "null".into(), |s| format!("\"{}\"", s.name()))
                 )
             } else {
                 format!(
-                    "active slot {} ({}){}{}{}{}{}, keymap page {}",
+                    "active slot {} ({}){}{}{}{}{}{}, keymap page {}",
                     s.active,
                     SLOT_NAMES.get(s.active as usize).unwrap_or(&"?"),
                     match wasd {
-                        Some((WasdMode::Analog, WasdMap::ROCKET)) => {
+                        Some((WasdMode::Analog, WasdMap::ROCKET, _)) => {
                             ", analog WASD rocket (Rocket League: A D steer on the stick, W S type)"
                         }
-                        Some((WasdMode::Analog, _)) => {
+                        Some((WasdMode::Analog, _, _)) => {
                             ", analog WASD on (W A S D are a gamepad stick)"
                         }
-                        Some((WasdMode::Digital, _)) => ", analog WASD off",
+                        Some((WasdMode::Digital, _, _)) => ", analog WASD off",
                         None => "",
                     },
                     if host.is_some() {
                         " (keymux's for the game in front, RAM only)"
                     } else {
                         ""
+                    },
+                    match wasd {
+                        Some((WasdMode::Analog, _, Some(st))) =>
+                            format!(", stick SOCD {}", st.name()),
+                        _ => String::new(),
                     },
                     if s.override_on {
                         ", on-board override"
@@ -983,7 +995,7 @@ mod tests {
             Response::decode(raw[0], &r.encode()).ok_or_else(|| "bad response".into())
         }
 
-        fn wasd(&self, slot: u8) -> Option<(WasdMode, WasdMap)> {
+        fn wasd(&self, slot: u8) -> Option<WasdNow> {
             use steno_common::protocol as p4;
             use steno_common::service::Handled;
             match self
@@ -991,7 +1003,9 @@ mod tests {
                 .borrow_mut()
                 .handle(&p4::Request::GetExtras { slot })
             {
-                Handled::Reply(p4::Response::Extras { mode, map, .. }) => Some((mode, map)),
+                Handled::Reply(p4::Response::Extras {
+                    mode, map, stick, ..
+                }) => Some((mode, map, stick)),
                 _ => None,
             }
         }
@@ -1121,6 +1135,12 @@ mod tests {
         f.svc.borrow_mut().engine.toggle_wasd();
         let hb = go(&f, "heartbeat", "", false).unwrap();
         assert!(hb.contains(", analog WASD on"), "{hb}");
+        assert!(hb.contains(", stick SOCD auto"), "{hb}");
+        assert!(
+            go(&f, "heartbeat", "", true)
+                .unwrap()
+                .contains("\"stick_socd\":\"auto\"")
+        );
         assert!(
             go(&f, "heartbeat", "", true)
                 .unwrap()

@@ -81,6 +81,7 @@ pub mod service;
 pub mod settings;
 pub mod socd;
 pub mod sof;
+pub mod stick;
 pub mod store;
 pub mod stream;
 pub mod strokecfg;

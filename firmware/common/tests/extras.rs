@@ -34,6 +34,7 @@ use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::profile::*;
 use steno_common::protocol::*;
 use steno_common::service::{Handled, ProfileService};
+use steno_common::stick::StickSocd;
 
 const W_: usize = DEFAULT_WASD_KEYS[W] as usize;
 const A_: usize = DEFAULT_WASD_KEYS[A] as usize;
@@ -224,7 +225,7 @@ fn racing_puts_w_on_the_right_trigger_and_s_on_the_left() {
             ..GamepadReport::ZERO
         }
     );
-    // A and D still steer on X, and opposite keys subtract
+    // A and D still steer on X, with the stick SOCD (default `last`: A pressed over D steers left at once)
     s.scan(&[(S_, 0), (D_, 1000), (W_, 1000)]);
     let g = s.e.gamepad();
     assert_eq!(
@@ -233,7 +234,7 @@ fn racing_puts_w_on_the_right_trigger_and_s_on_the_left() {
         "a full turn at full throttle: no disc clamp with Y empty"
     );
     s.scan(&[(A_, 1000)]);
-    assert_eq!(s.e.gamepad().x, 0);
+    assert_eq!(s.e.gamepad().x, -32767);
     // throttle and brake together: both triggers (the game decides)
     s.scan(&[(A_, 0), (D_, 0), (S_, 1000)]);
     let g = s.e.gamepad();
@@ -317,6 +318,7 @@ fn a_set_extras_from_before_the_map_sets_the_stick() {
         wasd: [1, 2, 3, 4],
         tap_hold: 64,
         map: WasdMap::RACING,
+        stick: Some(StickSocd::Depth),
     }
     .encode();
     // an old host tool sent 9 bytes (and the report's padding is 0)
@@ -326,10 +328,22 @@ fn a_set_extras_from_before_the_map_sets_the_stick() {
     assert_eq!(map, WasdMap::STICK);
     let mut padded = raw;
     padded[9] = 0;
-    let Ok(Request::SetExtras { map, .. }) = Request::decode_checked(&padded) else {
+    padded[10] = 0;
+    let Ok(Request::SetExtras { map, stick, .. }) = Request::decode_checked(&padded) else {
         panic!()
     };
     assert_eq!(map, WasdMap::STICK);
+    assert_eq!(
+        stick, None,
+        "a request from before stick SOCD keeps the slot's"
+    );
+    let Ok(Request::SetExtras { stick, .. }) = Request::decode_checked(&raw) else {
+        panic!()
+    };
+    assert_eq!(stick, Some(StickSocd::Depth));
+    let mut bad = raw;
+    bad[10] = 7; // 1 + 6: no such rule
+    assert!(Request::decode_checked(&bad).is_err());
 }
 
 const fn bind(key: usize, depth: u16, usage: u8, flags: u8) -> DepthBind {
@@ -482,7 +496,18 @@ fn requests_round_trip() {
         wasd: [1, 2, 3, 4],
         tap_hold: 77,
         map: WasdMap::RACING,
+        stick: None,
     });
+    for s in StickSocd::ALL {
+        round_trip(Request::SetExtras {
+            slot: 2,
+            mode: WasdMode::Analog,
+            wasd: [1, 2, 3, 4],
+            tap_hold: 77,
+            map: WasdMap::STICK,
+            stick: Some(s),
+        });
+    }
     for m in [0, 0x5A, 0xFF] {
         round_trip(Request::SetExtras {
             slot: 1,
@@ -490,6 +515,7 @@ fn requests_round_trip() {
             wasd: [1, 2, 3, 4],
             tap_hold: 64,
             map: WasdMap(m),
+            stick: Some(StickSocd::Last),
         });
     }
     round_trip(Request::GetBind { slot: 3, index: 11 });
@@ -514,6 +540,7 @@ fn bad_requests_get_a_status() {
         wasd: [1, 2, 3, 4],
         tap_hold: 5,
         map: WasdMap::STICK,
+        stick: None,
     }
     .encode();
     raw[3] = raw[4]; // two keys the same
@@ -541,6 +568,15 @@ fn responses_round_trip() {
             wasd: [5, 6, 7, 8],
             tap_hold: 123,
             map: WasdMap::RACING,
+            stick: Some(StickSocd::Neutral),
+        },
+        Response::Extras {
+            slot: 1,
+            mode: WasdMode::Analog,
+            wasd: [5, 6, 7, 8],
+            tap_hold: 123,
+            map: WasdMap::RACING,
+            stick: None,
         },
         Response::Bind {
             slot: 2,
@@ -570,6 +606,7 @@ fn service_session_edits_toggles_and_saves_the_extras() {
             wasd: [1, 2, 3, 4],
             tap_hold: 50,
             map: WasdMap::RACING,
+            stick: Some(StickSocd::First),
         })),
         Response::Ack {
             cmd: cmd::SET_EXTRAS,
@@ -616,7 +653,28 @@ fn service_session_edits_toggles_and_saves_the_extras() {
         "the map is saved with the slot"
     );
     assert_eq!(back.slots[1].extras.map, WasdMap::STICK);
+    assert_eq!(
+        (back.slots[0].extras.stick, back.slots[1].extras.stick),
+        (StickSocd::First, StickSocd::Auto),
+        "so is the stick SOCD"
+    );
     assert_eq!(back, set);
+    // GetExtras answers it, and a SetExtras without one (an older host) keeps it
+    let Handled::Reply(Response::Extras { stick, .. }) =
+        svc.handle(&Request::GetExtras { slot: 0 })
+    else {
+        panic!()
+    };
+    assert_eq!(stick, Some(StickSocd::First));
+    reply(svc.handle(&Request::SetExtras {
+        slot: 0,
+        mode: WasdMode::Analog,
+        wasd: [1, 2, 3, 4],
+        tap_hold: 50,
+        map: WasdMap::STICK,
+        stick: None,
+    }));
+    assert_eq!(svc.engine.slot(0).unwrap().extras.stick, StickSocd::First);
 }
 
 #[test]

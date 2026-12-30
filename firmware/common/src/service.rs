@@ -725,6 +725,7 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
                     wasd: p.extras.wasd,
                     tap_hold: p.extras.tap_hold,
                     map: p.extras.map,
+                    stick: Some(p.extras.stick),
                 },
             ),
             Request::SetExtras {
@@ -733,10 +734,14 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
                 wasd,
                 tap_hold,
                 map,
+                stick,
             } => match self
                 .engine
                 .set_extras(slot as usize, mode, wasd, map, tap_hold)
-            {
+                .and_then(|()| match stick {
+                    Some(s) => self.engine.set_stick_socd(slot as usize, s),
+                    None => Ok(()),
+                }) {
                 Ok(()) => ack(cmd::SET_EXTRAS, Status::Ok, 0),
                 Err(e) => refused(cmd::SET_EXTRAS, e),
             },
