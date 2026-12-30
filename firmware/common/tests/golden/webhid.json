@@ -720,6 +720,10 @@
         {
           "map": 33,
           "name": "racing"
+        },
+        {
+          "map": 51,
+          "name": "rocket"
         }
       ],
       "stick_names": [

@@ -16,6 +16,15 @@
 //! `racing` puts W on the right trigger and S on the left one, A and D stay on the stick's X: the controller layout of
 //! driving games, where the triggers are throttle and brake and the stick's up and down only pitch the car in the air
 //! (Rocket League). The depth of a key is the amount on its axis, the same curve for a trigger as for the stick.
+//! A key mapped to `none` is not on the pad at all: it stays a normal key and types (its keymap action, as in digital
+//! mode).
+//!
+//! **Rocket League mode** is the preset `rocket` in analog mode (`WasdMap::ROCKET`, `Extras::is_rocket`): only A and
+//! D are on the pad (the left stick's X, analog by depth: steering), W and S are `none`, so they keep typing their
+//! letters (the game takes keyboard and controller at once: W/S drive as keys, A/D steer). Fn held + the steno chord
+//! ROBGT turns it on in the active slot (`rocket::RocketChord`, `Engine::enter_rocket`); any Fn+G leaves it for
+//! digital WASD and puts back the map the slot had before (`Engine::toggle_wasd`). RAM only, like Fn+G; a profile save
+//! keeps it.
 //!
 //! # Multi-depth binds
 //!
@@ -172,7 +181,7 @@ pub enum WasdTarget {
     RightTrigger = 1,
     /// The left trigger (HID Z, Linux `ABS_Z`): brake / reverse.
     LeftTrigger = 2,
-    /// Nothing (the key is silent in analog mode).
+    /// Not on the pad: the key stays a normal key and types, as in digital mode.
     Off = 3,
 }
 
@@ -220,12 +229,27 @@ impl WasdMap {
         WasdTarget::LeftTrigger,
         WasdTarget::Stick,
     ]);
+    /// Rocket League mode: A and D the left stick's X (steering, analog by depth), W and S not on the pad (they type).
+    pub const ROCKET: Self = Self::of([
+        WasdTarget::Off,
+        WasdTarget::Stick,
+        WasdTarget::Off,
+        WasdTarget::Stick,
+    ]);
     /// The named presets, as the host tool and the page show them.
-    pub const PRESETS: [(&'static str, Self); 2] =
-        [("stick", Self::STICK), ("racing", Self::RACING)];
+    pub const PRESETS: [(&'static str, Self); 3] = [
+        ("stick", Self::STICK),
+        ("racing", Self::RACING),
+        ("rocket", Self::ROCKET),
+    ];
 
     pub const fn of(t: [WasdTarget; 4]) -> Self {
         Self(t[0] as u8 | (t[1] as u8) << 2 | (t[2] as u8) << 4 | (t[3] as u8) << 6)
+    }
+
+    /// Key `k` (`W`, `A`, `S`, `D`) is on the pad (in analog mode it sends no keyboard output).
+    pub const fn on_pad(self, k: usize) -> bool {
+        !matches!(self.target(k), WasdTarget::Off)
     }
 
     /// Target of key `k` (`W`, `A`, `S`, `D`).
@@ -250,7 +274,7 @@ impl WasdMap {
             .map(|(n, _)| *n)
     }
 
-    /// A preset name (`stick`, `racing`) or a list `W=RT,S=LT,A=LX-,D=LX+` (letters in any case and order; a key
+    /// A preset name (`stick`, `racing`, `rocket`) or a list `W=RT,S=LT,A=LX-,D=LX+` (letters in any case and order; a key
     /// not listed stays on the stick). A key takes its own stick direction (or `stick`), `RT`, `LT` or `none`.
     pub fn parse(s: &str) -> Result<Self, &'static str> {
         let s = s.trim();
@@ -265,7 +289,7 @@ impl WasdMap {
         for part in s.split(',') {
             let (key, to) = part
                 .split_once('=')
-                .ok_or("a map is stick, racing or W=RT,S=LT,A=LX-,D=LX+")?;
+                .ok_or("a map is stick, racing, rocket or W=RT,S=LT,A=LX-,D=LX+")?;
             let k = WASD_LETTERS
                 .iter()
                 .position(|l| l.eq_ignore_ascii_case(key.trim()))
@@ -290,6 +314,14 @@ impl WasdMap {
             };
         }
         Ok(Self::of(t))
+    }
+}
+
+/// `digital`, `analog` or `rocket` (analog with `WasdMap::ROCKET`): the WASD mode as the host tool shows it.
+pub fn show_name(mode: WasdMode, map: WasdMap) -> &'static str {
+    match mode {
+        WasdMode::Analog if map == WasdMap::ROCKET => "rocket",
+        m => m.name(),
     }
 }
 
@@ -345,6 +377,21 @@ impl Extras {
                 flags: 0,
             }; MAX_BINDS],
         }
+    }
+
+    /// Rocket League mode: analog with the `rocket` map (A/D steer on the pad, W/S type).
+    pub fn is_rocket(&self) -> bool {
+        self.mode == WasdMode::Analog && self.map == WasdMap::ROCKET
+    }
+
+    /// Key `k` (`W`, `A`, `S`, `D`) is on the gamepad now: analog mode and not mapped to `none`.
+    pub fn on_pad(&self, k: usize) -> bool {
+        self.mode == WasdMode::Analog && self.map.on_pad(k)
+    }
+
+    /// What a host shows for the mode: `digital`, `analog` or `rocket` (`is_rocket`).
+    pub fn mode_name(&self) -> &'static str {
+        show_name(self.mode, self.map)
     }
 
     /// The four keys must be real and different.

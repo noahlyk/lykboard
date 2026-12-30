@@ -84,6 +84,8 @@ pub struct Engine {
     n_binds: usize,
     wasd_masked: [bool; 4],
     any_masked: bool,
+    /// The map each slot had before Rocket League mode came on (`enter_rocket`), put back when Fn+G leaves it.
+    rocket_prev: [Option<WasdMap>; NUM_SLOTS],
     stick: GamepadReport,
     taps: NkroReport,
     // Wireless mode only (both off, and not touched by `process`'s wired loop, until the app sets them).
@@ -139,6 +141,7 @@ impl Engine {
             n_binds: 0,
             wasd_masked: [false; 4],
             any_masked: false,
+            rocket_prev: [None; NUM_SLOTS],
             stick: GamepadReport::ZERO,
             taps: NkroReport([0; crate::hid::NKRO_REPORT_LEN]),
             noise: None,
@@ -249,13 +252,42 @@ impl Engine {
     }
 
     /// Flips the WASD mode of the active slot; takes effect at the start of the next scan. RAM only (a save keeps
-    /// it). Returns the new mode.
+    /// it). Returns the new mode. In Rocket League mode (`Extras::is_rocket`) it leaves it: digital, with the map the
+    /// slot had before `enter_rocket` (`stick` when that is not known, as after a power cycle with rocket saved).
     pub fn toggle_wasd(&mut self) -> WasdMode {
         let n = self.active_slot();
-        let mode = self.slots[n].extras.mode.toggled();
-        self.slots[n].extras.mode = mode;
+        let e = &mut self.slots[n].extras;
+        if e.is_rocket() {
+            e.mode = WasdMode::Digital;
+            e.map = self.rocket_prev[n].take().unwrap_or(WasdMap::STICK);
+        } else {
+            e.mode = e.mode.toggled();
+        }
+        let mode = e.mode;
         self.touched(n);
         mode
+    }
+
+    /// Rocket League mode on in the active slot (the Fn + ROBGT chord): analog, map `rocket` (A and D steer on the
+    /// stick, W and S type). Remembers the map it replaces for `toggle_wasd`. RAM only. False if it was on already.
+    pub fn enter_rocket(&mut self) -> bool {
+        let n = self.active_slot();
+        let e = &mut self.slots[n].extras;
+        if e.is_rocket() {
+            return false;
+        }
+        if e.map != WasdMap::ROCKET {
+            self.rocket_prev[n] = Some(e.map);
+        }
+        e.mode = WasdMode::Analog;
+        e.map = WasdMap::ROCKET;
+        self.touched(n);
+        true
+    }
+
+    /// The active slot (as of the next scan) is in Rocket League mode.
+    pub fn rocket(&self) -> bool {
+        self.slots[self.active_slot()].extras.is_rocket()
     }
 
     /// Sets mode, WASD keys, their map and tap length of slot `n`. All or nothing. RAM only.
@@ -273,6 +305,8 @@ impl Engine {
         e.wasd = wasd;
         e.map = map;
         e.tap_hold = tap_hold;
+        // a map set by hand: leaving Rocket League mode later goes back to `stick`, not to an older map
+        self.rocket_prev[n] = None;
         self.touched(n);
         Ok(())
     }
@@ -521,13 +555,14 @@ impl Engine {
     /// Takes over the active slot's extras. `all`: the slot changed, so every bind starts fresh.
     fn compile_extras(&mut self, all: bool) {
         let new = self.slots[self.active].extras;
-        if self.extras.mode == WasdMode::Analog && new.mode == WasdMode::Digital {
-            // Hand the keys back silent: a key still down stays quiet until it is up.
-            for (m, &k) in self.wasd_masked.iter_mut().zip(&self.extras.wasd) {
-                *m = self.rt[k as usize].pressed();
+        for k in [W, A, S, D] {
+            if new.on_pad(k) {
+                self.wasd_masked[k] = false;
+            } else if self.extras.on_pad(k) {
+                // Hand a key back from the pad silent: a key still down stays quiet until it is up (digital mode, or
+                // a map that puts it on `none`, as Rocket League mode does with W and S).
+                self.wasd_masked[k] = self.rt[self.extras.wasd[k] as usize].pressed();
             }
-        } else if new.mode == WasdMode::Analog {
-            self.wasd_masked = [false; 4];
         }
         self.any_masked = self.wasd_masked.contains(&true);
         self.n_binds = 0;
@@ -703,10 +738,14 @@ impl Engine {
                 rt: trigger(rt),
                 ..GamepadReport::ZERO
             };
-            for &k in &wasd {
-                self.out[k] = false;
+            for k in [W, A, S, D] {
+                // a key on `none` is not on the pad: it types as a normal key
+                if map.on_pad(k) {
+                    self.out[wasd[k]] = false;
+                }
             }
-        } else if self.any_masked {
+        }
+        if self.any_masked {
             for (m, &k) in self.wasd_masked.iter_mut().zip(&wasd) {
                 if *m && !self.rt[k].pressed() {
                     *m = false;

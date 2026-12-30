@@ -139,6 +139,8 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.strictEqual(lib.wasdMapText(0), 'stick (W=LY- A=LX- S=LY+ D=LX+)');
     const racing = K.wasd_map.presets.find((p) => p.name === 'racing').map;
     assert.strictEqual(lib.wasdMapText(racing), 'racing (W=RT A=LX- S=LT D=LX+)');
+    const rocket = K.wasd_map.presets.find((p) => p.name === 'rocket').map;
+    assert.strictEqual(lib.wasdMapText(rocket), 'rocket (W=none A=LX- S=none D=LX+)');
     // an answer from a board before the map (byte 11 = 0) reads as the stick
     const a = golden.vectors.answers.find((x) => x.name === 'extras');
     const b = unhex(a.bytes); b[11] = 0;
