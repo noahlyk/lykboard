@@ -1596,6 +1596,8 @@ fn full_stages(
         }
         Change::None => {}
     }
+    // keymux's WASD for the game in front lasts as long as its heartbeat
+    profiles.host_tick(ms);
     let raw = *profiles.modes.raw();
     let map = profiles.keymap_for(boot);
     // Fn tapped twice and held: the rescue light. It only watches the keys (`fnlight`).

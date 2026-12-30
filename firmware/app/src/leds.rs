@@ -384,8 +384,9 @@ fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
         // the game mode indicator (R1C1 pink), whichever way game mode came on
         st.game = s.profiles.game_mode();
         // the analog WASD indicator (the keys on the pad gold, or A and D in the Rocket colour): the active slot's
-        // setting, read with the slot so a profile switch never shows one slot's keys with the other's mode
-        let extras = s.profiles.engine.slot(slot as usize).map(|p| p.extras);
+        // setting (keymux's for the game in front while it has one), read with the slot so a profile switch never
+        // shows one slot's keys with the other's mode
+        let extras = s.profiles.engine.extras_in_force(slot as usize);
         st.wasd = extras.is_some_and(|e| e.mode == WasdMode::Analog);
         st.wasd_keys = extras.map_or(0, |e| wasd_pad_mask(&e.wasd, e.map));
         st.wasd_rocket = extras.is_some_and(|e| e.is_rocket());

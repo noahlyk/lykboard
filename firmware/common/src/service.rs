@@ -419,6 +419,7 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
             let _ = self.engine.load_defaults(n);
         }
         self.km_mut().copy_from_slice(&KeymapSet::defaults().slots);
+        let _ = self.engine.set_host_wasd(None);
         self.game = false;
         self.layer = None;
         self.boot_slot = profile::DEFAULT_BOOT_SLOT as u8;
@@ -434,6 +435,13 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
     fn keymap_touched(&mut self, slot: usize) {
         if slot == self.engine.active_slot() {
             self.keymap_gen = self.keymap_gen.wrapping_add(1);
+        }
+    }
+
+    /// Once per scan: the host's WASD (`HostWasd`) ends when its heartbeat has stopped (keymux gone, the PC asleep).
+    pub fn host_tick(&mut self, now: keyengine::Ms) {
+        if self.engine.host_wasd().is_some() && !self.modes.host_alive(now) {
+            let _ = self.engine.set_host_wasd(None);
         }
     }
 
@@ -483,6 +491,24 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
                     self.set_game(mode == 1);
                 }
                 ack(c::GAME_MODE, Status::Ok, u16::from(self.game))
+            }
+            R::HostWasd(op) => {
+                let done = match op {
+                    pk::HostWasdOp::Set(w) => {
+                        // The host is there: a set before its first heartbeat holds
+                        self.modes.heartbeat(now);
+                        self.engine.set_host_wasd(Some(w))
+                    }
+                    pk::HostWasdOp::Clear => self.engine.set_host_wasd(None),
+                    pk::HostWasdOp::Ask => Ok(()),
+                };
+                match done {
+                    Ok(()) => A::HostWasd(self.engine.host_wasd()),
+                    Err(e) => {
+                        let (status, detail) = profile_error_status(e);
+                        ack(c::HOST_WASD, status, detail)
+                    }
+                }
             }
             R::GetKeymap { slot, layer, first } => {
                 let k = &self.km()[slot as usize];

@@ -5,10 +5,12 @@
 //! app decodes a report with `protocol::Request` first and with this module's `Request` when that says
 //! `UnknownCommand`.
 //!
-//! Command ids (`cmd`): 0x61-0x6C requests. **0x70-0x7F are events**: reports the board sends on its own (byte 1 =
+//! Command ids (`cmd`): 0x61-0x6F requests. **0x70-0x7F are events**: reports the board sends on its own (byte 1 =
 //! 0); a host reading answers skips them. **0x80-0xBF are reserved for the steno / tag-team messages** (two-chip
 //! link, keymux handshake); nothing here uses them.
 
+use crate::engine::HostWasd;
+use crate::extras::{WasdMap, WasdMode};
 use crate::keymap::{Action, Keyboard};
 use crate::keymaps::{KeyMode, Keymap, MT_LEN, MtSettings, NUM_LAYERS};
 use crate::keytable::NUM_KEYS;
@@ -33,6 +35,8 @@ pub mod cmd {
     pub const DRY: u8 = 0x6D;
     /// The game mode flag without naming a profile (`Request::GameMode`).
     pub const GAME_MODE: u8 = 0x6E;
+    /// The host's WASD mode and map for one slot (`Request::HostWasd`).
+    pub const HOST_WASD: u8 = 0x6F;
     /// Events (board to host, unasked): 0x70-0x7F.
     pub const EVENT_PROFILE: u8 = 0x70;
     pub const EVENT_CMD: u8 = 0x71;
@@ -114,6 +118,20 @@ pub enum Request {
     GameMode {
         mode: u8,
     },
+    /// The host's WASD (keymux's, for the game in front): byte 1 = 0 clear, 1 set, 2 only ask; a set has the slot in
+    /// byte 2, the `WasdMode` in 3 and the `WasdMap` in 4. While that slot is active its WASD keys run with this mode
+    /// and map instead of the slot's own. RAM only and never saved (`GetExtras` and `SaveProfile` see the slot's own);
+    /// a set counts as a heartbeat, and it ends when cleared, after `modes::HEARTBEAT_TIMEOUT_MS` without a heartbeat,
+    /// with Fn + G on that slot, or on a restart. Answers `Response::HostWasd`.
+    HostWasd(HostWasdOp),
+}
+
+/// What a `HostWasd` request does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostWasdOp {
+    Clear,
+    Set(HostWasd),
+    Ask,
 }
 
 /// One key's tap statistics on the wire.
@@ -171,6 +189,8 @@ pub enum Response {
         stats: [TapStat; TAP_STATS_PER_REPORT],
     },
     Switch(SwitchState),
+    /// The host's WASD after a `HostWasd` request: byte 2 is 1 while one is set, then its slot, mode and map.
+    HostWasd(Option<HostWasd>),
     Ack {
         cmd: u8,
         status: Status,
@@ -293,6 +313,17 @@ impl Request {
                 b[1] = mode;
                 cmd::GAME_MODE
             }
+            Self::HostWasd(op) => {
+                match op {
+                    HostWasdOp::Clear => {}
+                    HostWasdOp::Set(w) => {
+                        b[1] = 1;
+                        b[2..5].copy_from_slice(&[w.slot, w.mode as u8, w.map.0]);
+                    }
+                    HostWasdOp::Ask => b[1] = 2,
+                }
+                cmd::HOST_WASD
+            }
         };
         b
     }
@@ -402,6 +433,16 @@ impl Request {
                 m @ 0..=2 => Self::GameMode { mode: m },
                 _ => return Err((Status::BadArgument, 0)),
             },
+            cmd::HOST_WASD => Self::HostWasd(match at(1)? {
+                0 => HostWasdOp::Clear,
+                1 => HostWasdOp::Set(HostWasd {
+                    slot: slot_ok(at(2)?).map_err(|s| (s, 0))?,
+                    mode: WasdMode::from_u8(at(3)?).ok_or((Status::BadArgument, 3))?,
+                    map: WasdMap(at(4)?),
+                }),
+                2 => HostWasdOp::Ask,
+                _ => return Err((Status::BadArgument, 1)),
+            }),
             _ => return Err((Status::UnknownCommand, 0)),
         })
     }
@@ -490,6 +531,12 @@ impl Response {
                 b[4] = s.pending.unwrap_or(0xFF);
                 b[5] = s.keymap_page;
             }
+            Self::HostWasd(w) => {
+                b[0] = cmd::HOST_WASD;
+                if let Some(w) = w {
+                    b[2..6].copy_from_slice(&[1, w.slot, w.mode as u8, w.map.0]);
+                }
+            }
             Self::Ack {
                 cmd: c,
                 status,
@@ -519,6 +566,7 @@ impl Response {
                 | cmd::GET_KEY_MODES
                 | cmd::GET_TAP_STATS
                 | cmd::HOST_HEARTBEAT
+                | cmd::HOST_WASD
         );
         if status != Status::Ok || !has_payload {
             return Some(Self::Ack {
@@ -592,6 +640,14 @@ impl Response {
                 pending: (b[3] & 4 != 0).then_some(b[4]),
                 keymap_page: b[5],
                 dry_on: b[3] & 8 != 0,
+            }),
+            cmd::HOST_WASD => Self::HostWasd(match b[2] {
+                0 => None,
+                _ => Some(HostWasd {
+                    slot: b[3],
+                    mode: WasdMode::from_u8(b[4])?,
+                    map: WasdMap(b[5]),
+                }),
             }),
             _ => return None,
         })
