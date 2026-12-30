@@ -503,6 +503,56 @@ fn the_parser_refuses_broken_descriptors() {
     }
 }
 
+/// The gamepad's axes in report order, each with its logical range: Linux `hid-generic` maps Generic Desktop X, Y,
+/// Rx, Ry, Z, Rz to `ABS_X`, `ABS_Y`, `ABS_RX`, `ABS_RY`, `ABS_Z`, `ABS_RZ`, and SDL's mapping of an unknown pad
+/// (with RX/RY present) takes `ABS_Z`/`ABS_RZ` as the left/right trigger. Windows DirectInput: Z axis, Z rotation.
+#[test]
+fn gamepad_is_two_sticks_and_two_triggers_in_the_xbox_places() {
+    let d = gamepad::GAMEPAD_REPORT_DESCRIPTOR;
+    let (mut i, mut page, mut min, mut max) = (0, 0u32, 0i64, 0i64);
+    let mut pending: Vec<u32> = Vec::new();
+    let mut axes: Vec<(u32, i64, i64)> = Vec::new();
+    while i < d.len() {
+        let p = d[i];
+        let n = [0, 1, 2, 4][(p & 3) as usize];
+        let data = &d[i + 1..i + 1 + n];
+        let u = data.iter().rev().fold(0u32, |a, &b| a << 8 | u32::from(b));
+        let s = match n {
+            1 => i64::from(data[0] as i8),
+            2 => i64::from(i16::from_le_bytes([data[0], data[1]])),
+            _ => i64::from(u),
+        };
+        match p & 0xFC {
+            0x04 => page = u,
+            0x14 => min = s,
+            0x24 => max = s,
+            0x08 if page == 0x01 => pending.push(u),
+            0x80 => {
+                if page == 0x01 {
+                    axes.extend(pending.iter().map(|&u| (u, min, max)));
+                }
+                pending.clear();
+            }
+            0xA0 => pending.clear(), // the collection's own usage (Game Pad)
+            _ => {}
+        }
+        i += 1 + n;
+    }
+    assert_eq!(
+        axes,
+        vec![
+            (0x30, -32767, 32767), // X: left stick
+            (0x31, -32767, 32767), // Y
+            (0x33, -32767, 32767), // Rx: right stick
+            (0x34, -32767, 32767), // Ry
+            (0x32, 0, 32767),      // Z: left trigger, released at 0
+            (0x35, 0, 32767),      // Rz: right trigger
+        ]
+    );
+    assert_eq!(gamepad::TRIGGER_MAX as i64, 32767);
+    assert_eq!(gamepad::AXIS_MAX as i64, 32767);
+}
+
 #[test]
 fn bits_for_a_range() {
     assert_eq!(bits_needed(0, 1), 1);

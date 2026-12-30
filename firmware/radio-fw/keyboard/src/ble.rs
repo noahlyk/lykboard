@@ -130,8 +130,11 @@ struct HidService {
     mouse: [u8; 7],
     #[descriptor(uuid = "2908", read = encrypted, value = [4u8, 1u8])]
     #[characteristic(uuid = "2a4d", read, notify, permissions(encrypted))]
-    gamepad: [u8; 10],
+    gamepad: [u8; 14],
 }
+
+// the gamepad characteristic is one report long (14 bytes since the triggers)
+const _: () = assert!(steno_common::gamepad::GAMEPAD_REPORT_LEN == 14);
 
 #[gatt_service(uuid = service::BATTERY)]
 struct BatteryService {

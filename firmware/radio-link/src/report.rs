@@ -45,17 +45,10 @@ impl Report {
             }
             kind::CONSUMER => Self::Consumer(ConsumerReport([*b.first()?, *b.get(1)?])),
             kind::MOUSE => Self::Mouse(MouseReport::from_bytes(b.get(..MOUSE_REPORT_LEN)?)?),
-            kind::GAMEPAD => {
-                let g = b.get(..GAMEPAD_REPORT_LEN)?;
-                let at = |i: usize| i16::from_le_bytes([g[i], g[i + 1]]);
-                Self::Gamepad(GamepadReport {
-                    buttons: u16::from_le_bytes([g[0], g[1]]),
-                    x: at(2),
-                    y: at(4),
-                    rx: at(6),
-                    ry: at(8),
-                })
-            }
+            // a keyboard from before the triggers sends 10 bytes: its triggers read as released
+            kind::GAMEPAD => Self::Gamepad(GamepadReport::from_bytes(
+                b.get(..GAMEPAD_REPORT_LEN).unwrap_or(b),
+            )?),
             _ => return None,
         })
     }
