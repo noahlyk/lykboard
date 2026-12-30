@@ -232,9 +232,13 @@ profile / socd commands (travel values are thousandths of the calibrated travel,
   socd get <slot>                   the SOCD pairs of a slot
   socd set <slot> <pair> <keyA> <keyB> <off|neutral|last|first|depth> [--hysteresis N]
   wasd get <slot>                   analog WASD mode (digital, analog or rocket), the four keys, where they go (map)
-                                    and the tap length of a slot
+                                    and the tap length of a slot; only the gaming slot's mode runs (another slot's
+                                    is stored and ignored: its W A S D type, and `get` says so)
   wasd set <slot> <digital|analog|rocket> [--keys W,A,S,D as four key ids] [--map M] [--tap-scans N]
                                     [--socd auto|last|first|neutral|depth|classic]
+                                    the mode runs only in the gaming slot (while gaming is active: the game mode key,
+                                    keymux's game mode); Fn+G steps gaming's; set on another slot it is stored and
+                                    ignored
                                     M: stick (W A S D on the left stick), racing (W right trigger, S left trigger,
                                     A D the stick's X: driving games), rocket (A D the stick's X, W S type: Rocket
                                     League mode, what `rocket` sets and the third Fn+G step) or a list
@@ -246,8 +250,8 @@ profile / socd commands (travel values are thousandths of the calibrated travel,
                                     back), first, neutral (centred while both are down), depth (the deeper key),
                                     classic (no SOCD: right minus left), auto (default: the slot's SOCD pair on
                                     those keys, else last)
-  wasd toggle                       the active slot to the next WASD mode, as one Fn+G press: digital -> analog
-                                    (the slot's map) -> rocket -> digital ...
+  wasd toggle                       the gaming slot to the next WASD mode from any profile, as one Fn+G press:
+                                    digital -> analog (the slot's map) -> rocket -> digital ...
   bind list <slot>                  the depth binds of a slot
   bind set <slot> <0-11> <key> <depth 1-1000> <usage> [--mute on|off] [--when down|up|held]
                                     when <key> goes past <depth>, tap <usage> (a-z, 0-9, space, enter, esc, tab,
@@ -1062,6 +1066,23 @@ pub fn bind_text(i: usize, b: DepthBind) -> String {
     )
 }
 
+/// Whether slot `slot`'s WASD mode runs on the board: only the gaming slot's does.
+const fn runs(slot: u8) -> bool {
+    slot as usize == steno_common::profile::GAMING_SLOT
+}
+
+/// What `wasd get` / `set` add for an analog mode the board stores but never runs (a slot that is not gaming).
+fn ignored_note(slot: u8, mode: WasdMode) -> String {
+    if runs(slot) || mode == WasdMode::Digital {
+        String::new()
+    } else {
+        format!(
+            "warning: only the gaming profile's WASD mode runs; {} stores this one and its W A S D type (Fn+G and `wasd toggle` change gaming's)\n",
+            slot_name(slot)
+        )
+    }
+}
+
 fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
     match cmd {
         Cmd::Wasd(WasdCmd::Get { slot }) => {
@@ -1077,8 +1098,9 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
                     .map(|(n, (l, t))| format!("\"{l}\":{}", json_str(t.name(n))))
                     .collect();
                 format!(
-                    "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\",\"keys\":[{}],\"tap_scans\":{tap},\"map\":{},\"targets\":{{{}}},\"stick_socd\":{},\"stick_socd_text\":{}}}\n",
+                    "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\",\"runs\":{},\"keys\":[{}],\"tap_scans\":{tap},\"map\":{},\"targets\":{{{}}},\"stick_socd\":{},\"stick_socd_text\":{}}}\n",
                     show_name(mode, map),
+                    runs(*slot),
                     names
                         .iter()
                         .map(|n| json_str(n))
@@ -1091,7 +1113,7 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
                 )
             } else {
                 format!(
-                    "slot {slot} ({}): WASD {}{} on {}, map {}, stick SOCD {socd}, taps last {tap} scans\n",
+                    "slot {slot} ({}): WASD {}{} on {}, map {}, stick SOCD {socd}, taps last {tap} scans\n{}",
                     slot_name(*slot),
                     show_name(mode, map),
                     if show_name(mode, map) == "rocket" {
@@ -1100,7 +1122,8 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
                         ""
                     },
                     names.join(" "),
-                    map_text(map)
+                    map_text(map),
+                    ignored_note(*slot, mode)
                 )
             })
         }
@@ -1138,10 +1161,11 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
                 )
             } else {
                 format!(
-                    "slot {slot} WASD {}, map {}, stick SOCD {} (RAM only; `profile save` keeps it)\n",
+                    "slot {slot} WASD {}, map {}, stick SOCD {} (RAM only; `profile save` keeps it)\n{}",
                     show_name(*mode, map),
                     map_text(map),
-                    stick.map_or("classic", |s| s.name())
+                    stick.map_or("classic", |s| s.name()),
+                    ignored_note(*slot, *mode)
                 )
             })
         }
@@ -1152,7 +1176,7 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
             Ok(if json {
                 format!("{{\"ok\":true,\"mode\":\"{name}\"}}\n")
             } else {
-                format!("WASD is now {name}\n")
+                format!("gaming WASD is now {name}\n")
             })
         }
         Cmd::Bind(BindCmd::List { slot }) => {
@@ -1582,18 +1606,56 @@ mod tests {
         assert!(go(&f, "wasd", "set gaming analog --socd sum", false).is_err());
         go(&f, "wasd", "set gaming analog --socd auto", false).unwrap();
         go(&f, "socd", "set gaming 0 R4C2 R4C4 off", false).unwrap();
-        // the active slot is typing (digital): toggle is one Fn+G step, digital -> analog -> rocket -> digital
+        // the active slot is typing: toggle is one Fn+G step of the gaming slot's (analog here), analog -> rocket ->
+        // digital -> analog; typing's own stays digital
         assert_eq!(
             go(&f, "wasd", "toggle", false).unwrap(),
-            "WASD is now analog\n"
+            "gaming WASD is now rocket\n"
         );
         assert_eq!(
             go(&f, "wasd", "toggle", true).unwrap(),
-            "{\"ok\":true,\"mode\":\"rocket\"}\n"
+            "{\"ok\":true,\"mode\":\"digital\"}\n"
         );
         assert_eq!(
             go(&f, "wasd", "toggle", false).unwrap(),
-            "WASD is now digital\n"
+            "gaming WASD is now analog\n"
+        );
+        assert_eq!(f.svc.borrow().engine.active_slot(), 1);
+        assert_eq!(
+            f.svc.borrow().engine.slot(1).unwrap().extras.mode,
+            WasdMode::Digital
+        );
+        // a mode on another slot: stored, and both `set` and `get` say it does not run
+        let s = go(&f, "wasd", "set typing analog", false).unwrap();
+        assert!(
+            s.contains("warning: only the gaming profile's WASD mode runs; typing stores this one"),
+            "{s}"
+        );
+        let g = go(&f, "wasd", "get typing", false).unwrap();
+        assert!(
+            g.contains("WASD analog") && g.contains("warning: only the gaming profile's"),
+            "{g}"
+        );
+        assert!(
+            go(&f, "wasd", "get typing", true)
+                .unwrap()
+                .contains("\"runs\":false")
+        );
+        assert!(
+            go(&f, "wasd", "get gaming", true)
+                .unwrap()
+                .contains("\"runs\":true")
+        );
+        assert!(
+            !go(&f, "wasd", "get gaming", false)
+                .unwrap()
+                .contains("warning")
+        );
+        go(&f, "wasd", "set typing digital", false).unwrap();
+        assert!(
+            !go(&f, "wasd", "get typing", false)
+                .unwrap()
+                .contains("warning")
         );
         go(&f, "bind", "set gaming 0 R3C4 400 e --mute on", false).unwrap();
         go(&f, "bind", "set gaming 5 R3C3 900 shift --when held", false).unwrap();

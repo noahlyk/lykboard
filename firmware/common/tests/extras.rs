@@ -633,14 +633,23 @@ fn service_session_edits_toggles_and_saves_the_extras() {
             bind: b
         }
     );
-    // active slot is 1 (typing): toggling flips that one
+    // active slot is 1 (typing): toggling steps the gaming slot's all the same (analog racing -> Rocket League ->
+    // digital -> analog racing again), never typing's
+    for detail in [2, 0, 1] {
+        assert_eq!(
+            reply(svc.handle(&Request::ToggleWasd)),
+            Response::Ack {
+                cmd: cmd::TOGGLE_WASD,
+                status: Status::Ok,
+                detail
+            }
+        );
+    }
+    assert_eq!(svc.engine.active_slot(), 1);
     assert_eq!(
-        reply(svc.handle(&Request::ToggleWasd)),
-        Response::Ack {
-            cmd: cmd::TOGGLE_WASD,
-            status: Status::Ok,
-            detail: 1
-        }
+        svc.engine.slot(1).unwrap().extras.mode,
+        WasdMode::Digital,
+        "typing's own mode is not touched"
     );
     // save slot 0 and read it back from the page
     let Handled::Save { slot } = svc.handle(&Request::SaveProfile { slot: 0 }) else {
@@ -887,7 +896,7 @@ fn a_map_set_by_hand_in_rocket_league_mode_forgets_the_older_one() {
 }
 
 #[test]
-fn rocket_is_per_slot() {
+fn rocket_is_the_gaming_slots_and_runs_only_there() {
     let mut s = Sim::new(Extras::new());
     s.e.cycle_wasd();
     s.e.cycle_wasd();
@@ -895,12 +904,20 @@ fn rocket_is_per_slot() {
     assert!(s.e.rocket());
     s.e.activate(1).unwrap();
     s.scan(&[]);
-    assert!(!s.e.rocket(), "typing is still digital");
+    assert!(
+        s.e.rocket(),
+        "the gaming slot's setting, whatever is active"
+    );
+    assert_eq!(s.e.wasd_mode(), WasdMode::Digital, "typing's keys type");
     let out = s.scan(&[(A_, 1000)]);
     assert!(out[A_]);
+    assert!(s.e.gamepad().is_neutral());
     s.e.activate(0).unwrap();
     s.scan(&[(A_, 0)]);
     assert!(s.e.rocket());
+    let out = s.scan(&[(A_, 1000)]);
+    assert!(!out[A_], "back in gaming A steers");
+    assert!(s.e.gamepad().x < 0);
 }
 
 #[test]
@@ -937,23 +954,24 @@ fn rocket_through_the_service_is_saved_with_the_slot_and_toggle_wasd_cycles() {
         }) => detail,
         h => panic!("{h:?}"),
     };
-    // the active slot is typing (1): `wasd toggle` (one Fn+G) twice: analog, then Rocket League; the ack says which
+    // the active slot is typing (1): `wasd toggle` (one Fn+G) twice steps the gaming slot's: analog, then Rocket
+    // League; the ack says which
     assert_eq!(toggle(&mut svc), WasdState::Analog as u16);
     assert_eq!(toggle(&mut svc), WasdState::Rocket as u16);
     assert!(svc.engine.rocket());
-    let Handled::Reply(Response::Extras { mode, map, .. }) =
-        svc.handle(&Request::GetExtras { slot: 1 })
-    else {
-        panic!()
+    let extras = |svc: &mut ProfileService, slot| match svc.handle(&Request::GetExtras { slot }) {
+        Handled::Reply(Response::Extras { mode, map, .. }) => (mode, map),
+        h => panic!("{h:?}"),
     };
-    assert_eq!((mode, map), (WasdMode::Analog, WasdMap::ROCKET));
-    let Handled::Save { slot } = svc.handle(&Request::SaveProfile { slot: 1 }) else {
+    assert_eq!(extras(&mut svc, 0), (WasdMode::Analog, WasdMap::ROCKET));
+    assert_eq!(extras(&mut svc, 1), (WasdMode::Digital, WasdMap::STICK));
+    let Handled::Save { slot } = svc.handle(&Request::SaveProfile { slot: 0 }) else {
         panic!()
     };
     let set = svc.plan_save(slot, None).unwrap();
     let back = ProfileSet::deserialize(&set.serialize()).unwrap();
-    assert!(back.slots[1].extras.is_rocket(), "profile save keeps it");
-    assert!(!back.slots[0].extras.is_rocket());
+    assert!(back.slots[0].extras.is_rocket(), "profile save keeps it");
+    assert!(!back.slots[1].extras.is_rocket());
     let mut e = Engine::new(back);
     assert!(e.rocket(), "and it boots in it");
     // the third press leaves it: digital

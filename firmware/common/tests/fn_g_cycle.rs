@@ -1,5 +1,6 @@
 //! Fn+G as the board runs it (`app`'s keymap pass, then `Keyboard::take_toggle` into `Engine::cycle_wasd`): every
-//! press steps the active slot's WASD at once (digital, analog, Rocket League, digital ...), nothing is counted or
+//! press steps the gaming slot's WASD at once (digital, analog, Rocket League, digital ...), from whichever profile is
+//! active (only gaming's runs), nothing is counted or
 //! waited for, other Fn keys between the presses change nothing, and the Fn keys the old Rocket League chord (Fn +
 //! ROBGT) held back (F Shift, K Up, L Right, P Insert, the inner left thumb Enter) are in the report on the very scan
 //! they go down.
@@ -29,8 +30,13 @@ struct Sim {
 
 impl Sim {
     fn new() -> Self {
+        Self::in_slot(0)
+    }
+
+    /// The same with `slot` active.
+    fn in_slot(slot: u8) -> Self {
         let mut set = ProfileSet::defaults();
-        set.boot_slot = 0;
+        set.boot_slot = slot;
         Self {
             kb: Keyboard::new(),
             e: Engine::new(set),
@@ -90,6 +96,30 @@ fn every_fn_g_press_steps_at_once_off_analog_rocket_off() {
             [Analog, Rocket, Digital, Analog, Rocket, Digital, Analog],
             "{gap} ms apart: the step is on the scan G goes down"
         );
+    }
+}
+
+#[test]
+fn every_fn_g_press_in_typing_or_steno_steps_the_gaming_slot_and_no_other() {
+    use WasdState::{Analog, Digital, Rocket};
+    for slot in [1u8, 2] {
+        let mut s = Sim::in_slot(slot);
+        s.key(FN, true, 1);
+        let seen: Vec<_> = (0..4).map(|_| s.tap_g(50)).collect();
+        assert_eq!(seen, [Analog, Rocket, Digital, Analog], "slot {slot}");
+        assert_eq!(s.e.active_slot(), slot as usize, "no profile switch");
+        for n in 1..4 {
+            assert_eq!(
+                WasdState::of(&s.e.slot(n).unwrap().extras),
+                Digital,
+                "slot {slot}: slot {n} untouched"
+            );
+        }
+        // the keys of the active slot still type W (the engine compiles digital outside gaming)
+        let mut depth = [0u16; NUM_KEYS];
+        depth[k("R3C3")] = 1000;
+        assert!(s.e.process(&depth)[k("R3C3")], "slot {slot}: W is a key");
+        assert!(s.e.gamepad().is_neutral());
     }
 }
 

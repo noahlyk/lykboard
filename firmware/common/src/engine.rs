@@ -25,8 +25,13 @@
 //! press. A mode change releases the keys it hands over: going analog drops their key output at once, going digital
 //! keeps a key that is still held silent until it has been released (no stray press from the switch itself).
 //!
+//! Only the gaming slot's WASD mode runs (`GAMING_SLOT`): while any other slot is active its WASD keys are plain keys,
+//! whatever mode it has stored (kept for the page and the host, never compiled). Fn+G (`cycle_wasd`) steps the gaming
+//! slot's mode from whichever profile is active.
+//!
 //! The host can set a slot's WASD mode and map on top of the slot's own (`HostWasd`, keymux's for the game in front):
-//! it is compiled in while that slot is active and is never part of the slot, so a save never stores it.
+//! it is compiled in while that slot is active (so only the gaming slot's has an effect) and is never part of the
+//! slot, so a save never stores it.
 //!
 //! Nothing here writes flash: persistence is `ProfileSet::saved` plus the app's store.
 
@@ -38,7 +43,9 @@ use crate::gamepad::{GamepadReport, stick_from_axes, trigger};
 use crate::hid::NkroReport;
 use crate::keytable::NUM_KEYS;
 use crate::noisefloor::NoiseFloor;
-use crate::profile::{KeyParams, NUM_SLOTS, Profile, ProfileError, ProfileSet, RtMode, STENO_SLOT};
+use crate::profile::{
+    GAMING_SLOT, KeyParams, NUM_SLOTS, Profile, ProfileError, ProfileSet, RtMode, STENO_SLOT,
+};
 use crate::rt::{KeyState, RtConfig, Scaler};
 use crate::socd::{MAX_SOCD_PAIRS, PairState, SocdPair};
 use crate::stick::{AxisRule, AxisState, StickSocd};
@@ -259,7 +266,7 @@ impl Engine {
         self.cfg[i].actuation - self.cfg[i].release_hysteresis
     }
 
-    /// Left stick and triggers of the last `process` (neutral unless the active slot is in analog WASD mode).
+    /// Left stick and triggers of the last `process` (neutral unless the gaming slot is active in analog WASD mode).
     pub const fn gamepad(&self) -> GamepadReport {
         self.stick
     }
@@ -269,21 +276,22 @@ impl Engine {
         &self.taps
     }
 
-    /// WASD mode in force (changes at scan boundaries only).
+    /// WASD mode in force (changes at scan boundaries only): digital in every slot but gaming.
     pub const fn wasd_mode(&self) -> WasdMode {
         self.extras.mode
     }
 
-    /// Fn+G (and `ToggleWasd`): the active slot's WASD to the next of digital, analog, Rocket League, digital ...
-    /// (`WasdState::next`); takes effect at the start of the next scan. RAM only (a save keeps it). Returns the new
-    /// state. Analog is the slot's own map (`stick` by default, `racing` if set). Rocket League mode (analog, map
+    /// Fn+G (and `ToggleWasd`): the gaming slot's WASD to the next of digital, analog, Rocket League, digital ...
+    /// (`WasdState::next`), whichever slot is active: the mode only runs in the gaming slot, so a press in typing or
+    /// steno changes what gaming will do and nothing the keys do now. Takes effect at the start of the next scan
+    /// (while gaming is active). RAM only (a save of the gaming slot keeps it). Returns the new state. Analog is the slot's own map (`stick` by default, `racing` if set). Rocket League mode (analog, map
     /// `rocket`: A and D steer on the stick, W and S type) remembers the map it replaces, and leaving it puts that back
     /// (`stick` when it is not known, as after a power cycle with rocket saved).
     ///
-    /// A host WASD on the slot ends here: the step goes from what the keys did with it, so Fn + G always changes what
-    /// the keys do, and the host's is not put back until the host sets it again.
+    /// A host WASD on the gaming slot ends here: the step goes from what the keys did with it, so Fn + G always
+    /// changes what the keys do, and the host's is not put back until the host sets it again.
     pub fn cycle_wasd(&mut self) -> WasdState {
-        let n = self.active_slot();
+        let n = GAMING_SLOT;
         let from = self
             .extras_in_force(n)
             .map_or(WasdState::Digital, |e| WasdState::of(&e));
@@ -310,14 +318,27 @@ impl Engine {
         to
     }
 
-    /// The active slot (as of the next scan) is in Rocket League mode (its own, or the host's WASD).
+    /// The gaming slot is in Rocket League mode (its own, or the host's WASD), whether it is active or not.
     pub fn rocket(&self) -> bool {
-        self.extras_in_force(self.active_slot())
-            .is_some_and(|e| e.is_rocket())
+        self.gaming_wasd().is_rocket()
     }
 
-    /// Slot `n`'s extras as its keys run them while it is active: the host's WASD mode and map in place of its own
-    /// while the host has one on it (what the indicators show; `slot` has the slot's own).
+    /// The gaming slot's extras in force (`extras_in_force`): the WASD mode Fn+G steps and the LEDs show, which runs
+    /// while the gaming slot is active ([`Self::wasd_runs`]).
+    pub fn gaming_wasd(&self) -> Extras {
+        self.extras_in_force(GAMING_SLOT)
+            .unwrap_or(self.slots[GAMING_SLOT].extras)
+    }
+
+    /// Whether slot `n`'s WASD mode runs while it is active: only the gaming slot's does. The others' stored mode
+    /// (`wasd set`, older pages) is kept but never compiled: their WASD keys type.
+    pub const fn wasd_runs(n: usize) -> bool {
+        n == GAMING_SLOT
+    }
+
+    /// Slot `n`'s extras with the host's WASD mode and map in place of its own while the host has one on it (`slot`
+    /// has the slot's own). What its keys run while it is active, except that only the gaming slot's WASD mode runs
+    /// ([`Self::wasd_runs`]).
     pub fn extras_in_force(&self, n: usize) -> Option<Extras> {
         let mut e = self.slots.get(n)?.extras;
         if let Some(h) = self.host_wasd
@@ -629,11 +650,15 @@ impl Engine {
     }
 
     /// Takes over the active slot's extras (the host's WASD mode and map in place of its own, while it has one).
+    /// Outside the gaming slot the WASD mode is digital whatever is stored ([`Self::wasd_runs`]); its binds still run.
     /// `all`: the slot changed, so every bind starts fresh.
     fn compile_extras(&mut self, all: bool) {
-        let new = self
+        let mut new = self
             .extras_in_force(self.active)
             .unwrap_or(self.slots[self.active].extras);
+        if !Self::wasd_runs(self.active) {
+            new.mode = WasdMode::Digital;
+        }
         for k in [W, A, S, D] {
             if new.on_pad(k) {
                 self.wasd_masked[k] = false;

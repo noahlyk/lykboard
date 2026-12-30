@@ -338,7 +338,7 @@ pub enum Request {
         slot: u8,
     },
     /// Set them. RAM only. The mode takes effect at the start of the next scan, with every WASD output released
-    /// first. `map` is byte 9 (a request from before the map has none and sets `stick`). `stick` is byte 10: 0
+    /// first; only the gaming slot's mode ever runs (`engine::Engine::wasd_runs`), another slot's is stored and ignored. `map` is byte 9 (a request from before the map has none and sets `stick`). `stick` is byte 10: 0
     /// keeps the slot's stick SOCD (a request from before it), 1 + `StickSocd` sets it.
     SetExtras {
         slot: u8,
@@ -359,8 +359,8 @@ pub enum Request {
         index: u8,
         bind: DepthBind,
     },
-    /// The active slot to the next WASD mode (what Fn + G does: digital, analog, Rocket League, digital ...). Answers
-    /// with the new `extras::WasdState` in `detail` (0 digital, 1 analog, 2 rocket).
+    /// The gaming slot to the next WASD mode, whichever slot is active (what Fn + G does: digital, analog, Rocket
+    /// League, digital ...). Answers with the new `extras::WasdState` in `detail` (0 digital, 1 analog, 2 rocket).
     ToggleWasd,
     /// Depth-aware stroke settings of a slot.
     GetStroke {

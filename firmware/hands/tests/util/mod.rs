@@ -210,6 +210,10 @@ impl Board {
         }
         // auto rapid trigger follows the layers now on, as the scan task does it
         self.svc.sync_rt(&self.kb, boot);
+        // Fn + G: the gaming profile's next WASD mode, from any profile, as the scan task does it
+        if self.kb.take_toggle() {
+            self.svc.engine.cycle_wasd();
+        }
         while let Some(e) = self.kb.take_event() {
             if let BoardEvent::Cmd { id, down } = e
                 && self.svc.dry.command(id, down, self.ms)

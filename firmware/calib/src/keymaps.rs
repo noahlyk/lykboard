@@ -68,7 +68,9 @@ keymap commands (protocol 5; edits are RAM only until `profile save <slot>`, whi
   mode get <slot>                           per-key mode (normal, stream, raw)
   mode set <slot> <normal|stream|raw> --keys all|R3C4,R3C5,...
   taps                                      tap statistics of every key (average tap, samples, thresholds)
-  heartbeat                                 host heartbeat; prints the active slot, its analog WASD, override and raw-key state
+  heartbeat                                 host heartbeat; prints the active slot, the gaming profile's analog WASD (it
+                                            runs only while gaming is active; elsewhere W A S D type), override and raw-key
+                                            state
 actions: a | ctrl+shift+t | trans | none | mo:N | tg:N | to:N | mt:tap/hold | lt:tap/layer | dt:tap/double | osm:mod | cmd:N |
          profile:N[/layer] | socd:key/opposing | game | led:toggle|up|down|mode|depth | knob:volup|voldown|briup|bridown|scrollup|scrolldown|scrollleft|scrollright|up|down|left|right|ledup|leddown | consumer:0xNN | mouse:left|right|up|down|wheelup|wheeldown|panleft|panright|btn1-5 | fn |
          mouselayer | boot | wasd
@@ -877,13 +879,16 @@ pub fn run(link: &dyn KeyLink, cmd: &Cmd, json: bool) -> Result<String, String> 
         }
         Cmd::Heartbeat => {
             let s = switch_state(link)?;
-            // analog WASD is per slot: the active one's (Fn+G flips it, `profile save` keeps it), or keymux's for the
-            // game in front while it has one on that slot (`HostWasd`; an older firmware has none)
+            // only the gaming slot's analog WASD runs (Fn+G steps it from any slot, `profile save` keeps it), or
+            // keymux's for the game in front while it has one on gaming (`HostWasd`; an older firmware has none); it
+            // is in force while gaming is the active slot, elsewhere W A S D type
+            let gaming = steno_common::profile::GAMING_SLOT as u8;
             let host = match link.call5(Request::HostWasd(HostWasdOp::Ask)) {
-                Ok(Response::HostWasd(Some(w))) if w.slot == s.active => Some(w),
+                Ok(Response::HostWasd(Some(w))) if w.slot == gaming => Some(w),
                 _ => None,
             };
-            let own = link.wasd(s.active);
+            let own = link.wasd(gaming);
+            let live = s.active == gaming;
             // keymux's WASD sets mode and map only: the slot's own stick SOCD stays in force
             let wasd = host.map(|w| (w.mode, w.map, own.and_then(|o| o.2))).or(own);
             o = if json {
@@ -896,7 +901,7 @@ pub fn run(link: &dyn KeyLink, cmd: &Cmd, json: bool) -> Result<String, String> 
                     s.keymap_page,
                     wasd.map_or_else(
                         || "null".into(),
-                        |(m, _, _)| (m == WasdMode::Analog).to_string()
+                        |(m, _, _)| (live && m == WasdMode::Analog).to_string()
                     ),
                     wasd.map_or_else(
                         || "null".into(),
@@ -911,15 +916,26 @@ pub fn run(link: &dyn KeyLink, cmd: &Cmd, json: bool) -> Result<String, String> 
                     "active slot {} ({}){}{}{}{}{}{}, keymap page {}",
                     s.active,
                     SLOT_NAMES.get(s.active as usize).unwrap_or(&"?"),
-                    match wasd {
-                        Some((WasdMode::Analog, WasdMap::ROCKET, _)) => {
-                            ", analog WASD rocket (Rocket League: A D steer on the stick, W S type)"
+                    {
+                        let what = match wasd {
+                            Some((WasdMode::Analog, WasdMap::ROCKET, _)) => {
+                                "analog WASD rocket (Rocket League: A D steer on the stick, W S type)"
+                            }
+                            Some((WasdMode::Analog, _, _)) => {
+                                "analog WASD on (W A S D are a gamepad stick)"
+                            }
+                            Some((WasdMode::Digital, _, _)) => "analog WASD off",
+                            None => "",
+                        };
+                        match wasd {
+                            None => String::new(),
+                            Some((WasdMode::Analog, ..)) if !live => {
+                                format!(
+                                    ", W A S D type (the gaming profile's {what}, in gaming only)"
+                                )
+                            }
+                            Some(_) => format!(", {what}"),
                         }
-                        Some((WasdMode::Analog, _, _)) => {
-                            ", analog WASD on (W A S D are a gamepad stick)"
-                        }
-                        Some((WasdMode::Digital, _, _)) => ", analog WASD off",
-                        None => "",
                     },
                     if host.is_some() {
                         " (keymux's for the game in front, RAM only)"
@@ -1125,7 +1141,8 @@ mod tests {
         assert_eq!(md, "R3C3 raw\nR3C4 raw\n");
         let hb = go(&f, "heartbeat", "", false).unwrap();
         assert!(hb.starts_with("active slot 1 (typing)"), "{hb}");
-        // analog WASD of the active slot: off by default, on after Fn+G (the step the board runs)
+        // the gaming profile's analog WASD: off by default; Fn+G in typing (the step the board runs) turns gaming's on,
+        // and typing's keys still type
         assert!(hb.contains(", analog WASD off"), "{hb}");
         assert!(
             go(&f, "heartbeat", "", true)
@@ -1134,6 +1151,18 @@ mod tests {
         );
         f.svc.borrow_mut().engine.cycle_wasd();
         let hb = go(&f, "heartbeat", "", false).unwrap();
+        assert!(
+            hb.contains(", W A S D type (the gaming profile's analog WASD on (W A S D are a gamepad stick), in gaming only)"),
+            "{hb}"
+        );
+        assert!(
+            go(&f, "heartbeat", "", true)
+                .unwrap()
+                .contains("\"analog_wasd\":false,\"wasd_mode\":\"analog\"")
+        );
+        f.svc.borrow_mut().engine.activate(0).unwrap();
+        let hb = go(&f, "heartbeat", "", false).unwrap();
+        assert!(hb.starts_with("active slot 0 (gaming)"), "{hb}");
         assert!(hb.contains(", analog WASD on"), "{hb}");
         assert!(hb.contains(", stick SOCD auto"), "{hb}");
         assert!(
@@ -1158,9 +1187,9 @@ mod tests {
         f.svc.borrow_mut().engine.cycle_wasd();
         let hb = go(&f, "heartbeat", "", false).unwrap();
         assert!(hb.contains(", analog WASD off"), "{hb}");
-        // keymux's WASD for the game in front: shown for its slot only, in place of the slot's own
+        // keymux's WASD for the game in front: shown for the gaming slot only, in place of its own
         let host = steno_common::engine::HostWasd {
-            slot: 1,
+            slot: 0,
             mode: WasdMode::Analog,
             map: WasdMap::ROCKET,
         };
@@ -1178,7 +1207,7 @@ mod tests {
         f.svc
             .borrow_mut()
             .engine
-            .set_host_wasd(Some(steno_common::engine::HostWasd { slot: 0, ..host }))
+            .set_host_wasd(Some(steno_common::engine::HostWasd { slot: 1, ..host }))
             .unwrap();
         let j = go(&f, "heartbeat", "", true).unwrap();
         assert!(

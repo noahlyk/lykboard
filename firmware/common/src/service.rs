@@ -34,7 +34,7 @@ use crate::socd::MAX_SOCD_PAIRS;
 use crate::stream;
 use crate::switch::{Event, Refused, Source, Switcher};
 
-pub const GAMING: usize = 0;
+pub const GAMING: usize = profile::GAMING_SLOT;
 const TYPING: usize = 1;
 const STENO: usize = 2;
 
@@ -829,7 +829,7 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
                 Err(e) => refused(cmd::SET_REACH, e),
             },
             Request::ToggleWasd => {
-                // the detail: the new `WasdState` (0 digital, 1 analog, 2 Rocket League)
+                // the gaming slot's, from any slot; the detail: the new `WasdState` (0 digital, 1 analog, 2 Rocket League)
                 let to = self.engine.cycle_wasd();
                 ack(cmd::TOGGLE_WASD, Status::Ok, u16::from(to as u8))
             }

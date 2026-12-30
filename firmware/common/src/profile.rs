@@ -44,6 +44,11 @@ use crate::strokecfg::{DepthStrokeCfg, STROKE_LEN};
 pub const NUM_SLOTS: usize = 4;
 /// Slot names (fixed; the host tool shows them).
 pub const SLOT_NAMES: [&str; NUM_SLOTS] = ["gaming", "typing", "steno", "raw"];
+/// The gaming profile's slot: the only one whose WASD mode runs.
+///
+/// Analog or Rocket League; Fn+G changes it from any profile (`Engine::cycle_wasd`). Every other slot's WASD keys
+/// type, whatever its stored mode says.
+pub const GAMING_SLOT: usize = 0;
 /// The raw profile's slot.
 pub const RAW_SLOT: usize = 3;
 /// The steno slot (rapid trigger stays off there in `auto` mode).

@@ -120,7 +120,8 @@ pub enum Request {
     },
     /// The host's WASD (keymux's, for the game in front): byte 1 = 0 clear, 1 set, 2 only ask; a set has the slot in
     /// byte 2, the `WasdMode` in 3 and the `WasdMap` in 4. While that slot is active its WASD keys run with this mode
-    /// and map instead of the slot's own. RAM only and never saved (`GetExtras` and `SaveProfile` see the slot's own);
+    /// and map instead of the slot's own; only the gaming slot's WASD runs, so a set on another slot is kept and
+    /// answered but changes nothing (keymux sets the gaming slot). RAM only and never saved (`GetExtras` and `SaveProfile` see the slot's own);
     /// a set counts as a heartbeat, and it ends when cleared, after `modes::HEARTBEAT_TIMEOUT_MS` without a heartbeat,
     /// with Fn + G on that slot (which steps on from it), or on a restart. Answers `Response::HostWasd`.
     HostWasd(HostWasdOp),

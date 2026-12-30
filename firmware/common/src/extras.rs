@@ -7,8 +7,10 @@
 //!
 //! `WasdMode::Digital` (the default): W A S D are ordinary keys. `WasdMode::Analog`: the four keys send no keyboard
 //! usage at all; the scaled depth of each drives the left stick of the gamepad interface (`gamepad::left_stick`).
-//! A profile carries its own mode, so "gaming" can be analog while "typing" stays digital, and the mode flips live
-//! (Fn + G, or the host tool) without a reflash. Which four keys are W A S D is part of the config (default: the
+//! Only the gaming profile's mode runs (`profile::GAMING_SLOT`, `Engine::wasd_runs`): in typing, steno and raw the
+//! four keys always type, whatever mode their slot has stored (it is kept, so a page or a config written before
+//! still loads, but never compiled). The gaming mode flips live (Fn + G from any profile, or the host tool) without a
+//! reflash. Which four keys are W A S D is part of the config (default: the
 //! QWERTY positions), so a game profile can use arrows or any other four keys.
 //!
 //! Where each of the four keys goes in analog mode is the slot's `WasdMap`: its own direction on the left stick
@@ -27,10 +29,10 @@
 //!
 //! **Rocket League mode** is the preset `rocket` in analog mode (`WasdMap::ROCKET`, `Extras::is_rocket`): only A and
 //! D are on the pad (the left stick's X, analog by depth: steering), W and S are `none`, so they keep typing their
-//! letters (the game takes keyboard and controller at once: W/S drive as keys, A/D steer). Fn+G steps the active
-//! slot through the three in order, each press at once (`WasdState`, `Engine::cycle_wasd`): digital, analog (the
-//! slot's map), Rocket League, digital ...; leaving Rocket League mode puts back the map the slot had before. RAM only;
-//! a profile save keeps it.
+//! letters (the game takes keyboard and controller at once: W/S drive as keys, A/D steer). Fn+G steps the gaming
+//! slot through the three in order from whichever profile is active, each press at once (`WasdState`,
+//! `Engine::cycle_wasd`): digital, analog (the slot's map), Rocket League, digital ...; leaving Rocket League mode
+//! puts back the map the slot had before. RAM only; a save of the gaming profile keeps it.
 //!
 //! # Multi-depth binds
 //!

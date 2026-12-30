@@ -1194,7 +1194,7 @@ fn dump_slot<L: ConfigLink>(link: &L, slot: u8, s: &mut String) -> Result<(), St
     c(
         s,
         i,
-        "mode: Digital (W A S D are keys) or Analog (they drive the gamepad by depth). w a s d: the four keys.\ntap_scans: how long a quick tap on a key still counts as a tap (scans).\nmap (analog): \"stick\" (left stick), \"racing\" (W right trigger, S left trigger, A D stick X: Rocket League)\nor \"W=RT,A=LX-,S=LT,D=LX+\" (each key: its own stick direction, RT, LT or none).\nsocd (analog, the stick's axes while both keys of one are down): \"auto\" (the slot's SOCD pair on those keys,\nelse last), \"last\", \"first\", \"neutral\", \"depth\" or \"classic\" (right minus left, no SOCD).",
+        "mode: Digital (W A S D are keys) or Analog (they drive the gamepad by depth). Only the gaming slot's mode\nruns (Fn+G steps it from any profile); another slot's is kept and ignored: its W A S D type. w a s d: the four keys.\ntap_scans: how long a quick tap on a key still counts as a tap (scans).\nmap (analog): \"stick\" (left stick), \"racing\" (W right trigger, S left trigger, A D stick X: Rocket League)\nor \"W=RT,A=LX-,S=LT,D=LX+\" (each key: its own stick direction, RT, LT or none).\nsocd (analog, the stick's axes while both keys of one are down): \"auto\" (the slot's SOCD pair on those keys,\nelse last), \"last\", \"first\", \"neutral\", \"depth\" or \"classic\" (right minus left, no SOCD).",
     );
     let wn = WASD_MODES
         .iter()
