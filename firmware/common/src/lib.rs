@@ -143,7 +143,10 @@ pub mod usb_ids {
     /// Windows remembers per VID, PID and bcdDevice whether a device has Microsoft OS descriptors (registry `usbflags`) and does not ask again; builds without them were plugged into Windows at the old 0x0010.
     /// A new bcdDevice is a new device to Windows, which then reads the descriptors (`winusb`). Change these again
     /// if the MS OS descriptors ever change shape. Nothing on the host parses them.
-    pub const RELEASE_APP: u16 = 0x0110;
+    ///
+    /// The app: 0x0111 since it has one configuration again (`usbpower`). At 0x0110 it had two, and Windows loaded no
+    /// driver for it; the new number makes Windows look again from scratch.
+    pub const RELEASE_APP: u16 = 0x0111;
     pub const RELEASE_POC: u16 = 0x0120;
     pub const RELEASE_BOOTLOADER: u16 = 0x0110;
     // Device interface GUIDs WinUSB registers for the DFU interfaces (`winusb`), one per mode, generated once with

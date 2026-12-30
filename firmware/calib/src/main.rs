@@ -124,6 +124,11 @@ commands:
   dict put|del|revert|get|list|overlay ...   live dictionary edits on the brain; settings fingerprint (below)
   leds ...     the key LEDs: get, on, off, set, save, defaults, test (below)
   radio ...    wireless board and dongle: status, pair, mode, hosts, host, pair-slot, forget-slot, forget, battery-leds (below)
+  usb hubmode [on|off]
+               hub mode, stored on the board, from the next plug-in. on: a second, 100 mA USB configuration (LEDs off)
+               so that Linux configures the board behind a bus-powered hub. IT BREAKS WINDOWS: with two configurations
+               Windows loads no driver and the board stays dark. off (default): one 500 mA configuration, works on
+               Windows, macOS and Linux. No argument prints it
   stream       print the live depth stream (analog data for a host program)
                [--every N] [--seconds S] [--csv] [--deadband N --heartbeat MS: activity filter]
   typetest ... characters lost between the typer and the screen: THE BOARD TYPES a test text, every layer counted;
@@ -274,6 +279,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     }
     if args.first().map(String::as_str) == Some("radio") {
         return radio::parse(&args[1..]).map(Command::Radio);
+    }
+    if args.first().map(String::as_str) == Some("usb") {
+        return radio::parse_usb(&args[1..]).map(Command::Radio);
     }
     if args.first().map(String::as_str) == Some("typetest") {
         return typetest::parse(&args[1..]).map(Command::TypeTest);
@@ -3078,6 +3086,11 @@ mod tests {
         assert_eq!(parse_args(&args("info")), Ok(Command::Info));
         assert_eq!(parse_args(&args("status")), Ok(Command::Status));
         assert_eq!(parse_args(&args("diag")), Ok(Command::Diag));
+        assert_eq!(
+            parse_args(&args("usb hubmode on")),
+            Ok(Command::Radio(radio::Cmd::HubMode(Some(true))))
+        );
+        assert!(parse_args(&args("usb")).is_err());
         assert_eq!(
             parse_args(&args("diag suspend")),
             Ok(Command::Suspend(None))

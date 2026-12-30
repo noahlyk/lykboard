@@ -233,6 +233,9 @@ fn vendor_commands_round_trip() {
         Request::SwitchOffUsb(None),
         Request::SwitchOffUsb(Some(false)),
         Request::SwitchOffUsb(Some(true)),
+        Request::HubMode(None),
+        Request::HubMode(Some(false)),
+        Request::HubMode(Some(true)),
     ] {
         assert_eq!(Request::decode(&r.encode()), Some(r));
         assert!((cmd::FIRST..=cmd::LAST).contains(&r.encode()[0]));
@@ -267,6 +270,30 @@ fn the_switch_rule_is_answered_by_the_keyboard() {
     }
     let mut b = Request::SwitchOffUsb(None).encode();
     assert_eq!(b[..2], [cmd::SWITCH_OFF_USB, 0]);
+    b[1] = 3;
+    assert_eq!(Request::decode(&b), None);
+}
+
+/// Hub mode too: the keyboard's own board flag, never relayed, an unknown byte refused, its own command code.
+#[test]
+fn hub_mode_is_answered_by_the_keyboard() {
+    for set in [None, Some(false), Some(true)] {
+        assert_eq!(
+            Request::HubMode(set).for_keyboard(|| panic!("asked")),
+            Err(result::BAD_ARGUMENT)
+        );
+    }
+    assert_eq!(Request::HubMode(None).encode()[..2], [cmd::HUB_MODE, 0]);
+    assert_eq!(
+        Request::HubMode(Some(false)).encode()[..2],
+        [cmd::HUB_MODE, 1]
+    );
+    assert_eq!(
+        Request::HubMode(Some(true)).encode()[..2],
+        [cmd::HUB_MODE, 2]
+    );
+    assert_ne!(cmd::HUB_MODE, cmd::SWITCH_OFF_USB);
+    let mut b = Request::HubMode(None).encode();
     b[1] = 3;
     assert_eq!(Request::decode(&b), None);
 }

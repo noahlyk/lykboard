@@ -51,6 +51,13 @@ pub mod cmd {
     /// "the switch wins" (out = off on USB too, still charging). Answered by the keyboard whether a radio is there or not; byte 18 of the answer (of every answer
     /// from a firmware that knows it) is the board flags, bit 0 this rule.
     pub const SWITCH_OFF_USB: u8 = 0xEC;
+    /// Keyboard only. Hub mode, a board flag the F723 stores: the second, 100 mA USB configuration
+    /// (`steno_common::usbpower::hub_mode`), offered from the next power-up.
+    ///
+    /// Byte 1 is 0 to read it, 1 for off (the default: one configuration, which Windows needs), 2 for on (two
+    /// configurations, for Linux behind a bus-powered hub; Windows then loads no driver). Answered like
+    /// `SWITCH_OFF_USB`; byte 18 of the answer is the board flags, bit 1 this one.
+    pub const HUB_MODE: u8 = 0xED;
     pub const LAST: u8 = 0xEF;
 }
 
@@ -115,6 +122,8 @@ pub enum Request {
     Swd(crate::swd_service::Request),
     /// The switch rule: `None` reads it, `Some(true)`: the switch out turns the keyboard off on USB too.
     SwitchOffUsb(Option<bool>),
+    /// Hub mode: `None` reads it, `Some(true)`: the 100 mA configuration is offered from the next power-up.
+    HubMode(Option<bool>),
 }
 
 impl Request {
@@ -147,6 +156,9 @@ impl Request {
                 b[..2]
                     .copy_from_slice(&[cmd::SWITCH_OFF_USB, set.map_or(0, |on| 1 + u8::from(on))]);
             }
+            Self::HubMode(set) => {
+                b[..2].copy_from_slice(&[cmd::HUB_MODE, set.map_or(0, |on| 1 + u8::from(on))]);
+            }
         }
         b
     }
@@ -173,7 +185,11 @@ impl Request {
             Self::PairSlot(k) => ToRadio::PairSlot(k),
             Self::ForgetSlot(k) => ToRadio::ForgetSlot(k),
             // answered by the keyboard itself, never sent on
-            Self::Bench(_) | Self::EnterDfu | Self::Swd(_) | Self::SwitchOffUsb(_) => {
+            Self::Bench(_)
+            | Self::EnterDfu
+            | Self::Swd(_)
+            | Self::SwitchOffUsb(_)
+            | Self::HubMode(_) => {
                 return Err(result::BAD_ARGUMENT);
             }
             Self::Hosts => ToRadio::GetStatus,
@@ -210,6 +226,12 @@ impl Request {
             cmd::HOSTS => Self::Hosts,
             cmd::SWD => Self::Swd(crate::swd_service::Request::decode(b)?),
             cmd::SWITCH_OFF_USB => Self::SwitchOffUsb(match b[1] {
+                0 => None,
+                1 => Some(false),
+                2 => Some(true),
+                _ => return None,
+            }),
+            cmd::HUB_MODE => Self::HubMode(match b[1] {
                 0 => None,
                 1 => Some(false),
                 2 => Some(true),

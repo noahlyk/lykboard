@@ -1,9 +1,10 @@
 //! The USB power budget: what comes on when (`usbpower`).
 
 use steno_common::power::{ENUMERATE_MS, FULL_PERIOD_US, Plan, Source, Tier};
+use steno_common::store::{Board, flag};
 use steno_common::suspend::POLL_US;
 use steno_common::usbpower::{
-    BRAIN_AT_MS, Budget, Grant, LEDS_AT_MS, LOW_MA, Phase, SENSORS_AT_MS, Stages,
+    BRAIN_AT_MS, Budget, Grant, LEDS_AT_MS, LOW_MA, Phase, SENSORS_AT_MS, Stages, hub_mode,
 };
 
 const fn wired() -> Plan {
@@ -24,6 +25,22 @@ const fn wired() -> Plan {
 
 const fn on(s: Stages) -> (bool, bool, bool, bool) {
     (!s.low_clock, s.sensors, s.brain, s.leds)
+}
+
+/// Hub mode (the second configuration) is the board flag alone: off in a store that never set it, off with the other
+/// flags, on with its own.
+#[test]
+fn hub_mode_is_off_unless_its_flag_is_set() {
+    assert!(!hub_mode(Board::default().flags));
+    assert!(!hub_mode(0));
+    assert!(!hub_mode(flag::SWITCH_OFF_WIRED));
+    assert!(hub_mode(flag::HUB_MODE));
+    assert!(hub_mode(flag::HUB_MODE | flag::SWITCH_OFF_WIRED));
+    assert_eq!(
+        flag::HUB_MODE & flag::SWITCH_OFF_WIRED,
+        0,
+        "bits of their own"
+    );
 }
 
 #[test]

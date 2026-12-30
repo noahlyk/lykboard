@@ -260,9 +260,10 @@ pub struct Driver<'d> {
 }
 
 impl<'d> Driver<'d> {
-    /// Offer a second, 100 mA configuration (`steno_common::usbpower`).
-    pub const fn offer_low_power(&mut self) {
-        self.low_power = true;
+    /// Offer a second, 100 mA configuration (`steno_common::usbpower::hub_mode`; off: one configuration, as Windows
+    /// needs).
+    pub const fn offer_low_power(&mut self, on: bool) {
+        self.low_power = on;
     }
 
     /// Show every SETUP packet to `f` before the USB stack handles it (embassy-usb answers the standard requests

@@ -76,6 +76,8 @@ pub enum Cmd {
     BatteryLeds(bool),
     /// The switch rule (`None`: print it).
     SwitchOffUsb(Option<bool>),
+    /// Hub mode, `usb hubmode` (`None`: print it).
+    HubMode(Option<bool>),
     /// Signed images and updates (`radio_update`).
     Update(radio_update::Cmd),
     /// The first flash and the recovery of the keyboard's module over SWD from the F723 (`radio_swd`).
@@ -124,6 +126,17 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         ["switch-off-usb", "on"] => Cmd::SwitchOffUsb(Some(true)),
         ["switch-off-usb", "off"] => Cmd::SwitchOffUsb(Some(false)),
         _ => return Err(format!("radio: unknown command\n{USAGE}")),
+    })
+}
+
+/// `usb ...`: hub mode, a board flag sent with the wireless commands (`vendor::cmd::HUB_MODE`).
+pub fn parse_usb(args: &[String]) -> Result<Cmd, String> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    Ok(match words.as_slice() {
+        ["hubmode"] => Cmd::HubMode(None),
+        ["hubmode", "on"] => Cmd::HubMode(Some(true)),
+        ["hubmode", "off"] => Cmd::HubMode(Some(false)),
+        _ => return Err("usb: usb hubmode [on|off]".into()),
     })
 }
 
@@ -401,6 +414,7 @@ pub fn run(
         Cmd::BatteryLeds(on) => ask(Request::BatteryLeds(on))
             .map(|_| format!("LEDs on battery {}.\n", if on { "on" } else { "off" })),
         Cmd::SwitchOffUsb(set) => switch_off_usb(keyboard?, set),
+        Cmd::HubMode(set) => hub_mode(keyboard?, set),
     }
 }
 
@@ -455,6 +469,35 @@ fn switch_off_usb(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
         "Switch out = off on battery only; on USB the cable wins (default).\n"
     }
     .into())
+}
+
+/// Reads or sets hub mode (`steno_common::usbpower::hub_mode`). A firmware from before it answers `BAD_ARGUMENT`.
+fn hub_mode(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
+    let a = k.exchange(&Request::HubMode(set).encode())?;
+    if a[1] != result::OK {
+        return Err(format!(
+            "the keyboard refused ({}): its firmware is from before hub mode; flash the current one",
+            explain(a[1])
+        ));
+    }
+    Ok(hub_mode_text(a[18], set))
+}
+
+fn hub_mode_text(board_flags: u8, set: Option<bool>) -> String {
+    let on = steno_common::usbpower::hub_mode(board_flags);
+    let when = if set.is_some() {
+        " Takes effect at the next plug-in."
+    } else {
+        ""
+    };
+    if on {
+        format!(
+            "Hub mode on: a second, 100 mA USB configuration (LEDs off) for Linux behind a bus-powered hub. Windows does \
+             not work with it (no driver, the board stays dark): `usb hubmode off` before using it there.{when}\n"
+        )
+    } else {
+        format!("Hub mode off (default): one 500 mA USB configuration, as Windows needs.{when}\n")
+    }
 }
 
 #[cfg(test)]
@@ -552,6 +595,55 @@ mod tests {
             }
         }
         assert!(full_passes(&Old, Some(true)).is_err());
+    }
+
+    /// `usb hubmode`: parsed, sent as the stored board flag (the other flags kept), and its text says what it does
+    /// to Windows.
+    #[test]
+    fn hub_mode_is_a_stored_board_flag() {
+        use steno_common::store::flag::{HUB_MODE, SWITCH_OFF_WIRED};
+        let p = |s: &str| parse_usb(&s.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(p("hubmode"), Ok(Cmd::HubMode(None)));
+        assert_eq!(p("hubmode on"), Ok(Cmd::HubMode(Some(true))));
+        assert_eq!(p("hubmode off"), Ok(Cmd::HubMode(Some(false))));
+        assert!(p("hubmode maybe").is_err());
+        assert!(p("").is_err());
+        // a keyboard that keeps its board flags as the app does (`wireless.rs`): byte 18 of the answer
+        struct Board(Cell<u8>);
+        impl Device for Board {
+            fn exchange(&self, body: &[u8; REPORT_LEN]) -> Result<[u8; REPORT_LEN], String> {
+                if let Some(Request::HubMode(Some(on))) = Request::decode(body) {
+                    let rest = self.0.get() & !HUB_MODE;
+                    self.0.set(rest | if on { HUB_MODE } else { 0 });
+                }
+                let mut a = DeviceStatus::default().encode(body[0], result::OK);
+                a[18] = self.0.get();
+                Ok(a)
+            }
+        }
+        let k = Board(Cell::new(SWITCH_OFF_WIRED));
+        assert!(
+            hub_mode(&k, None)
+                .unwrap()
+                .starts_with("Hub mode off (default)")
+        );
+        let on = hub_mode(&k, Some(true)).unwrap();
+        assert!(
+            on.contains("Windows does not work with it") && on.contains("next plug-in"),
+            "{on}"
+        );
+        assert_eq!(k.0.get(), SWITCH_OFF_WIRED | HUB_MODE);
+        assert!(hub_mode(&k, None).unwrap().starts_with("Hub mode on"));
+        hub_mode(&k, Some(false)).unwrap();
+        assert_eq!(k.0.get(), SWITCH_OFF_WIRED);
+        // a firmware from before hub mode refuses it
+        struct Old;
+        impl Device for Old {
+            fn exchange(&self, body: &[u8; REPORT_LEN]) -> Result<[u8; REPORT_LEN], String> {
+                Ok(DeviceStatus::default().encode(body[0], result::BAD_ARGUMENT))
+            }
+        }
+        assert!(hub_mode(&Old, Some(true)).is_err());
     }
 
     #[test]

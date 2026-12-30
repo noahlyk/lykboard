@@ -49,7 +49,7 @@ use steno_common::hid as board_hid;
 use steno_common::usbctl::{self, ControlEvents, Ep0};
 use steno_common::usbfs::FS_MAX_PACKET;
 use steno_common::winusb::{self, InterfaceName, Scope};
-use steno_common::{dfu, gamepad, mouse, plover, stream, usb_ids};
+use steno_common::{dfu, gamepad, mouse, plover, store, stream, usb_ids, usbpower};
 
 // ---- scripted driver ----
 
@@ -1147,9 +1147,9 @@ fn windows_enumerates_the_app() {
     let mut r = r.iter();
     let mut next = || r.next().expect("an answer");
 
-    // the device descriptor, byte for byte as the live board sent it
+    // the device descriptor, byte for byte as the live board sent it (bcdDevice since then 0x0111, `usb_ids`)
     const LIVE_DEVICE: [u8; 18] = [
-        0x12, 0x01, 0x10, 0x02, 0x00, 0x00, 0x00, 0x40, 0x09, 0x12, 0x01, 0x00, 0x10, 0x01, 0x01,
+        0x12, 0x01, 0x10, 0x02, 0x00, 0x00, 0x00, 0x40, 0x09, 0x12, 0x01, 0x00, 0x11, 0x01, 0x01,
         0x02, 0x03, 0x01,
     ];
     assert_eq!(
@@ -1402,7 +1402,99 @@ fn without_the_events_an_abandoned_transfer_hangs_the_device() {
     assert_eq!(s.steps.len(), 1);
 }
 
-/// The second, 100 mA configuration (`usbpower`): two in the device descriptor, the first's interfaces again under
+/// Microsoft's three conditions for the compatible ID `USB\COMPOSITE` (the generic parent driver, then a driver per
+/// interface; "Enumeration of USB composite devices", learn.microsoft.com): bDeviceClass 0, or EF/02/01 with IADs;
+/// several interfaces; a single configuration. `device` is the device descriptor, `config` the whole first
+/// configuration descriptor. Without the ID Windows has no driver for the board and never sets a configuration.
+fn windows_composite(device: &[u8], config: &[u8]) -> Result<(), String> {
+    let class = (device[4], device[5], device[6]);
+    let (mut p, mut iads) = (0, 0);
+    while p < config.len() {
+        iads += usize::from(config[p + 1] == 0x0B);
+        p += config[p] as usize;
+    }
+    if class.0 != 0 && !(class == (0xEF, 2, 1) && iads > 0) {
+        return Err(format!("device class {class:02x?} with {iads} IADs"));
+    }
+    if config[4] < 2 {
+        return Err(format!("bNumInterfaces {}", config[4]));
+    }
+    if device[17] != 1 {
+        return Err(format!("bNumConfigurations {}", device[17]));
+    }
+    Ok(())
+}
+
+/// The app as it starts with its board flags never set: one configuration, so Windows takes it as a composite
+/// device; it fits the app's 256-byte configuration buffer; and setting configuration 1 releases the power-up
+/// (`usbpower`). With hub mode on (the descriptors every app since 5a93cce sent, until hub mode became opt-in) it
+/// fails the single-configuration condition: the board stayed dark on Windows.
+#[test]
+fn windows_takes_the_app_as_a_composite_device_by_default() {
+    let flags = store::Board::default().flags;
+    let script = Shared::default();
+    script.borrow_mut().two_configurations = usbpower::hub_mode(flags);
+    let r = run(
+        app_device(&script, Rc::default()),
+        &script,
+        &[
+            get_descriptor(DEVICE, 0, 18),
+            get_descriptor(CONFIGURATION, 0, 255),
+            set_configuration(1),
+            setup(0x80, 8, 0, 0, 1),
+        ],
+    );
+    let (device, config) = (data(&r[0]), data(&r[1]));
+    assert_eq!(windows_composite(device, config), Ok(()));
+    assert_eq!(
+        (device[4], device[5], device[6], device[17]),
+        (0, 0, 0, 1),
+        "class per interface, one configuration"
+    );
+    assert_eq!(
+        (config[4], config[5], config[8]),
+        (8, 1, 250),
+        "8 interfaces, value 1, 500 mA"
+    );
+    assert_eq!(le16(&config[2..]), config.len());
+    assert!(config.len() <= 256, "fits CONFIG_DESC in start_usb");
+    assert_eq!(r[2], Reply::Ack, "SET_CONFIGURATION(1)");
+    assert_eq!(data(&r[3]), [1], "GET_CONFIGURATION");
+
+    // what the board does with that SET_CONFIGURATION: the 500 mA grant, every stage on
+    let grant = usbpower::Grant::from_setup(set_configuration(1)).expect("a SET_CONFIGURATION");
+    assert_eq!(grant, usbpower::Grant::Full);
+    let mut budget = usbpower::Budget::new();
+    assert_eq!(
+        budget.step(0, true, usbpower::Grant::None, true),
+        usbpower::Stages::WAITING
+    );
+    let up = budget.step(10, true, grant, true);
+    assert!(!up.low_clock);
+    let up = budget.step(10 + usbpower::LEDS_AT_MS, true, grant, true);
+    assert_eq!(
+        (up.phase, up.sensors, up.brain, up.leds),
+        (usbpower::Phase::Up, true, true, true)
+    );
+
+    // hub mode: the old descriptor, which Windows has no driver for
+    let script = Shared::default();
+    script.borrow_mut().two_configurations = usbpower::hub_mode(store::flag::HUB_MODE);
+    let r = run(
+        app_device(&script, Rc::default()),
+        &script,
+        &[
+            get_descriptor(DEVICE, 0, 18),
+            get_descriptor(CONFIGURATION, 0, 255),
+        ],
+    );
+    assert_eq!(
+        windows_composite(data(&r[0]), data(&r[1])),
+        Err("bNumConfigurations 2".into())
+    );
+}
+
+/// The second, 100 mA configuration (`usbpower`, hub mode only): two in the device descriptor, the first's interfaces again under
 /// number 2 with bMaxPower 50, and SET_CONFIGURATION(2) accepted. A host with a 100 mA port takes that one.
 #[test]
 fn a_hundred_milliamp_configuration_is_offered_second() {

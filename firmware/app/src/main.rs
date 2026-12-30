@@ -625,7 +625,10 @@ fn start_usb(
     static EP_OUT_BUF: StaticCell<[u8; 256]> = StaticCell::new();
     let mut driver = Driver::new(otg, Irqs, EP_OUT_BUF.init([0; 256]));
     driver.observe_setup(usb_setup);
-    driver.offer_low_power();
+    // One configuration unless hub mode is on: with two, Windows loads no driver for the keyboard
+    // (`steno_common::usbpower`).
+    #[cfg(feature = "wireless")]
+    driver.offer_low_power(steno_common::usbpower::hub_mode(store.flags()));
 
     let mut config = embassy_usb::Config::new(usb_ids::VID, usb_ids::PID_APP);
     config.manufacturer = Some(usb_ids::MANUFACTURER);

@@ -1,12 +1,20 @@
 //! USB power budget: what may draw current when.
 //!
-//! A device may draw 100 mA until the host configures it (USB 2.0 7.2.1), and on a bus-powered hub 100 mA is all a
-//! port gets for good: Linux rejects a configuration whose bMaxPower is over that (`usb_choose_configuration`), so
-//! the board offers two (`usbctl`): 500 mA first, 100 mA second. Until one of them is set, the core runs at half
-//! clock, the sensor rail and the LED supply are off and the brain is held in reset. Then the stages come up one
-//! after the other, so that the hub sees steps and not one jump. The 100 mA configuration keeps the LEDs off.
+//! A device may draw 100 mA until the host configures it (USB 2.0 7.2.1). Until the host sets a configuration, the
+//! core runs at half clock, the sensor rail and the LED supply are off and the brain is held in reset. Then the stages
+//! come up one after the other, so that the port sees steps and not one jump.
 //!
-//! What this cannot do (`docs/usb-power.md`): the charger takes up to 500 mA on its own for a cell that wants
+//! **One configuration, 500 mA, by default.** Windows treats a device as composite (`USB\COMPOSITE`, the generic
+//! parent driver, then HID per interface) only if bDeviceClass is 0 (or EF/02/01 with IADs), it has several
+//! interfaces **and a single configuration** (Microsoft, "Enumeration of USB composite devices"). With two it loads no
+//! driver, never sets a configuration, and the board stays in the waiting stage: dark and typing nothing.
+//!
+//! **Hub mode** ([`hub_mode`], board flag `store::flag::HUB_MODE`, off by default): on a bus-powered hub 100 mA is all
+//! a port gets for good, and Linux rejects a configuration whose bMaxPower is over that (`usb_choose_configuration`),
+//! so the board then offers two (`usbctl`): 500 mA first, 100 mA second. The 100 mA configuration keeps the LEDs
+//! off. Linux and macOS take the first one they can power; Windows takes none.
+//!
+//! What this cannot do (`docs/wireless.md`, "Bus-powered hubs"): the charger takes up to 500 mA on its own for a cell that wants
 //! charge (its input limit is strapped on the board: EN1 to VBUS, EN2 and CE to ground), and the board needs more
 //! than 100 mA to scan and run the brain, so the second configuration declares less than it draws.
 //!
@@ -19,6 +27,12 @@ use crate::suspend::POLL_US;
 pub const SENSORS_AT_MS: u32 = 20;
 pub const BRAIN_AT_MS: u32 = 200;
 pub const LEDS_AT_MS: u32 = 600;
+
+/// The board flags (`store::flag`) ask for the second, 100 mA configuration: hub mode. Read once at power-up (the
+/// descriptors are fixed then), so a change takes effect at the next one.
+pub const fn hub_mode(board_flags: u8) -> bool {
+    board_flags & crate::store::flag::HUB_MODE != 0
+}
 
 /// bMaxPower of the two configurations, mA.
 pub const FULL_MA: u16 = 500;

@@ -112,6 +112,8 @@ static STATUS: Mutex<ThreadModeRawMutex, Cell<DeviceStatus>> =
 static BENCH: AtomicU32 = AtomicU32::new(0);
 /// The board flag `store::flag::SWITCH_OFF_WIRED`: the switch out turns the keyboard off on USB too.
 static SWITCH_OFF_WIRED: AtomicBool = AtomicBool::new(false);
+/// The board flag `store::flag::HUB_MODE`: the second, 100 mA USB configuration, from the next power-up.
+static HUB_MODE: AtomicBool = AtomicBool::new(false);
 /// The vendor command changed the board flags: the vendor task stores them (`take_flags_save`).
 static FLAGS_SAVE: AtomicU32 = AtomicU32::new(NO_SAVE);
 const NO_SAVE: u32 = u32::MAX;
@@ -151,6 +153,7 @@ pub fn load_flags(flags: u8) {
         flags & steno_common::store::flag::SWITCH_OFF_WIRED != 0,
         Ordering::Relaxed,
     );
+    HUB_MODE.store(steno_common::usbpower::hub_mode(flags), Ordering::Relaxed);
 }
 
 /// The board flags to store, once, after the vendor command changed them.
@@ -160,11 +163,12 @@ pub fn take_flags_save() -> Option<u8> {
 }
 
 fn flags() -> u8 {
-    if SWITCH_OFF_WIRED.load(Ordering::Relaxed) {
-        steno_common::store::flag::SWITCH_OFF_WIRED
-    } else {
-        0
-    }
+    use steno_common::store::flag;
+    let on = |set: bool, bit: u8| if set { bit } else { 0 };
+    on(
+        SWITCH_OFF_WIRED.load(Ordering::Relaxed),
+        flag::SWITCH_OFF_WIRED,
+    ) | on(HUB_MODE.load(Ordering::Relaxed), flag::HUB_MODE)
 }
 
 /// Powered up with the switch out (the rules of `power::Power::update`: on USB only when the switch is set to win;
@@ -882,6 +886,18 @@ pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] 
             // the keyboard's own setting: answered whether a radio is there or not
             if let Some(on) = set {
                 SWITCH_OFF_WIRED.store(on, Ordering::Relaxed);
+                FLAGS_SAVE.store(u32::from(flags()), Ordering::Relaxed);
+                WORK.signal(());
+            }
+            let mut answer = STATUS.lock(Cell::get).encode(buf[0], result::OK);
+            answer[17] = BENCH.load(Ordering::Relaxed) as u8;
+            answer[18] = flags();
+            return answer;
+        }
+        Some(Request::HubMode(set)) => {
+            // stored now; the USB descriptors take it at the next power-up
+            if let Some(on) = set {
+                HUB_MODE.store(on, Ordering::Relaxed);
                 FLAGS_SAVE.store(u32::from(flags()), Ordering::Relaxed);
                 WORK.signal(());
             }

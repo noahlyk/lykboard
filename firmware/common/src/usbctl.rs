@@ -21,8 +21,8 @@
 //! speed (`usbfs::FsClamp`, as the configuration itself is at full speed). The full-speed rewrite of the configuration
 //! descriptor lives here too.
 //!
-//! **A second, 100 mA configuration** ([`Control::offer_low_power`], `usbpower`). embassy-usb has one configuration.
-//! The wrapper says there are two, answers for the second with the first's descriptor under another number and
+//! **A second, 100 mA configuration** ([`Control::offer_low_power`], `usbpower`), in hub mode only: with two
+//! configurations Windows loads no driver (`usbpower`). embassy-usb has one configuration. The wrapper says there are two, answers for the second with the first's descriptor under another number and
 //! bMaxPower, and hands SET_CONFIGURATION of it to the stack as the first: the same interfaces and endpoints.
 //!
 //! The board's USB driver wraps its control pipe in this (`board/src/usb.rs`); `tests/winusb.rs` drives it on the

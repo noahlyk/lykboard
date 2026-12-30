@@ -368,7 +368,7 @@ fn the_board_flags_are_stored_and_kept_by_the_other_saves() {
     assert_eq!(load(&f).unwrap().board, Board::default());
     let on = Board {
         setting: 2,
-        flags: flag::SWITCH_OFF_WIRED,
+        flags: flag::SWITCH_OFF_WIRED | flag::HUB_MODE,
     };
     assert!(matches!(
         save_with(&mut f, &c, &p, &k, on, &mut buf),

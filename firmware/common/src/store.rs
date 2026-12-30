@@ -58,6 +58,9 @@ pub const SLOTS_PER_SECTOR: usize = SECTOR_BYTES / IMAGE_BYTES;
 pub mod flag {
     /// The power switch out turns the keyboard off with USB present too (`power::Power::set_switch_off_wired`).
     pub const SWITCH_OFF_WIRED: u8 = 1;
+    /// Hub mode: the app offers a second, 100 mA USB configuration (`usbpower::hub_mode`). Off by default: with two
+    /// configurations Windows loads no driver for the keyboard.
+    pub const HUB_MODE: u8 = 1 << 1;
 }
 
 /// The two board bytes of the header: the setting (byte 18) and the flags (byte 23).

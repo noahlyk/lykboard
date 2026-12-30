@@ -221,8 +221,11 @@ Every mode is called just `lykboard` (product string); the bootloader's DFU inte
 and its version (`dfu-util -l`: `name="lykboard bootloader 0.1.0+g1234567"`). All modes report the board's own USB
 serial (`LYK-` + unique ID, above). On Windows no driver install is needed: the DFU interfaces (app runtime, PoC image, bootloader) carry
 Microsoft OS 2.0 descriptors, so Windows binds its own WinUSB to them and `dfu-util` works there too; the keyboard's
-HID interfaces stay on the inbox HID driver (`common/src/winusb.rs`, `common/tests/winusb.rs`). bcdDevice is 0x0110
-(app, bootloader) / 0x0120 (PoC image), new because Windows remembers "no MS OS descriptor" per VID/PID/bcdDevice. A
+HID interfaces stay on the inbox HID driver (`common/src/winusb.rs`, `common/tests/winusb.rs`). The app has one USB
+configuration, which Windows needs to take it as a composite device; hub mode (`lykboard-calib usb hubmode on`, off by
+default) adds a second, 100 mA one, and Windows then loads no driver at all (`common/src/usbpower.rs`). bcdDevice is
+0x0111 (app; 0x0110 was the app with two configurations), 0x0110 (bootloader) / 0x0120 (PoC image), new because Windows
+remembers "no MS OS descriptor" per VID/PID/bcdDevice. A
 driver once forced onto `USB\VID_1209&PID_0001` or `PID_0002` by hand (Zadig, usbser) still wins over WinUSB: remove
 it (Device Manager, uninstall device with "delete the driver", or `pnputil /delete-driver oemNN.inf /uninstall`).
 A control transfer the host abandons (a new SETUP or a bus reset before its status stage) ends instead of hanging the
