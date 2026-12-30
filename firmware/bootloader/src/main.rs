@@ -242,9 +242,11 @@ async fn main(spawner: Spawner) {
     ));
     // A new bcdDevice so Windows reads the MS OS descriptors it cached as absent (`usb_ids::RELEASE_BOOTLOADER`).
     config.device_release = usb_ids::RELEASE_BOOTLOADER;
-    // The board draws about 200-250 mA (76 sensors at 0.7 mA, the MCU at 216 MHz, the HS PHY), so ask for the same
-    // 500 mA as the app; 100 mA would be below what the board really takes.
-    config.max_power = 500;
+    // One unit load, as the app (`steno_common::usbpower::DECLARED_MA`): at 500 mA a bus-powered hub's port has no
+    // budget for it, and Linux and Windows do not configure it there, so a firmware update through such a hub fails.
+    // The board draws about 200-250 mA here (76 sensors at 0.7 mA, the MCU at 216 MHz, the HS PHY; not measured), more
+    // than it declares, as the app does.
+    config.max_power = steno_common::usbpower::DECLARED_MA;
     config.device_class = 0;
     config.device_sub_class = 0;
     config.device_protocol = 0;
