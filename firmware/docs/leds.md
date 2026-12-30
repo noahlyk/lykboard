@@ -80,10 +80,14 @@ The task (`app/src/leds.rs`) runs on the same thread-mode executor as the scan, 
 
 - every 4 ms (16 ms while off) it reads the key depths into a **peak per key**: a tap shorter than a frame still glows;
 - every 16 ms (62 Hz) it renders new content: effects (gamma and brightness in 1/256 of a count) and the current cap in
-  **four slices with an `await` between them** (each about 10 us of CPU, counted, not measured);
+  **19 slices of 4 LEDs with an `await` between them**. They were four slices of 19, "each about 10 us of CPU,
+  counted, not measured"; measured on the board (2026-12-29, `lykboard-calib diag`) the task had a poll of 50 us or
+  more at every tick and one of 915 us, and a scan waits for the poll to end. The tick's reading of the keyboard and
+  its bookkeeping are slices of their own now, and `diag` shows the longest stretch of each kind (`passes`, the LED
+  task's line); the new slices are **not measured**;
 - **every 4 ms (250 Hz)** it sends one [dither](#dithering-finer-than-8-bits) step of that content: dither and encode
-  in four slices (about 8 us each, estimated from the compiled code: 54 instructions per LED for the dither, 38 for
-  the encode, about 7 000 for the frame, 32 us at one per cycle), then the **whole frame in one DMA transfer** (lead,
+  in 19 slices (54 instructions per LED for the dither and 38 for the encode in the compiled code, about 7 000 for the
+  frame; the board spends about two cycles on an instruction), then the **whole frame in one DMA transfer** (lead,
   LEDs, latch: 2.59 ms). The CPU is free during it. Only the work is sliced, **never the send**. When no channel of
   the content sits between two counts the ticks between content frames send the same frame again (since 2026-12-28;
   it used to send nothing then): a chain garbled by a glitch on its supply or data line is rewritten within 4 ms
@@ -93,8 +97,8 @@ The task (`app/src/leds.rs`) runs on the same thread-mode executor as the scan, 
 - the scan task is changed only by a relaxed atomic load per scan (`leds::scan_finished`), by one event push on an LED
   key, and by two alert hooks. Scan timing is otherwise as before: nothing is added to the ADC path, nothing touches the
   ADC DMA streams (the scanner clears only its own streams' flags, 0 / 2 / 4; the LEDs use stream 5). A slice can
-  delay the next scan start by up to its length (jitter of at most about 10 us, now at up to four slices every 4 ms
-  for the dither and eight more every 16 ms for the content; **not measured**).
+  delay the next scan start by up to its length (19 slices every 4 ms for the dither and 38 more every 16 ms for the
+  content, plus the two of every tick; their longest is on `diag`'s passes page, **not measured yet**).
 
 **Why one transfer (the first board, 2026-12-27):** the full firmware used to send a frame in 25-byte pieces, one after
 each scan (`sync gapped`, the default), with the line low and SPE off between pieces for at least 66 us, longer
@@ -422,7 +426,7 @@ value in quarter counts: **10 effective bits**.
 | the floor | the dimmest step is one **steady** count on the strongest channel: no LED blinks between dark and lit |
 | phases | every LED starts at its own phase (3 x chain index + channel, mod 4), so keys of one colour do not step together |
 | hue | each channel's average within 1/8 count of the exact value |
-| CPU | about 32 us a frame in four slices (estimated from the compiled code, not measured), 0.8 % of the core at 250 Hz |
+| CPU | about 7 000 instructions a frame for the dither and the encode, in 19 slices (from the compiled code; about two cycles each on the board: some 65 us, 1.6 % of the core at 250 Hz; not measured) |
 | RAM | the task's state grows by the 456-byte content frame, the 228-byte accumulators and the 228-byte wire frame (task pool 1 768 bytes) |
 
 **The cap with the dither:** a dithered frame can show each lit channel one count above its average, so the cap counts

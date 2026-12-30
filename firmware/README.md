@@ -445,6 +445,45 @@ because the per-scan accesses to SRAM are a handful of words (steno `filter` / `
 table, the debug-mode flag); the 76-key loops (filter, rapid trigger, key engine) still run on DTCM. Check
 `lykboard-calib info` scan time against the 48 us calculation and `lykboard-bench scan` `load_pct` before and after.
 
+## Rest passes: the scan when no key moves (2026-12-29; host-tested, never run)
+
+Measured with `lykboard-calib diag` on the board: a pass's engine phase (everything between the ADC and the reports)
+took about 200 us, so the loop ran at 2,600 scans a second, not 8,000. It is about 25,000 instructions (`perf stat` on
+`hands/examples/scan_cost`), nearly all of them 76-key loops of stages that have nothing to do unless a key goes down
+or up, run from 40 KB of code through an 8 KB instruction cache.
+
+- **Every pass:** the calibrator, the filter and depth of every key, the learner's events, the rapid-trigger engine,
+  the steno side's settings (`steno::before_scan`), the measurement mode, the depth stream, the power plan, the output
+  gate and the typer.
+- **A full pass** also runs the stages after the engine: the range learner's note, the Fn + Space gesture, the radio's
+  chords, the steno filter, key modes, the rescue light, the keymap's presses and releases, profile keys, reports,
+  mouse and knobs.
+- **A rest pass** leaves those out (`steno_common::rest::Rest`). It may when (1) the pass before was a rest pass or a
+  *calm* full pass: nothing happened in it (no key edge, report, event, gesture or switch) and every skipped stage
+  says that it would do nothing on the same keys at any later time (`Keyboard::calm`, `ProfileService::settled`,
+  `Knobs::idle`, `ScanKeys::calm`, `Rig::radio_calm`); (2) the engine moved no key on this pass (`Engine::moved`;
+  also no scaled depth, `scaled_moved`, while crack assist reads depths; never with depth strokes on in steno); (3)
+  the `Probe` is the calm pass's: the count of other tasks' accesses to the shared state (`with_shared`; the LED
+  task reads through `peek_shared`, which does not count), the slot, the boot protocol, dry mode, whether the
+  heartbeat is fresh, whether strokes have somewhere to go, a stroke's wish to leave steno; (4) nothing touched the
+  steno filter's settings (`ScanKeys::touched`), Fn is up and no radio chord is in flight, no calibration runs. So a
+  key edge is always followed by one more full pass. A rest pass does the two things the skipped stages would have
+  left behind: the learner's note for the one key the filter visited (`Frontend::note_visited`) and the depths in the
+  knobs' history (`Knobs::rest`).
+- **The engine** (`Engine::process`) only looks at the keys whose depth moved when rapid trigger alone decides the
+  outputs (no confirm scan, SOCD pair, bind, analog WASD or key still masked); a second step on the same depth is a
+  no-op for every valid configuration (`common/tests/rt.rs`), and whatever changes a key's thresholds makes the next
+  scan look at every key.
+- **Checked:** `hands/tests/rest.rs` runs two boards on the same readings, clock and outside events, one never
+  resting, and compares every output and every stage's state at every pass (the scan's stages as `scan_task` calls
+  them, the wired build's; the radio keys' condition is tested in `radio-link/tests/idle.rs` and read in
+  `app/src/wireless.rs`). `REST=0 cargo run --release -p steno-hands --example scan_cost` against the same without
+  `REST=0` shows the cost on the PC.
+- **On the board:** `lykboard-calib diag` shows `passes` (rested, full, the engine phase of each and its parts) and
+  `cpu`; `lykboard-calib diag passes full` switches the rest passes off until `diag passes rest` or the next power-up
+  (RAM only), so the two can be compared on one board. A full pass is as long as before; it now happens on a key edge
+  and the pass after it.
+
 ## Fault visibility, SOF lock and suspend (2026-12-18; host-tested, never run)
 
 - **`lykboard-calib diag`** (also the end of `status`, and a `board_diag` section in `lykboard-bench scan`): vendor
@@ -452,7 +491,10 @@ table, the debug-mode flag); the 76-key loops (filter, rapid trigger, key engine
   late scans (begun more than half a period late), longest scan, reports replaced before USB sent them; page 4 (the
   scan loop: real scan rate, missed slots of the period grid, the longest late start, per-phase longest and mean
   times) and page 5 (each executor task's longest poll and polls of 50 us or more, `lykboard_board::tasktime`), added
-  2026-12-29: late scans alone never counted a loop whose work ran past its period. Boot readings:
+  2026-12-29: late scans alone never counted a loop whose work ran past its period; page 6 (`DiagPass`, the same
+  day): passes that rested and that ran in full, the engine phase of each kind and its parts, the LED task's longest
+  stretch between two awaits, and what the CPU runs on (clock by the PLL and by the cycle counter against the timer,
+  flash wait states, the caches on or off and their sizes). Boot readings:
   self-test word (`common/src/diag.rs`), reset cause (the bootloader leaves what it read from RCC_CSR in the reserved
   RAM word `RESET_CAUSE_ADDR`, because it clears the flags at every reset), 3V3A from the internal reference, stack
   high-water mark (painted at boot, walked on request in 2 KB slices that yield to the scan), OTG core ID / PHY / speed once the host
