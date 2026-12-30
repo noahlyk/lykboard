@@ -904,6 +904,87 @@ impl DiagEdge {
     }
 }
 
+/// [`DiagFirst::flags`].
+pub mod first_flags {
+    /// A key edge's report goes first (`crate::early`); off: the bench switch.
+    pub const FIRST: u8 = 1 << 0;
+    /// The newest reading decides (`Frontend::set_lead`), in the profile that runs now; off: the bench switch, or
+    /// the steno profile.
+    pub const LEAD: u8 = 1 << 1;
+    /// The scan follows the host's frames (`crate::sof`): switched on, and in lock.
+    pub const SOF_ON: u8 = 1 << 2;
+    pub const SOF_LOCKED: u8 = 1 << 3;
+}
+
+/// The upper edges of [`DiagFirst::fifo_hist`]'s buckets but the last, microseconds.
+pub const FIRST_HIST_US: [u16; 7] = [70, 90, 110, 130, 150, 175, 200];
+
+/// The bucket of [`DiagFirst::fifo_hist`] for a latency of `us` microseconds.
+pub const fn first_bucket(us: u32) -> usize {
+    let mut n = 0;
+    while n < FIRST_HIST_US.len() {
+        if us < FIRST_HIST_US[n] as u32 {
+            return n;
+        }
+        n += 1;
+    }
+    n
+}
+
+/// Page 10: the keyboard reports that went first (`crate::early`), the newest reading deciding
+/// (`Frontend::set_lead`) and the scan's place in the host's microframe.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiagFirst {
+    /// [`first_flags`].
+    pub flags: u8,
+    /// Keyboard reports handed over first since power-up, and those of them the pass's walk then replaced with
+    /// another (0 unless a condition of `crate::early` is wrong).
+    pub first: u32,
+    pub wrong: u16,
+    /// From the start of the scan that saw the key to the report handed over, and of that the part after the gate
+    /// (the keymap's presses and the report built): the longest, microseconds, and the recent mean, 1/16 us.
+    pub given_max_us: u16,
+    pub given_mean_q4: u16,
+    pub own_max_us: u16,
+    pub own_mean_q4: u16,
+    /// Those reports by their latency from the scan's start into the endpoint's FIFO ([`FIRST_HIST_US`]); each count
+    /// stops at 65535.
+    pub fifo_hist: [u16; FIRST_HIST_US.len() + 1],
+    /// `Frontend::lead_visits`: 0 while every key is still.
+    pub lead_visits: u32,
+    /// Where in the host's 125 us microframe things are, microseconds after its start of frame (0 without the
+    /// start-of-frame capture): the scan's first interrupt, a report that went first reaching the FIFO, and the
+    /// host having taken a keyboard report (recent means, by the angle).
+    pub scan_at_us: u8,
+    pub fifo_at_us: u8,
+    pub taken_at_us: u8,
+    /// Start-of-frame captures a second (0: none, the scan runs on its own clock).
+    pub sof_hz: u16,
+}
+
+impl DiagFirst {
+    pub fn reports(&self) -> u32 {
+        self.fifo_hist.iter().map(|&n| u32::from(n)).sum()
+    }
+
+    /// The bucket below whose upper edge `num / den` of the reports fell; `None` without reports.
+    pub fn fraction_bucket(&self, num: u32, den: u32) -> Option<usize> {
+        let total = self.reports();
+        if total == 0 || den == 0 {
+            return None;
+        }
+        let want = (u64::from(total) * u64::from(num)).div_ceil(u64::from(den)) as u32;
+        let mut seen = 0;
+        for (n, &c) in self.fifo_hist.iter().enumerate() {
+            seen += u32::from(c);
+            if seen >= want.max(1) {
+                return Some(n);
+            }
+        }
+        Some(self.fifo_hist.len() - 1)
+    }
+}
+
 /// A cache's size in KB from its CCSIDR (ARMv7-M: line size, associativity and sets), rounded down; 0 for none.
 pub const fn cache_kb(ccsidr: u32) -> u8 {
     let line = 1u32 << ((ccsidr & 7) + 4);

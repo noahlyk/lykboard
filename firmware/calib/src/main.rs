@@ -156,6 +156,12 @@ enum Command {
     /// Read (`None`) or set whether the scan task's loop takes the samples instead of the timer (RAM only;
     /// `radio::loop_scan`).
     Sampler(Option<bool>),
+    /// Read (`None`) or set whether a key edge's report goes first (RAM only; `radio::bench_switch`).
+    First(Option<bool>),
+    /// Read (`None`) or set whether a moving key's newest reading decides (RAM only; `radio::bench_switch`).
+    Lead(Option<bool>),
+    /// Read (`None`) or set whether the scan follows the host's start of frame (RAM only; `radio::sof_follow`).
+    Sof(Option<bool>),
     /// Dry mode (RAM only): `on` beats until the end of `seconds` (or until the tool is stopped), `off`, `status`.
     Dry {
         mode: u8,
@@ -382,6 +388,15 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         ["diag", "sampler"] => Ok(Command::Sampler(None)),
         ["diag", "sampler", "loop"] => Ok(Command::Sampler(Some(true))),
         ["diag", "sampler", "timer"] => Ok(Command::Sampler(Some(false))),
+        ["diag", "first"] => Ok(Command::First(None)),
+        ["diag", "first", "on"] => Ok(Command::First(Some(true))),
+        ["diag", "first", "off"] => Ok(Command::First(Some(false))),
+        ["diag", "sof"] => Ok(Command::Sof(None)),
+        ["diag", "sof", "on"] => Ok(Command::Sof(Some(true))),
+        ["diag", "sof", "off"] => Ok(Command::Sof(Some(false))),
+        ["diag", "lead"] => Ok(Command::Lead(None)),
+        ["diag", "lead", "on"] => Ok(Command::Lead(Some(true))),
+        ["diag", "lead", "off"] => Ok(Command::Lead(Some(false))),
         ["diag", "passes"] => Ok(Command::Passes(None)),
         ["diag", "passes", "full"] => Ok(Command::Passes(Some(true))),
         ["diag", "passes", "rest"] => Ok(Command::Passes(Some(false))),
@@ -885,6 +900,14 @@ impl Board {
         }
     }
 
+    /// The reports that went first and the newest reading deciding; `None` from a firmware without the page.
+    fn diag_first(&self) -> Option<steno_common::diag::DiagFirst> {
+        match self.call(Request::Diag { page: 10 }) {
+            Ok(Response::DiagFirst(p)) => Some(p),
+            _ => None,
+        }
+    }
+
     /// A rest pass part by part; `None` from a firmware without the page.
     fn diag_rest(&self) -> Option<steno_common::diag::DiagRest> {
         match self.call(Request::Diag { page: 7 }) {
@@ -1222,6 +1245,90 @@ fn format_diag_edge(d: &steno_common::diag::DiagEdge) -> String {
         q4(d.age_mean_q4),
         d.wake_max_us,
         q4(d.wake_mean_q4)
+    );
+    s
+}
+
+/// The first page as text: the key reports that went ahead of their pass's walk, and whether a moving key's newest
+/// reading decides.
+fn format_diag_first(d: &steno_common::diag::DiagFirst) -> String {
+    use steno_common::diag::{FIRST_HIST_US, first_flags};
+    let mut s = String::new();
+    let q4 = |v: u16| f64::from(v) / 16.0;
+    let on = |bit: u8| if d.flags & bit != 0 { "on" } else { "off" };
+    let buckets: Vec<String> = d
+        .fifo_hist
+        .iter()
+        .enumerate()
+        .map(|(n, &c)| {
+            let count = if c == u16::MAX {
+                "65535+".to_string()
+            } else {
+                c.to_string()
+            };
+            FIRST_HIST_US.get(n).map_or_else(
+                || format!("more: {count}"),
+                |edge| format!("<{edge}: {count}"),
+            )
+        })
+        .collect();
+    let under = |bucket: Option<usize>| {
+        bucket.map_or_else(
+            || "-".to_string(),
+            |n| {
+                FIRST_HIST_US.get(n).map_or_else(
+                    || format!("over {}", FIRST_HIST_US[FIRST_HIST_US.len() - 1]),
+                    |e| format!("under {e}"),
+                )
+            },
+        )
+    };
+    let _ = writeln!(
+        s,
+        "report first  {}: {} key reports went ahead of their pass's walk ({} the walk then replaced: 0 is right); by us from the scan's start to the USB FIFO: {}",
+        on(first_flags::FIRST),
+        d.first,
+        d.wrong,
+        buckets.join("  ")
+    );
+    let _ = writeln!(
+        s,
+        "              half of them {} us, all of them {} us; scan start to handed over, longest / mean us: {} / {:.1}, of that after the gate (the keymap's presses, the report built) {} / {:.1}   (`diag first off`: every report at its pass's end again)",
+        under(d.fraction_bucket(1, 2)),
+        under(d.fraction_bucket(1, 1)),
+        d.given_max_us,
+        q4(d.given_mean_q4),
+        d.own_max_us,
+        q4(d.own_mean_q4)
+    );
+    let _ = writeln!(
+        s,
+        "newest reading {}: a key moving faster than its noise is read where it is, not a scan behind; {} key visits found one (0 while every key is still: noise alone does not do it)   (`diag lead off`: the filtered travel alone; always off in steno)",
+        on(first_flags::LEAD),
+        d.lead_visits
+    );
+    let place = |us: u8| {
+        if us == 0 {
+            "-".to_string()
+        } else {
+            us.to_string()
+        }
+    };
+    let _ = writeln!(
+        s,
+        "host's frames {}{}: {} start-of-frames a second; us after one: the scan starts at {}, a key's report is in the FIFO at {}, the host has taken one at {}   (`diag sof on`: the scan is steered so the report is in the FIFO about 20 us before the host asks; off by default, never run on a board)",
+        on(first_flags::SOF_ON),
+        if d.flags & first_flags::SOF_LOCKED != 0 {
+            ", in lock"
+        } else if d.flags & first_flags::SOF_ON != 0 {
+            ", no lock"
+        } else {
+            ""
+        },
+        d.sof_hz,
+        place(d.scan_at_us),
+        place(d.fifo_at_us),
+        place(d.taken_at_us)
     );
     s
 }
@@ -2291,6 +2398,9 @@ fn run(cmd_: Command) -> Result<(), String> {
                 if let Some(e) = b.diag_edge() {
                     print!("{}", format_diag_edge(&e));
                 }
+                if let Some(f) = b.diag_first() {
+                    print!("{}", format_diag_first(&f));
+                }
                 if let Some(p) = pass {
                     print!("{}", format_diag_pass(&p));
                 }
@@ -2363,6 +2473,9 @@ fn run(cmd_: Command) -> Result<(), String> {
         }
         Command::Passes(set) => print!("{}", radio::full_passes(&b, set)?),
         Command::Sampler(set) => print!("{}", radio::loop_scan(&b, set)?),
+        Command::First(set) => print!("{}", radio::bench_switch(&b, &radio::FIRST, set)?),
+        Command::Lead(set) => print!("{}", radio::bench_switch(&b, &radio::LEAD, set)?),
+        Command::Sof(set) => print!("{}", radio::sof_follow(&b, set)?),
         Command::Suspend(policy) => match b.call(Request::SuspendPolicy { policy })? {
             Response::Ack {
                 status: Status::Ok,
@@ -3618,6 +3731,72 @@ mod tests {
             Ok(Command::Passes(Some(false)))
         );
         assert!(parse_args(&args("diag passes maybe")).is_err());
+        assert_eq!(parse_args(&args("diag first")), Ok(Command::First(None)));
+        assert_eq!(
+            parse_args(&args("diag first off")),
+            Ok(Command::First(Some(false)))
+        );
+        assert_eq!(
+            parse_args(&args("diag lead on")),
+            Ok(Command::Lead(Some(true)))
+        );
+        assert_eq!(parse_args(&args("diag sof")), Ok(Command::Sof(None)));
+        assert_eq!(
+            parse_args(&args("diag sof on")),
+            Ok(Command::Sof(Some(true)))
+        );
+        assert!(parse_args(&args("diag lead maybe")).is_err());
+        {
+            use steno_common::diag::{DiagFirst, first_flags};
+            let f = format_diag_first(&DiagFirst {
+                flags: first_flags::FIRST | first_flags::LEAD,
+                first: 100,
+                wrong: 0,
+                given_max_us: 171,
+                given_mean_q4: 16 * 118,
+                own_max_us: 66,
+                own_mean_q4: 16 * 29 + 8,
+                fifo_hist: [0, 2, 30, 50, 12, 4, 2, 0],
+                lead_visits: 412,
+                ..DiagFirst::default()
+            });
+            assert!(
+                f.contains("report first  on: 100 key reports")
+                    && f.contains(
+                        "<70: 0  <90: 2  <110: 30  <130: 50  <150: 12  <175: 4  <200: 2  more: 0"
+                    )
+                    && f.contains("half of them under 130 us, all of them under 200 us")
+                    && f.contains("longest / mean us: 171 / 118.0")
+                    && f.contains("report built) 66 / 29.5"),
+                "{f}"
+            );
+            assert!(
+                f.contains("newest reading on:") && f.contains("412 key visits"),
+                "{f}"
+            );
+            assert!(
+                f.contains("host's frames off: 0 start-of-frames a second")
+                    && f.contains("the scan starts at -,"),
+                "{f}"
+            );
+            let f = format_diag_first(&DiagFirst {
+                flags: first_flags::SOF_ON | first_flags::SOF_LOCKED,
+                scan_at_us: 101,
+                fifo_at_us: 97,
+                taken_at_us: 121,
+                sof_hz: 8000,
+                ..DiagFirst::default()
+            });
+            assert!(
+                f.contains("report first  off") && f.contains("newest reading off"),
+                "{f}"
+            );
+            assert!(
+                f.contains("host's frames on, in lock: 8000 start-of-frames a second")
+                    && f.contains("the scan starts at 101, a key's report is in the FIFO at 97, the host has taken one at 121"),
+                "{f}"
+            );
+        }
         assert_eq!(
             parse_args(&args("diag sampler")),
             Ok(Command::Sampler(None))

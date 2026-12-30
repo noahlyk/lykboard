@@ -9,9 +9,9 @@ use crate::debug::{
     STAMPS_PER_DRAIN, Sample, Select, Stamp,
 };
 use crate::diag::{
-    DIAG_VERSION, DiagBus, DiagEdge, DiagFaults, DiagLeds, DiagPass, DiagPower, DiagRest,
-    DiagSampler, DiagScan, DiagTasks, FIFO_HIST_US, ResetCause, SelfTest, StopReason, TASK_SLOTS,
-    edge_stage, pass_phase, rest_part,
+    DIAG_VERSION, DiagBus, DiagEdge, DiagFaults, DiagFirst, DiagLeds, DiagPass, DiagPower,
+    DiagRest, DiagSampler, DiagScan, DiagTasks, FIFO_HIST_US, ResetCause, SelfTest, StopReason,
+    TASK_SLOTS, edge_stage, pass_phase, rest_part,
 };
 use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMap, WasdMode};
 use crate::keytable::NUM_KEYS;
@@ -861,7 +861,7 @@ impl Request {
             }
             cmd::DEBUG_STATUS => Self::DebugStatus,
             cmd::DIAG => match at(1)? {
-                page @ 0..=9 => Self::Diag { page },
+                page @ 0..=10 => Self::Diag { page },
                 _ => return Err(Status::BadArgument),
             },
             cmd::SUSPEND_POLICY => Self::SuspendPolicy {
@@ -1127,6 +1127,7 @@ pub enum Response {
     DiagRest(DiagRest),
     DiagSampler(DiagSampler),
     DiagEdge(DiagEdge),
+    DiagFirst(DiagFirst),
     DebugSamples {
         count: u8,
         items: [Sample; SAMPLES_PER_DRAIN],
@@ -1522,6 +1523,27 @@ impl Response {
                     put16(&mut b, at + 10 + 4 * n, *a);
                 }
             }
+            Self::DiagFirst(d) => {
+                b[0] = cmd::DIAG;
+                b[1] = Status::Ok as u8;
+                b[2] = DIAG_VERSION;
+                b[3] = 10;
+                b[4] = d.flags;
+                b[5] = d.scan_at_us;
+                b[6] = d.fifo_at_us;
+                b[7] = d.taken_at_us;
+                put32(&mut b, 8, d.first);
+                put16(&mut b, 12, d.wrong);
+                put16(&mut b, 14, d.given_max_us);
+                put16(&mut b, 16, d.given_mean_q4);
+                put16(&mut b, 18, d.own_max_us);
+                put16(&mut b, 20, d.own_mean_q4);
+                for (n, v) in d.fifo_hist.iter().enumerate() {
+                    put16(&mut b, 22 + 2 * n, *v);
+                }
+                put32(&mut b, 38, d.lead_visits);
+                put16(&mut b, 42, d.sof_hz);
+            }
             Self::DiagPass(d) => {
                 b[0] = cmd::DIAG;
                 b[1] = Status::Ok as u8;
@@ -1864,6 +1886,21 @@ impl Response {
                             split_mean_q4: core::array::from_fn(|n| get16(b, at + 10 + 4 * n)),
                         })
                     }
+                    10 => Self::DiagFirst(DiagFirst {
+                        flags: b[4],
+                        scan_at_us: b[5],
+                        fifo_at_us: b[6],
+                        taken_at_us: b[7],
+                        first: get32(b, 8),
+                        wrong: get16(b, 12),
+                        given_max_us: get16(b, 14),
+                        given_mean_q4: get16(b, 16),
+                        own_max_us: get16(b, 18),
+                        own_mean_q4: get16(b, 20),
+                        fifo_hist: core::array::from_fn(|n| get16(b, 22 + 2 * n)),
+                        lead_visits: get32(b, 38),
+                        sof_hz: get16(b, 42),
+                    }),
                     8 => Self::DiagSampler(DiagSampler {
                         flags: b[4],
                         fault_adc: b[5],

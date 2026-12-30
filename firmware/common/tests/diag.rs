@@ -167,7 +167,7 @@ fn the_sampler_page_round_trips_and_fits() {
         Request::decode(&Request::Diag { page: 8 }.encode()),
         Some(Request::Diag { page: 8 })
     );
-    assert!(Request::decode(&[cmd::DIAG, 10]).is_none());
+    assert!(Request::decode(&[cmd::DIAG, 11]).is_none());
 }
 
 /// Page 9: a key edge's stages, the latency's spread, the scan task's lateness.
@@ -266,7 +266,7 @@ fn the_pass_page_round_trips_and_fits() {
         Some(Request::Diag { page: 6 })
     );
     let mut b = Request::Diag { page: 6 }.encode();
-    b[1] = 10;
+    b[1] = 11;
     assert_eq!(Request::decode(&b), None);
 }
 
@@ -350,7 +350,7 @@ fn diag_requests_round_trip() {
     }
     assert_eq!(Request::Diag { page: 0 }.encode()[0], cmd::DIAG);
     let mut b = Request::Diag { page: 0 }.encode();
-    b[1] = 10;
+    b[1] = 11;
     assert_eq!(Request::decode_checked(&b), Err(Status::BadArgument));
     let mut b = Request::SuspendPolicy { policy: None }.encode();
     b[1] = 7;
@@ -444,7 +444,7 @@ fn a_page_with_another_layout_version_is_not_misread() {
     b[2] = DIAG_VERSION + 1;
     assert_eq!(Response::decode(cmd::DIAG, &b), None);
     let mut b = Response::DiagBus(bus()).encode();
-    b[3] = 10;
+    b[3] = 11;
     assert_eq!(Response::decode(cmd::DIAG, &b), None);
 }
 
@@ -472,4 +472,48 @@ fn negative_ppm_survives() {
     d.sof_ppm = i16::MIN;
     let r = Response::DiagBus(d);
     assert_eq!(Response::decode(cmd::DIAG, &r.encode()), Some(r));
+}
+
+/// Page 10: the reports that went first, the newest reading deciding, the scan's place in the host's microframe.
+#[test]
+fn the_first_page_round_trips_and_its_histogram_finds_the_fractions() {
+    use steno_common::diag::{DiagFirst, FIRST_HIST_US, first_bucket, first_flags};
+    let d = DiagFirst {
+        flags: first_flags::FIRST | first_flags::LEAD | first_flags::SOF_LOCKED,
+        first: 70_001,
+        wrong: 3,
+        given_max_us: 190,
+        given_mean_q4: 16 * 118,
+        own_max_us: 80,
+        own_mean_q4: 16 * 31 + 4,
+        fifo_hist: [1, 2, 30, 50, 10, 4, 2, 0xFFFF],
+        lead_visits: 0x0102_0304,
+        scan_at_us: 101,
+        fifo_at_us: 97,
+        taken_at_us: 124,
+        sof_hz: 8000,
+    };
+    let p = Response::DiagFirst(d);
+    let b = p.encode();
+    assert_eq!((b[0], b[2], b[3]), (cmd::DIAG, DIAG_VERSION, 10));
+    assert_eq!(Response::decode(cmd::DIAG, &b), Some(p));
+    assert!(b[44..].iter().all(|&x| x == 0), "room left after byte 44");
+    assert_eq!(
+        Request::decode(&Request::Diag { page: 10 }.encode()),
+        Some(Request::Diag { page: 10 })
+    );
+    // the buckets: below each edge, the last one from the last edge on
+    assert_eq!(first_bucket(0), 0);
+    assert_eq!(first_bucket(69), 0);
+    assert_eq!(first_bucket(70), 1);
+    assert_eq!(first_bucket(199), FIRST_HIST_US.len() - 1);
+    assert_eq!(first_bucket(200), FIRST_HIST_US.len());
+    let few = DiagFirst {
+        fifo_hist: [0, 3, 5, 1, 0, 0, 1, 0],
+        ..DiagFirst::default()
+    };
+    assert_eq!(few.reports(), 10);
+    assert_eq!(few.fraction_bucket(1, 2), Some(2));
+    assert_eq!(few.fraction_bucket(1, 1), Some(6));
+    assert_eq!(DiagFirst::default().fraction_bucket(1, 2), None);
 }

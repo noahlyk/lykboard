@@ -433,6 +433,87 @@ pub fn loop_scan(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
     .into())
 }
 
+/// A switch of the scan that is a bench flag of the keyboard (RAM only, back to the default at the next power-up; the
+/// other flags stay as they are): the flag is set when the thing is **off**.
+pub struct BenchSwitch {
+    off: u8,
+    on_text: &'static str,
+    off_text: &'static str,
+}
+
+/// `diag first [on|off]`: a key edge's report ahead of its pass's walk (`steno_common::early`).
+pub const FIRST: BenchSwitch = BenchSwitch {
+    off: radio_link::vendor::bench::WALK_FIRST,
+    on_text: "A key's report goes to the host ahead of its pass's other stages (the default).\n",
+    off_text: "Every report is handed over at its pass's end, as before (until the next power-up, or `diag first on`).\n",
+};
+
+/// `diag lead [on|off]`: a moving key's newest reading decides (`Frontend::set_lead`).
+pub const LEAD: BenchSwitch = BenchSwitch {
+    off: radio_link::vendor::bench::NO_LEAD,
+    on_text: "A key moving faster than its noise is read where it is (the default; never in steno).\n",
+    off_text: "The filtered travel alone decides, a scan behind a moving key, as before (until the next power-up, or `diag lead on`).\n",
+};
+
+/// `diag sof [on|off]`: the timer's scan follows the host's start of frame (the bench flag `SOF_FOLLOW`, set when
+/// it is **on**; RAM only, off at every power-up).
+pub fn sof_follow(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
+    use radio_link::vendor::bench;
+    let status = k.exchange(&Request::Status.encode())?;
+    let mut flags = status[17];
+    if let Some(on) = set {
+        flags = if on {
+            flags | bench::SOF_FOLLOW
+        } else {
+            flags & !bench::SOF_FOLLOW
+        };
+        let a = k.exchange(&Request::Bench(flags).encode())?;
+        if (a[1] != result::OK && a[1] != result::NO_RADIO) || a[17] != flags {
+            return Err(
+                "the keyboard did not take the switch: its firmware is from before it; flash the current one"
+                    .into(),
+            );
+        }
+    }
+    Ok(if flags & bench::SOF_FOLLOW != 0 {
+        "The scan follows the host's start of frame (until the next power-up, or `diag sof off`); `lykboard-calib diag`, \"host's frames\", says whether it is in lock and where the report lands.\n"
+    } else {
+        "The scan runs on its own clock (the default).\n"
+    }
+    .into())
+}
+
+/// Reads (`None`) or sets a [`BenchSwitch`].
+pub fn bench_switch(
+    k: &dyn Device,
+    which: &BenchSwitch,
+    set: Option<bool>,
+) -> Result<String, String> {
+    // every answer carries the bench flags in force (byte 17)
+    let status = k.exchange(&Request::Status.encode())?;
+    let mut flags = status[17];
+    if let Some(on) = set {
+        flags = if on {
+            flags & !which.off
+        } else {
+            flags | which.off
+        };
+        let a = k.exchange(&Request::Bench(flags).encode())?;
+        if (a[1] != result::OK && a[1] != result::NO_RADIO) || a[17] != flags {
+            return Err(
+                "the keyboard did not take the switch: its firmware is from before it; flash the current one"
+                    .into(),
+            );
+        }
+    }
+    Ok(if flags & which.off == 0 {
+        which.on_text
+    } else {
+        which.off_text
+    }
+    .into())
+}
+
 /// `diag passes [full|rest]`: the scan's rest passes (`steno_common::rest`) off or on, through the keyboard's bench
 /// flags (`vendor::bench::FULL_PASSES`; RAM only, the other flags stay as they are). No argument prints it.
 pub fn full_passes(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
@@ -549,6 +630,61 @@ mod tests {
             a[17] = self.0.get();
             Ok(a)
         }
+    }
+
+    /// The report-first and newest-reading switches are bench flags that are set when the thing is off; the
+    /// start-of-frame one is set when it is on. Each leaves the other flags.
+    #[test]
+    fn the_latency_switches_are_one_bench_flag_each() {
+        use radio_link::vendor::bench;
+        let k = Flags(Cell::new(bench::FULL_PASSES));
+        assert!(
+            bench_switch(&k, &FIRST, None)
+                .unwrap()
+                .contains("the default")
+        );
+        assert!(
+            bench_switch(&k, &FIRST, Some(false))
+                .unwrap()
+                .contains("at its pass's end")
+        );
+        assert_eq!(k.0.get(), bench::FULL_PASSES | bench::WALK_FIRST);
+        assert!(
+            bench_switch(&k, &LEAD, Some(false))
+                .unwrap()
+                .contains("filtered travel alone")
+        );
+        assert_eq!(
+            k.0.get(),
+            bench::FULL_PASSES | bench::WALK_FIRST | bench::NO_LEAD
+        );
+        assert!(
+            bench_switch(&k, &FIRST, Some(true))
+                .unwrap()
+                .contains("the default")
+        );
+        assert_eq!(k.0.get(), bench::FULL_PASSES | bench::NO_LEAD);
+        assert!(sof_follow(&k, None).unwrap().contains("its own clock"));
+        assert!(
+            sof_follow(&k, Some(true))
+                .unwrap()
+                .contains("follows the host")
+        );
+        assert_eq!(
+            k.0.get(),
+            bench::FULL_PASSES | bench::NO_LEAD | bench::SOF_FOLLOW
+        );
+        assert!(
+            sof_follow(&k, Some(false))
+                .unwrap()
+                .contains("its own clock")
+        );
+        assert!(
+            bench_switch(&k, &LEAD, Some(true))
+                .unwrap()
+                .contains("the default")
+        );
+        assert_eq!(k.0.get(), bench::FULL_PASSES);
     }
 
     #[test]
