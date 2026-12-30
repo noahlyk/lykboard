@@ -12,6 +12,11 @@ use steno_common::store::{self, Board, FlashFault, IMAGE_BYTES, Image, SaveError
 
 pub struct Store {
     flash: Flash<'static, Blocking>,
+    /// The newest image's board bytes and settings fingerprint, worked out once per image (`summary`): finding the
+    /// newest image checks the CRC of every stored one and the fingerprint hashes its pages, about 35 KB read from
+    /// uncached flash byte by byte, 2.4 ms in one poll of the vendor task (measured, `lykboard-calib diag` tasks
+    /// line) at every fingerprint request. `None`: the flash was written since.
+    summary: core::cell::Cell<Option<(Board, steno_protocol::dict::Fingerprint)>>,
 }
 
 const SECTORS: [(u32, u32); 2] = [
@@ -34,6 +39,7 @@ impl store::Flash for Store {
         lykboard_board::watchdog::pet();
         // the scan that comes after it is late by the erase, which the scan timing counts apart (`diag::ERASES`)
         crate::diag::ERASES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        self.summary.set(None);
         self.flash
             .blocking_erase(o, o + size)
             .map_err(|_| FlashFault)
@@ -41,6 +47,7 @@ impl store::Flash for Store {
 
     fn program(&mut self, i: usize, offset: usize, data: &[u8]) -> Result<(), FlashFault> {
         let o = SECTORS[i].0 - FLASH_BASE + offset as u32;
+        self.summary.set(None);
         self.flash.blocking_write(o, data).map_err(|_| FlashFault)
     }
 }
@@ -92,7 +99,36 @@ fn copy(dst: &mut [u8], src: &[u8]) {
 
 impl Store {
     pub const fn new(flash: Flash<'static, Blocking>) -> Self {
-        Self { flash }
+        Self {
+            flash,
+            summary: core::cell::Cell::new(None),
+        }
+    }
+
+    /// The newest image's board bytes and fingerprint: read from the flash at boot and after a write (`main` and the
+    /// saves call [`Self::refresh`], so no request pays for it), from the copy otherwise.
+    fn summary(&self) -> (Board, steno_protocol::dict::Fingerprint) {
+        if let Some(s) = self.summary.get() {
+            return s;
+        }
+        let s = self.newest().map_or_else(Default::default, |img| {
+            (
+                img.board,
+                steno_protocol::dict::Fingerprint {
+                    crc: store::settings_fingerprint(&img),
+                    image_seq: img.seq,
+                    stored: true,
+                },
+            )
+        });
+        self.summary.set(Some(s));
+        s
+    }
+
+    /// Works out [`Self::summary`] now if the flash was written since: at boot, and at the end of a save (which has
+    /// just stalled everything for an erase anyway).
+    pub fn refresh(&self) {
+        let _ = self.summary();
     }
 
     fn newest(&self) -> Option<Image<'_>> {
@@ -113,17 +149,12 @@ impl Store {
 
     /// The stored settings' fingerprint for keymux's settings sync (tag-team 0x8D, `docs/board-sync.md`).
     pub fn fingerprint(&self) -> steno_protocol::dict::Fingerprint {
-        self.newest()
-            .map_or_else(Default::default, |img| steno_protocol::dict::Fingerprint {
-                crc: store::settings_fingerprint(&img),
-                image_seq: img.seq,
-                stored: true,
-            })
+        self.summary().1
     }
 
     /// The stored board bytes (0 each when never set).
     pub fn board(&self) -> Board {
-        self.newest().map_or_else(Board::default, |img| img.board)
+        self.summary().0
     }
 
     /// The stored board setting (the Unicode input mode; 0 when never set).
@@ -141,7 +172,9 @@ impl Store {
         let mut p = Pages::empty();
         self.read(&mut p);
         let mut buf = [0u8; IMAGE_BYTES];
-        store::save_with(self, &p.cal, &p.profiles, &p.keymaps, board, &mut buf)
+        let r = store::save_with(self, &p.cal, &p.profiles, &p.keymaps, board, &mut buf);
+        self.refresh();
+        r
     }
 
     /// Writes the stored pages again with this board setting (the flags kept).
@@ -176,7 +209,7 @@ impl Store {
         } else {
             &p.knobs
         };
-        store::save_full(
+        let r = store::save_full(
             self,
             &p.cal,
             &p.profiles,
@@ -184,6 +217,8 @@ impl Store {
             board,
             (leds, knobs),
             &mut buf,
-        )
+        );
+        self.refresh();
+        r
     }
 }
