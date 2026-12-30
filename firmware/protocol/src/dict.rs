@@ -551,6 +551,14 @@ impl Detail {
         r
     }
 
+    /// Write the values from `from` on into the answer `r` this page was read from (the F723's half of a page it
+    /// relays, `detail::turn`); the rest of the answer stays as the brain made it.
+    pub fn write_from(&self, from: usize, r: &mut [u8; REPORT_LEN]) {
+        for (i, v) in self.values.iter().enumerate().skip(from) {
+            r[6 + 2 * i..8 + 2 * i].copy_from_slice(&v.to_le_bytes());
+        }
+    }
+
     /// The page of an answer, `None` when it is not one (an older brain's overlay status, an error).
     pub fn read(r: &[u8; REPORT_LEN]) -> Option<Self> {
         if r[0] != cmd::DICT_STATUS
@@ -738,6 +746,79 @@ pub mod detail {
         pub const TEXT_VALUES: usize = 21;
     }
 
+    /// Page 6: the link's turns (who clocks when) from both chips, and what held the brain's loop by its finer
+    /// causes. The brain fills values 0 to 15; the F723 writes its own into 16 to 28 as it relays the answer
+    /// ([`F723_FROM`]), so one page shows a turn from both ends.
+    pub mod turn {
+        pub const PAGE: u8 = 6;
+        /// Requests of the F723's (its line low, no clock yet) the brain's line granted
+        pub const GRANTS: usize = 0;
+        /// Transfers the F723 began while the slave was not armed, as far as the brain saw (its select was low
+        /// when the slave was to be armed)
+        pub const UNARMED: usize = 1;
+        /// Times the brain put a slice of work off because its line was asking and the F723 had not clocked yet
+        pub const PUT_OFF: usize = 2;
+        /// The longest the loop was held up, ms, by what the engine page calls "anything else": a hello (the session
+        /// starts again), keys typed by hand, a new context or keymux's settings, a frame with nothing in it, a line
+        /// of the UART log, the status page and the heap's look, arming the slave (the F723 waited out)
+        pub const HOLD_HELLO: usize = 3;
+        pub const HOLD_KEYS: usize = 4;
+        pub const HOLD_SETUP: usize = 5;
+        pub const HOLD_IDLE: usize = 6;
+        pub const HOLD_LOG: usize = 7;
+        pub const HOLD_PAGE: usize = 8;
+        pub const HOLD_ARM: usize = 9;
+        /// Which cause the longest hold-up of all had ([`CAUSES`]), and the brain's uptime then, seconds
+        pub const HOLD_CAUSE: usize = 10;
+        pub const HOLD_AT_S: usize = 11;
+        /// 1: this brain's line grants ([`crate::link::caps::READY_LINE`])
+        pub const READY_LINE: usize = 12;
+
+        /// The first value the F723 writes
+        pub const F723_FROM: usize = 16;
+        /// 1: the F723 clocks its own frames only on the brain's grant
+        pub const F_HANDSHAKE: usize = 16;
+        /// Frames of its own the F723 asked to send, the wait for the grant (mean and longest, microseconds), and
+        /// those it clocked without one after [`crate::link::GRANT_MS`]
+        pub const F_REQUESTS: usize = 17;
+        pub const F_GRANT_US: usize = 18;
+        pub const F_GRANT_MAX_US: usize = 19;
+        pub const F_UNGRANTED: usize = 20;
+        /// Frames clocked into a slave that was not armed and sent again at once ([`crate::link::LOST_RESEND_MS`]),
+        /// and frames sent again only after the ordinary resend time (30 ms, 100 ms while the brain is busy)
+        pub const F_LOST: usize = 21;
+        pub const F_RESENT_SLOW: usize = 22;
+        /// Frames that need an ack: how many were acknowledged, of those the ones that took [`SLOW_MS`] or more,
+        /// and the longest, ms
+        pub const F_ACKED: usize = 23;
+        pub const F_ACK_SLOW: usize = 24;
+        pub const F_ACK_MAX_MS: usize = 25;
+        /// Requests relayed to the brain and answered (the status pages, the dictionary overlay): how many, those
+        /// that took [`SLOW_MS`] or more, and the longest, ms
+        pub const F_RELAYS: usize = 26;
+        pub const F_RELAY_SLOW: usize = 27;
+        pub const F_RELAY_MAX_MS: usize = 28;
+
+        /// A round trip this long is slow: the target is to stay under it, ms.
+        pub const SLOW_MS: u32 = 5;
+        /// The causes of a hold-up, as [`HOLD_CAUSE`] numbers them: the engine page's first four, then the finer
+        /// ones of its fifth.
+        pub const CAUSES: [&str; 12] = [
+            "a frame with a stroke",
+            "work between transfers",
+            "the dictionary overlay",
+            "an update",
+            "something not accounted for",
+            "a hello (the session started again)",
+            "keys typed by hand",
+            "a new context or keymux's settings",
+            "a frame with nothing in it",
+            "a line of the UART log",
+            "the status page and the heap's look",
+            "arming the slave",
+        ];
+    }
+
     /// Page 5: the solver race with keymux (`tagteam::caps::SOLVER_RACE`).
     pub mod offload {
         pub const PAGE: u8 = 5;
@@ -817,6 +898,81 @@ pub mod detail {
             }
         }
         writeln!(out, "; backtrace {:#010x} {:#010x}", pc(0), pc(2))
+    }
+
+    /// A turn page as text for a person.
+    pub fn write_turn(d: &Detail, out: &mut impl core::fmt::Write) -> core::fmt::Result {
+        use turn as at;
+        let v = |i: usize| d.get(i);
+        let plus = |i: usize| if d.get(i) == u16::MAX { "+" } else { "" };
+        writeln!(
+            out,
+            "link turns, the brain: its line {}; {}{} requests of the F723's granted, {}{} transfers begun while the \
+             slave was not armed, {}{} slices of work put off for a frame that was asked for\n\
+             the loop held up by what was \"anything else\", at most: {} ms by a hello, {} ms by keys typed by hand, {} ms \
+             by a new context or keymux's settings, {} ms by a frame with nothing in it, {} ms by a line of the UART \
+             log, {} ms by the status page and the heap's look, {} ms arming the slave; the longest hold-up of all was \
+             {}, {} s after the brain started",
+            if v(at::READY_LINE) == 1 {
+                "grants (the F723 clocks its frames only into an armed slave)"
+            } else {
+                "does not grant"
+            },
+            v(at::GRANTS),
+            plus(at::GRANTS),
+            v(at::UNARMED),
+            plus(at::UNARMED),
+            v(at::PUT_OFF),
+            plus(at::PUT_OFF),
+            v(at::HOLD_HELLO),
+            v(at::HOLD_KEYS),
+            v(at::HOLD_SETUP),
+            v(at::HOLD_IDLE),
+            v(at::HOLD_LOG),
+            v(at::HOLD_PAGE),
+            v(at::HOLD_ARM),
+            at::CAUSES
+                .get(usize::from(v(at::HOLD_CAUSE)))
+                .copied()
+                .unwrap_or("unknown"),
+            v(at::HOLD_AT_S),
+        )?;
+        writeln!(
+            out,
+            "link turns, the F723: {}; {}{} frames of its own asked for, granted {} us later on average, {}{} us at \
+             most, {}{} clocked without a grant; {}{} frames lost to a slave that was not armed and sent again at \
+             once, {}{} sent again only after the resend time (30 or 100 ms); {}{} frames acknowledged, {}{} of them in \
+             {} ms or more, the longest {} ms; {}{} requests relayed to the brain and answered, {}{} of them in {} ms \
+             or more, the longest {} ms",
+            if v(at::F_HANDSHAKE) == 1 {
+                "it waits for the brain's grant"
+            } else {
+                "it clocks when it has something (no grant agreed)"
+            },
+            v(at::F_REQUESTS),
+            plus(at::F_REQUESTS),
+            v(at::F_GRANT_US),
+            v(at::F_GRANT_MAX_US),
+            plus(at::F_GRANT_MAX_US),
+            v(at::F_UNGRANTED),
+            plus(at::F_UNGRANTED),
+            v(at::F_LOST),
+            plus(at::F_LOST),
+            v(at::F_RESENT_SLOW),
+            plus(at::F_RESENT_SLOW),
+            v(at::F_ACKED),
+            plus(at::F_ACKED),
+            v(at::F_ACK_SLOW),
+            plus(at::F_ACK_SLOW),
+            at::SLOW_MS,
+            v(at::F_ACK_MAX_MS),
+            v(at::F_RELAYS),
+            plus(at::F_RELAYS),
+            v(at::F_RELAY_SLOW),
+            plus(at::F_RELAY_SLOW),
+            at::SLOW_MS,
+            v(at::F_RELAY_MAX_MS),
+        )
     }
 
     /// An engine page as text for a person.

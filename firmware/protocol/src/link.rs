@@ -96,7 +96,20 @@ pub mod caps {
     /// [`Message::SolverOffload`] with a question id, keymux's answers come as [`Message::RaceAnswer`]. The F723
     /// sends that kind only to a brain with this bit.
     pub const SOLVER_RACE: u32 = 1 << 7;
+    /// The brain's IRQ line is also its ready line: when the F723 pulls its own line low without clocking (a
+    /// request), the brain pulls its line low as soon as its SPI slave is armed (the grant), and it never holds it low
+    /// while the slave is not armed. The F723 clocks a frame of its own only on that line, to a brain with this bit
+    /// (and after [`super::GRANT_MS`] anyway: a brain that never grants is still served); to a brain without it, it
+    /// clocks when it has something, as before.
+    pub const READY_LINE: u32 = 1 << 8;
 }
+
+/// How long the F723 waits for the brain's grant ([`caps::READY_LINE`]) before it clocks anyway: longer than the
+/// brain's loop is away from its link in ordinary work (a stroke's first go, a slice: 15 ms and a beam step).
+pub const GRANT_MS: u32 = 50;
+/// A frame the F723 clocked into a slave that was not armed (nothing came back: no frame, or a broken one) is sent
+/// again after this long, then after twice that each time, up to the ordinary resend time.
+pub const LOST_RESEND_MS: u32 = 1;
 
 /// Bits of the F723's [`Message::Hello`] `caps`.
 pub mod hello {
