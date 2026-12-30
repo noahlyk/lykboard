@@ -2,6 +2,13 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits, from `private/purchased.md` and from re-running the checks on the dates named; current status and open items are in `STATUS.md`. The keyboard PCB and the FR4 plate are ordered and shipped (12-13, 12-16); nothing has been assembled and no firmware has run on a board. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-30 (USB compatibility audit: BIOS, KVMs, the boot keyboard's requests)
+
+- **Audit** of everything the app and the bootloader present, against USB 2.0 chapter 9, HID 1.11 (Appendices B, F, G), EDK2's USB keyboard driver, Linux usbhid and Microsoft's documentation, with the live board's descriptors read on Linux: `docs/COMPATIBILITY.md` (findings by severity, host matrix, what is tested and what is not, a 2-minute check for a new computer).
+- **Boot reports to a host that never chose**: a host that neither sends SET_PROTOCOL nor reads the keyboard's report descriptor (many KVM switches, a BIOS that skips the request) got the 29-byte NKRO report and could not read it. It gets the 8-byte boot report and the BIOS mode's plain keymap now (`common/src/usbkbd.rs`); every OS reads the descriptor first and keeps NKRO, also over Windows' error-recovery port resets.
+- **The requests HID 1.11 Appendix G requires of a boot keyboard**: GET_REPORT and GET_IDLE were stalled; answered now. SET_IDLE with a duration repeats the report as 7.2.4 says (no mainstream host sets one). The release report before a reboot into the bootloader follows the boot protocol too.
+- **Host tests**: chapter 9 rules on every descriptor at both speeds (`tests/winusb.rs`), a BIOS started the EDK2 way at full speed through the stack, and a BIOS typing a sentence on every profile at every phase of a 1 ms poll, an OS at full speed with the home-row mods losing no key (`tests/bios.rs`).
+- **Not changed, proposed**: real PIDs from pid.codes instead of the test PID 1209:0001. Not flashed; not tried on Windows, macOS, a real BIOS or a KVM.
 ## 2026-12-30 (round five's timer scan lost the mod-taps' letters: the scan task never let the USB task run)
 
 - **On the owner's board** (`e5e739b` flashed): a home-row mod-tap tapped typed nothing, and a modifier with a key under it came out wrong. `1f61963` flashed back meanwhile.

@@ -109,10 +109,11 @@ firmware/
 - **USB** (`board/src/usb.rs`, `app/src/main.rs`): OTG_HS on the internal UTMI PHY. embassy-stm32 0.6's `new_hs` does
   not set up the F72x/F73x PHY controller (and clears OTGHSULPIEN), so `board` drives the Synopsys core directly the
   way ST's `USB_HS_PHYCInit` and the F723E-DISCO example do (module comment). Interfaces 0-7 (keyboard: boot subclass,
-  29-byte NKRO, boot report after SET_PROTOCOL; interface 7 is Plover HID, 9-byte reports on change; full table in
+  29-byte NKRO, 8-byte boot report after SET_PROTOCOL(boot) and to a host that has neither chosen a protocol nor read the
+  report descriptor (a KVM, `common/src/usbkbd.rs`; GET_REPORT, GET/SET_IDLE answered; `docs/COMPATIBILITY.md`); interface 7 is Plover HID, 9-byte reports on change; full table in
   `ARCHITECTURE.md` 3.3); 8 of 9 IN endpoints, FIFO 238 of 1024 words (counted again with interface 7, not measured). Keyboard and consumer bInterval 1 = 125 us. Consumer, gamepad, stream and mouse have their
   own tasks, so a host that never polls one cannot stall key reports or the Fn+B reboot (empty-report write times out
-  at 20 ms). Bus reset returns to report protocol. Remote wakeup on (the board cannot meet the 2.5 mA suspend limit).
+  at 20 ms). Bus reset returns to report protocol (the report-descriptor read is kept). Remote wakeup on (the board cannot meet the 2.5 mA suspend limit).
 - **Bootloader** (`bootloader/src/main.rs`): stays in DFU if the app asked (RAM word set by DFU DETACH, Fn+B or
   `lykboard-calib bootloader`; used once, never after a power-on or brown-out), if R1C1 is held at power-up (sensor
   rail switched on and given 20 ms, then six readings on PA0 over 100 ms, each held and steady:

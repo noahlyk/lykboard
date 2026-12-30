@@ -283,7 +283,7 @@ With keymux, which turns game mode on while a game window is in front:
 ## Another computer
 
 - Nothing to install: keymaps, layers, mod-tap, SOCD and (with the brain) steno run on the board.
-- **BIOS / boot menu** (boot protocol): a plain keyboard, so F1-F12 type, the key left of Q is Tab, no home-row mods, 6 keys at once.
+- **BIOS / boot menu** (boot protocol): a plain keyboard, so F1-F12 type, the key left of Q is Tab, no home-row mods, 6 keys at once, whatever profile is on (steno too). The same behind a KVM switch that reads only boot reports. A 2-minute check for a new computer: [COMPATIBILITY.md](COMPATIBILITY.md).
 - Media and volume keys are standard consumer usages (any OS); NKRO in the OS.
 - macOS: Super is Cmd, Alt is Option. A non-US host layout moves characters, and right Alt may be AltGr.
 - Windows, macOS, Linux: one USB configuration asking 100 mA, a plain composite device, nothing to install. Works
