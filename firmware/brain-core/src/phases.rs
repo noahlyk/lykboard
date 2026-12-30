@@ -152,8 +152,265 @@ impl Phases {
     }
 }
 
+/// What one go at a stroke was made of, on the stopwatch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Go {
+    pub took_us: u64,
+    /// Of that: the solver's readings, the key groups of a reading, copies of the history
+    pub solving_us: u64,
+    pub grouping_us: u64,
+    pub copying_us: u64,
+    /// `steno_protocol::dict::detail::engine::KIND_FIRST` ...
+    pub kind: u16,
+}
+
+impl Go {
+    /// What was none of the three: the dictionary, the translator, the formatter.
+    pub const fn rest_us(&self) -> u64 {
+        self.took_us
+            .saturating_sub(self.solving_us)
+            .saturating_sub(self.grouping_us)
+            .saturating_sub(self.copying_us)
+    }
+}
+
+/// Every go at every stroke, the solver's or not, and what the engine does around the solver: the third page of the
+/// status (`steno_protocol::dict::detail::engine`). The solver's page counts only the strokes it was asked about;
+/// a command that asks how a reading split its keys, a stroke in a mode, a search of the dictionary are not those.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EngineTimes {
+    goes: u64,
+    going_us: u64,
+    longest: Go,
+    rest_max_us: u64,
+    /// Copies of the history made, put back or dropped: how many, how long in all and at most
+    pub copies: u64,
+    pub copying_us: u64,
+    pub copy_max_us: u64,
+    pub mode_strokes: u64,
+    pub ahead_max_us: u64,
+    pub searches: u64,
+    pub search_goes: u64,
+    pub search_max_us: u64,
+    pub resumed: u64,
+    /// The overlay's longest single flash write or erase
+    pub overlay_flash_max_us: u64,
+}
+
+/// The key-group questions the solver was asked ([`crate::steno::Solver::grouping`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Grouping {
+    pub asked: u64,
+    pub cut: u64,
+    pub us: u64,
+    pub max_us: u64,
+}
+
+/// The longest the glue's loop was held up, by what held it (`detail::engine::CAUSES`), in ms: `Session`'s.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Holds {
+    pub longest_ms: [u32; 5],
+    /// Hold-ups of `detail::engine::HOLD_LIMIT_MS` and more
+    pub over: u32,
+    /// Which was the longest of all
+    pub cause: u8,
+}
+
+impl Holds {
+    pub const STROKE: u8 = 0;
+    pub const WORK: u8 = 1;
+    pub const OVERLAY: u8 = 2;
+    pub const UPDATE: u8 = 3;
+    pub const OTHER: u8 = 4;
+
+    /// The loop was held up for `ms` by `cause`.
+    pub fn record(&mut self, cause: u8, ms: u32) {
+        let at = usize::from(cause).min(self.longest_ms.len() - 1);
+        if ms > self.longest_ms.iter().copied().max().unwrap_or(0) {
+            self.cause = at as u8;
+        }
+        self.longest_ms[at] = self.longest_ms[at].max(ms);
+        if ms >= steno_protocol::dict::detail::engine::HOLD_LIMIT_MS {
+            self.over += 1;
+        }
+    }
+}
+
+impl EngineTimes {
+    pub const fn new() -> Self {
+        Self {
+            goes: 0,
+            going_us: 0,
+            longest: Go {
+                took_us: 0,
+                solving_us: 0,
+                grouping_us: 0,
+                copying_us: 0,
+                kind: 0,
+            },
+            rest_max_us: 0,
+            copies: 0,
+            copying_us: 0,
+            copy_max_us: 0,
+            mode_strokes: 0,
+            ahead_max_us: 0,
+            searches: 0,
+            search_goes: 0,
+            search_max_us: 0,
+            resumed: 0,
+            overlay_flash_max_us: 0,
+        }
+    }
+
+    /// A go at a stroke is over.
+    pub fn go(&mut self, go: Go) {
+        self.goes += 1;
+        self.going_us += go.took_us;
+        if go.took_us > self.longest.took_us {
+            self.longest = go;
+        }
+        self.rest_max_us = self.rest_max_us.max(go.rest_us());
+    }
+
+    /// A copy of the history was made, put back or dropped in `us`.
+    pub fn copied(&mut self, us: u64) {
+        self.copies += 1;
+        self.copying_us += us;
+        self.copy_max_us = self.copy_max_us.max(us);
+    }
+
+    /// The longest go so far, in microseconds.
+    pub const fn longest_go_us(&self) -> u64 {
+        self.longest.took_us
+    }
+
+    /// The most one go spent outside the solver and the copies, in microseconds.
+    pub const fn rest_max_us(&self) -> u64 {
+        self.rest_max_us
+    }
+
+    /// The page for the status.
+    pub fn page(&self, grouping: &Grouping, holds: &Holds) -> Detail {
+        use steno_protocol::dict::detail::engine as at;
+        let mut d = Detail::new(at::PAGE);
+        let ms = |us: u64| us.div_ceil(1000);
+        d.set(at::GOES_10, self.goes.div_ceil(10));
+        d.set(at::GO, self.going_us / self.goes.max(1) / 100);
+        d.set(at::LONGEST, ms(self.longest.took_us));
+        d.set(at::LONGEST_SOLVING, self.longest.solving_us / 1000);
+        d.set(at::LONGEST_GROUPING, self.longest.grouping_us / 1000);
+        d.set(at::LONGEST_COPYING, self.longest.copying_us / 1000);
+        d.set(at::LONGEST_KIND, u64::from(self.longest.kind));
+        d.set(at::REST_MAX, ms(self.rest_max_us));
+        d.set(at::GROUPS, grouping.asked);
+        d.set(at::GROUPS_CUT, grouping.cut);
+        d.set(at::GROUPING, ms(grouping.us));
+        d.set(at::GROUPING_MAX, ms(grouping.max_us));
+        d.set(at::COPIES, self.copies);
+        d.set(at::COPYING, ms(self.copying_us));
+        d.set(at::COPY_MAX, ms(self.copy_max_us));
+        d.set(at::MODE_STROKES, self.mode_strokes);
+        d.set(at::AHEAD_MAX, ms(self.ahead_max_us));
+        d.set(at::SEARCHES, self.searches);
+        d.set(at::SEARCH_GOES, self.search_goes);
+        d.set(at::SEARCH_MAX, ms(self.search_max_us));
+        d.set(at::RESUMED, self.resumed);
+        for (i, &held) in holds.longest_ms.iter().enumerate() {
+            d.set(at::HOLD_STROKE + i, u64::from(held));
+        }
+        d.set(at::HOLDS_OVER, u64::from(holds.over));
+        d.set(at::HOLD_CAUSE, u64::from(holds.cause));
+        d.set(at::OVERLAY_FLASH_MAX, ms(self.overlay_flash_max_us));
+        d
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{EngineTimes, Go, Grouping, Holds};
+
+    #[test]
+    fn the_engine_page_says_what_the_longest_go_was_made_of_and_what_held_the_loop() {
+        use steno_protocol::dict::detail::engine as at;
+        let mut e = EngineTimes::new();
+        // A first go of 31 ms, 30 of them the solver's; then a slice of 80 ms: 25 the solver's, 40 key groups, 9 a
+        // copy of the history, so 6 ms of everything else
+        e.go(Go {
+            took_us: 31_000,
+            solving_us: 30_000,
+            grouping_us: 0,
+            copying_us: 0,
+            kind: at::KIND_FIRST,
+        });
+        e.copied(9_000);
+        e.go(Go {
+            took_us: 80_000,
+            solving_us: 25_000,
+            grouping_us: 40_000,
+            copying_us: 9_000,
+            kind: at::KIND_SLICE,
+        });
+        let grouping = Grouping {
+            asked: 3,
+            cut: 1,
+            us: 52_400,
+            max_us: 40_000,
+        };
+        let mut holds = Holds::default();
+        holds.record(Holds::STROKE, 31);
+        holds.record(Holds::WORK, 81);
+        holds.record(Holds::OVERLAY, 49);
+        let d = e.page(&grouping, &holds);
+        assert_eq!(steno_protocol::dict::Detail::read(&d.encode(3)), Some(d));
+        assert_eq!((d.get(at::GOES_10), d.get(at::GO)), (1, 555));
+        assert_eq!(
+            [
+                d.get(at::LONGEST),
+                d.get(at::LONGEST_SOLVING),
+                d.get(at::LONGEST_GROUPING),
+                d.get(at::LONGEST_COPYING),
+                d.get(at::LONGEST_KIND)
+            ],
+            [80, 25, 40, 9, at::KIND_SLICE]
+        );
+        assert_eq!(d.get(at::REST_MAX), 6);
+        assert_eq!(
+            [
+                d.get(at::GROUPS),
+                d.get(at::GROUPS_CUT),
+                d.get(at::GROUPING),
+                d.get(at::GROUPING_MAX)
+            ],
+            [3, 1, 53, 40]
+        );
+        assert_eq!(
+            [d.get(at::COPIES), d.get(at::COPYING), d.get(at::COPY_MAX)],
+            [1, 9, 9]
+        );
+        assert_eq!(
+            [
+                d.get(at::HOLD_STROKE),
+                d.get(at::HOLD_WORK),
+                d.get(at::HOLD_OVERLAY)
+            ],
+            [31, 81, 49]
+        );
+        assert_eq!(
+            (d.get(at::HOLDS_OVER), d.get(at::HOLD_CAUSE)),
+            (1, u16::from(Holds::WORK))
+        );
+        let mut text = alloc::string::String::new();
+        steno_protocol::dict::detail::write_engine(&d, &mut text).expect("written");
+        assert!(
+            text.contains("the longest 80 ms (a slice of a stroke read on) = 25 ms"),
+            "{text}"
+        );
+        assert!(
+            text.contains("the longest was work between transfers"),
+            "{text}"
+        );
+    }
+
     use super::{Counters, Phases, Track};
     use steno_protocol::dict::{Detail, detail::solver as at};
 

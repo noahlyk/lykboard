@@ -648,9 +648,212 @@ pub mod detail {
         /// Frames the brain made again (the F723's ack did not cover them yet: every frame once at least, its ack
         /// comes with the F723's next frame)
         pub const RESENT: usize = 14;
+        /// The heap's PSRAM free at the last look and the least at any look since the start, KB (a look every five
+        /// minutes: a stroke's own peak between two looks is not in it). An allocation that finds no room is a panic
+        pub const PSRAM_FREE_KB: usize = 15;
+        pub const PSRAM_LEAST_KB: usize = 16;
+    }
+
+    /// Page 3: every go at every stroke (the solver's or not), what the engine does around the solver, and what
+    /// held the brain's loop. Times in ms unless they say otherwise; counts since the brain started.
+    pub mod engine {
+        pub const PAGE: u8 = 3;
+        /// Goes at strokes of any kind (a stroke's first, each slice of one read on), in tens, and their mean
+        /// length in tenths of a millisecond
+        pub const GOES_10: usize = 0;
+        pub const GO: usize = 1;
+        /// The longest go at any stroke and what it was made of: the solver's readings, the key groups of a
+        /// reading (the outline commands), copies of the history (a mode on, a held repeat); and its kind
+        /// ([`KIND_FIRST`] ...)
+        pub const LONGEST: usize = 2;
+        pub const LONGEST_SOLVING: usize = 3;
+        pub const LONGEST_GROUPING: usize = 4;
+        pub const LONGEST_COPYING: usize = 5;
+        pub const LONGEST_KIND: usize = 6;
+        /// The most one go spent on none of those: the dictionary, the translator, the formatter
+        pub const REST_MAX: usize = 7;
+        /// Key-group questions: asked, cut short by the go's budget, their time in all, the longest
+        pub const GROUPS: usize = 8;
+        pub const GROUPS_CUT: usize = 9;
+        pub const GROUPING: usize = 10;
+        pub const GROUPING_MAX: usize = 11;
+        /// Copies of the history (made, put back or dropped): how many, their time in all, the longest
+        pub const COPIES: usize = 12;
+        pub const COPYING: usize = 13;
+        pub const COPY_MAX: usize = 14;
+        /// Strokes struck with a mode on (an outline or wrap mode, something armed)
+        pub const MODE_STROKES: usize = 15;
+        /// The longest go at a stroke read ahead
+        pub const AHEAD_MAX: usize = 16;
+        /// The lookup window's searches of the dictionary: how many, their goes, the longest go
+        pub const SEARCHES: usize = 17;
+        pub const SEARCH_GOES: usize = 18;
+        pub const SEARCH_MAX: usize = 19;
+        /// Goes at a command whose key groups were cut short (`{:outline:last}`)
+        pub const RESUMED: usize = 20;
+        /// The longest the loop was held up, by what held it: a frame that brought a stroke; work between
+        /// transfers (a slice, a go ahead, a search); a dictionary overlay request or an entry saved (flash); an
+        /// update's frame or its CRC pass (flash); anything else
+        pub const HOLD_STROKE: usize = 21;
+        pub const HOLD_WORK: usize = 22;
+        pub const HOLD_OVERLAY: usize = 23;
+        pub const HOLD_UPDATE: usize = 24;
+        pub const HOLD_OTHER: usize = 25;
+        /// Hold-ups of [`HOLD_LIMIT_MS`] and more, and which of the five was the longest (0 to 4, in that order)
+        pub const HOLDS_OVER: usize = 26;
+        pub const HOLD_CAUSE: usize = 27;
+        /// The overlay's flash: the longest single write or erase of it
+        pub const OVERLAY_FLASH_MAX: usize = 28;
+
+        /// What counts as a hold-up worth counting, ms: the target is to stay under it.
+        pub const HOLD_LIMIT_MS: u32 = 50;
+        /// [`LONGEST_KIND`]: a stroke's first go, a slice of one read on, a go at a command cut short.
+        pub const KIND_FIRST: u16 = 0;
+        pub const KIND_SLICE: u16 = 1;
+        pub const KIND_COMMAND: u16 = 2;
+        /// The causes of a hold-up, as [`HOLD_CAUSE`] numbers them.
+        pub const CAUSES: [&str; 5] = [
+            "a frame with a stroke",
+            "work between transfers",
+            "the dictionary overlay",
+            "an update",
+            "something else",
+        ];
+    }
+
+    /// Page 4: why the brain last started, and its last panic (kept across the restart, `steno_brain_core::crash`).
+    pub mod start {
+        pub const PAGE: u8 = 4;
+        /// The chip's reset reason (ESP32-S3 `SocResetReason`; 0: not known)
+        pub const RESET_REASON: usize = 0;
+        /// Panics since the power came up (0: none kept), the uptime of the last in seconds, and whether this start
+        /// is the one that followed it
+        pub const PANICS: usize = 1;
+        pub const PANIC_UPTIME_S: usize = 2;
+        pub const FOLLOWED: usize = 3;
+        /// The first two program counters of its backtrace, low half then high half each
+        pub const PANIC_PC: usize = 4;
+        /// `file.rs:line message`, two bytes a value, cut
+        pub const TEXT: usize = 8;
+        pub const TEXT_VALUES: usize = 21;
     }
 
     use super::Detail;
+
+    /// A start page as text for a person.
+    pub fn write_start(d: &Detail, out: &mut impl core::fmt::Write) -> core::fmt::Result {
+        use start as at;
+        let v = |i: usize| d.get(i);
+        let reason = match v(at::RESET_REASON) {
+            0 => "not known",
+            0x01 => "power-on, or the F723 pulled its reset line (EN)",
+            0x03 | 0x0C => "a software reset: the restart after a panic or after an update",
+            0x07 | 0x08 | 0x09 | 0x0B | 0x0D | 0x10 | 0x11 | 0x12 => "a watchdog",
+            0x0F => "a brown-out (the supply sagged)",
+            _ => "another reason",
+        };
+        write!(
+            out,
+            "the brain's last start: {reason} (reset reason {:#04x}); ",
+            v(at::RESET_REASON)
+        )?;
+        if v(at::PANICS) == 0 {
+            return out.write_str("no panic kept since the power came up\n");
+        }
+        let pc =
+            |i: usize| u32::from(v(at::PANIC_PC + i)) | (u32::from(v(at::PANIC_PC + i + 1)) << 16);
+        write!(
+            out,
+            "{} panic{} since the power came up, the last {} s after its start{}: ",
+            v(at::PANICS),
+            if v(at::PANICS) == 1 { "" } else { "s" },
+            v(at::PANIC_UPTIME_S),
+            if v(at::FOLLOWED) == 1 {
+                " (this start followed it)"
+            } else {
+                " (not this start's cause)"
+            }
+        )?;
+        for i in 0..at::TEXT_VALUES {
+            for b in v(at::TEXT + i).to_le_bytes() {
+                if b != 0 {
+                    out.write_char(if b.is_ascii_graphic() || b == b' ' {
+                        char::from(b)
+                    } else {
+                        '?'
+                    })?;
+                }
+            }
+        }
+        writeln!(out, "; backtrace {:#010x} {:#010x}", pc(0), pc(2))
+    }
+
+    /// An engine page as text for a person.
+    pub fn write_engine(d: &Detail, out: &mut impl core::fmt::Write) -> core::fmt::Result {
+        use engine as at;
+        let v = |i: usize| d.get(i);
+        let ms = |i: usize| Tenths(d.get(i));
+        let plus = |i: usize| if d.get(i) == u16::MAX { "+" } else { "" };
+        if v(at::GOES_10) == 0 && v(at::LONGEST) == 0 && v(at::HOLD_OTHER) == 0 {
+            return out.write_str("engine: no stroke yet\n");
+        }
+        write!(
+            out,
+            "engine, every go at every stroke: about {}0{} goes of {} on average; the longest {} ms ({}) = {} ms the \
+             solver's readings + {} ms key groups + {} ms copies of the history + the rest; the most one go spent on \
+             that rest (dictionary, translator, formatter) {} ms\n\
+             key groups of a reading (outline commands): asked {} times, {} cut short and gone on with, {} ms in all, \
+             {} ms the longest; {} goes at a command cut short. Copies of the history (a mode on, a held repeat): {}{}, \
+             {}{} ms in all, {} ms the longest; {}{} strokes struck with a mode on\n\
+             the longest go at a stroke read ahead {} ms; the lookup window searched the dictionary {} times in {} goes, \
+             the longest {} ms\n\
+             the loop held up, at most: {} ms by a frame with a stroke, {} ms by work between transfers, {} ms by the \
+             dictionary overlay (its longest flash write or erase {} ms), {} ms by an update, {} ms by anything else; \
+             {}{} hold-ups of {} ms or more; the longest was {}\n",
+            v(at::GOES_10),
+            plus(at::GOES_10),
+            ms(at::GO),
+            v(at::LONGEST),
+            match v(at::LONGEST_KIND) {
+                at::KIND_FIRST => "a stroke's first go",
+                at::KIND_SLICE => "a slice of a stroke read on",
+                _ => "a command gone on with",
+            },
+            v(at::LONGEST_SOLVING),
+            v(at::LONGEST_GROUPING),
+            v(at::LONGEST_COPYING),
+            v(at::REST_MAX),
+            v(at::GROUPS),
+            v(at::GROUPS_CUT),
+            v(at::GROUPING),
+            v(at::GROUPING_MAX),
+            v(at::RESUMED),
+            v(at::COPIES),
+            plus(at::COPIES),
+            v(at::COPYING),
+            plus(at::COPYING),
+            v(at::COPY_MAX),
+            v(at::MODE_STROKES),
+            plus(at::MODE_STROKES),
+            v(at::AHEAD_MAX),
+            v(at::SEARCHES),
+            v(at::SEARCH_GOES),
+            v(at::SEARCH_MAX),
+            v(at::HOLD_STROKE),
+            v(at::HOLD_WORK),
+            v(at::HOLD_OVERLAY),
+            v(at::OVERLAY_FLASH_MAX),
+            v(at::HOLD_UPDATE),
+            v(at::HOLD_OTHER),
+            v(at::HOLDS_OVER),
+            plus(at::HOLDS_OVER),
+            at::HOLD_LIMIT_MS,
+            at::CAUSES
+                .get(usize::from(v(at::HOLD_CAUSE)))
+                .copied()
+                .unwrap_or("unknown"),
+        )
+    }
 
     /// A mean time in tenths of a millisecond, written as milliseconds.
     struct Tenths(u16);
@@ -729,7 +932,8 @@ pub mod detail {
              that time gets nothing); the brain asked for a transfer {}{} times and had it done {} us later on average, \
              {}{} us at most; {} frames made again (each goes twice at least: the F723's ack comes with its next frame); {} times the F723 was clocking when the slave was to be armed\n\
              memory: {} of the solver's {} lists in internal RAM (the rest behind the data cache, in the PSRAM), {} KB of \
-             the lexicon in RAM, heap {} with {} KB of internal RAM and {} KB of PSRAM free after the start\n",
+             the lexicon in RAM, heap {} with {} KB of internal RAM and {} KB of PSRAM free after the start; of the \
+             PSRAM {} KB free at the last look, {} KB at the least (a look every five minutes)\n",
             v(link_at::DONE_K),
             plus(link_at::DONE_K),
             v(link_at::FRAMED_K),
@@ -754,6 +958,8 @@ pub mod detail {
             },
             v(link_at::FREE_INTERNAL_KB),
             v(link_at::FREE_PSRAM_KB),
+            v(link_at::PSRAM_FREE_KB),
+            v(link_at::PSRAM_LEAST_KB),
         )
     }
 }

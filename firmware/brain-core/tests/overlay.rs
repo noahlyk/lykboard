@@ -621,3 +621,73 @@ fn a_status_answer_carries_the_solvers_timing() {
         None
     );
 }
+
+/// A bank's seven sectors erased on end when a compaction came held the brain's loop for all seven (195 ms seen on
+/// the board): the bank that is not live is erased a sector a call ahead of time ([`Overlay::tidy`]), its old header
+/// first, and the compaction then only writes. A power cut anywhere in that loses nothing.
+#[test]
+fn the_spare_bank_is_erased_a_sector_at_a_time_ahead_of_the_compaction() {
+    let mut f = Nor::new();
+    let mut ov = Overlay::open(&mut f);
+    // A region never used: bank 0 made, bank 1 reads erased, nothing to tidy
+    assert!(!ov.untidy());
+    assert!(!ov.tidy(&mut f));
+    // Fill bank 0 with changes of one entry until a put compacts it into bank 1 (erased already: no erase)
+    let long = "x".repeat(200);
+    let before = f.erases;
+    let mut n = 0u32;
+    while !ov.untidy() {
+        n += 1;
+        put(&mut ov, &mut f, "KAT", &format!("{long}{n}"));
+        assert!(n < 1000, "a compaction comes");
+    }
+    assert_eq!(f.erases, before, "the compaction erased nothing");
+    assert_eq!(text(&ov, "KAT"), Some(format!("{long}{n}")));
+    // Now bank 0 is the spare, with the old log in it: seven calls erase it, the header's sector first
+    let mut calls = 0;
+    while ov.tidy(&mut f) {
+        calls += 1;
+        if calls == 1 {
+            assert!(
+                f.bytes[..SECTOR as usize].iter().all(|&b| b == 0xFF),
+                "the old header goes first: a restart never takes the old bank for the live one"
+            );
+            // A restart here (the power cut between two sectors): the new bank is the live one, the entry there
+            let again = Overlay::open(&mut f);
+            assert_eq!(text(&again, "KAT"), Some(format!("{long}{n}")));
+            assert!(
+                again.untidy(),
+                "what is left of the old log is still to erase"
+            );
+        }
+    }
+    assert_eq!((calls, f.erases - before), (7, 7));
+    assert!(f.bytes[..BANK as usize].iter().all(|&b| b == 0xFF));
+    // The next compaction (back into bank 0) erases nothing again, and a restart reads the same
+    let before = f.erases;
+    while !ov.untidy() {
+        n += 1;
+        put(&mut ov, &mut f, "KAT", &format!("{long}{n}"));
+        assert!(n < 2000, "a compaction comes");
+    }
+    assert_eq!(f.erases, before);
+    let again = Overlay::open(&mut f);
+    assert_eq!(text(&again, "KAT"), Some(format!("{long}{n}")));
+    // Half tidied when the next compaction comes: it erases the rest itself
+    assert!(ov.tidy(&mut f) && ov.tidy(&mut f));
+    let before = f.erases;
+    loop {
+        n += 1;
+        let erased = f.erases;
+        put(&mut ov, &mut f, "KAT", &format!("{long}{n}"));
+        if f.erases != erased {
+            break;
+        }
+        assert!(n < 3000, "a compaction comes");
+    }
+    assert_eq!(f.erases - before, 5, "the five sectors not erased yet");
+    assert_eq!(
+        text(&Overlay::open(&mut f), "KAT"),
+        Some(format!("{long}{n}"))
+    );
+}

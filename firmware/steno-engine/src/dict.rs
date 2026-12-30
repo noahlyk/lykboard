@@ -131,6 +131,13 @@ impl Table<'_> {
     }
 }
 
+/// (Board) Where a pass over the entries is ([`PackedDict::scan`]): the entry it comes to next, and where that lies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Scan {
+    entry: usize,
+    at: usize,
+}
+
 /// A packed dictionary, borrowed from its image (mapped whole, or read through a page window).
 #[derive(Clone, Copy)]
 pub struct PackedDict<'a> {
@@ -327,27 +334,46 @@ impl<'a> PackedDict<'a> {
     /// Every outline whose translation is `word`, ignoring ASCII case, in one sequential pass over the entries
     /// (read in blocks, so a paged image is walked once): `found(strokes, exact)`, `exact` when the case matches too.
     pub fn outlines_of(&self, word: &str, mut found: impl FnMut(&[u32], bool)) {
+        let mut scan = Scan::default();
+        while !self.scan(&mut scan, usize::MAX, word, &mut found) {}
+    }
+
+    /// (Board) [`Self::outlines_of`] a piece at a time: up to `entries` more entries of the pass `scan` is on.
+    /// True when the pass is over. The whole pass reads every byte of the image (megabytes of flash): the brain's
+    /// loop cannot be away for that, so it takes it in pieces between its link's transfers.
+    pub fn scan(
+        &self,
+        scan: &mut Scan,
+        entries: usize,
+        word: &str,
+        mut found: impl FnMut(&[u32], bool),
+    ) -> bool {
         if word.len() > SCAN_BLOCK / 2 {
-            return;
+            return true;
         }
         let mut block = alloc::vec![0u8; SCAN_BLOCK];
         let (mut base, mut have) = (0, 0);
-        let mut at = 0;
+        let mut at = scan.at;
         let mut strokes = Vec::new();
-        for _ in 0..self.entries.count {
+        let upto = scan.entry.saturating_add(entries).min(self.entries.count);
+        while scan.entry < upto {
             // The head (stroke count, strokes, text length) and a text no longer than `word` fit one block
             let want = (3 + 4 * 255 + word.len()).min(self.blob.len() - at.min(self.blob.len()));
-            if at < base || at + want > base + have {
-                base = at;
+            if have == 0 || at < base || at + want > base + have {
+                base = at.min(self.blob.len());
                 have = SCAN_BLOCK.min(self.blob.len() - base);
                 self.blob.read(base, &mut block[..have]);
             }
-            let head = &block[at - base..have];
-            let Some(&n) = head.first() else { return };
+            let head = block.get(at - base..have).unwrap_or_default();
+            let Some(&n) = head.first() else {
+                scan.entry = self.entries.count;
+                return true;
+            };
             let len_at = 1 + 4 * usize::from(n);
             let (Some(len), Some(codes)) = (head.get(len_at..len_at + 2), head.get(1..len_at))
             else {
-                return;
+                scan.entry = self.entries.count;
+                return true;
             };
             let len = usize::from(u16::from_le_bytes([len[0], len[1]]));
             if len == word.len()
@@ -367,7 +393,10 @@ impl<'a> PackedDict<'a> {
                 }
             }
             at += len_at + 2 + len;
+            scan.entry += 1;
+            scan.at = at;
         }
+        scan.entry >= self.entries.count
     }
 
     /// The translation of `strokes`.

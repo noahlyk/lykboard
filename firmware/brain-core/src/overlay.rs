@@ -140,7 +140,16 @@ pub struct Overlay {
     staging: Option<Vec<u8>>,
     /// The host's clock: unix seconds at the brain's `ms`
     clock: Option<(u32, u32)>,
+    /// Sectors of the bank that is not live still to erase, counted from its last: the others are erased already
+    /// ([`Self::tidy`], one sector a call, the bank's header first). A compaction then only writes. Erasing the
+    /// bank's seven sectors when the compaction came held the brain's loop for all seven on end (some 50 ms each,
+    /// 195 ms seen on the board when keymux brought its entries after a restart): nothing can serve the link
+    /// while the flash erases.
+    spare_dirty: u8,
 }
+
+/// Sectors of a bank.
+const SECTORS: u8 = (BANK / SECTOR) as u8;
 
 fn record(c: &Change, seq: u32, last: bool) -> Vec<u8> {
     let n = c.strokes.len();
@@ -278,6 +287,7 @@ impl Overlay {
                 if o.format_bank(region, 0, 1, 0).is_err() {
                     o.present = false;
                 }
+                o.spare_dirty = Self::dirty(region, 1);
                 return o;
             }
         };
@@ -305,6 +315,7 @@ impl Overlay {
         }
         o.write_at = at as u32;
         o.max_len = longest(&o.entries);
+        o.spare_dirty = Self::dirty(region, 1 - live);
         // After the last good record only erased flash may follow; else (a torn write, a batch without its last
         // record) the live entries go to the other bank, so nothing is ever programmed over half-written bytes
         if !pending.is_empty() || bytes[at..].iter().any(|&b| b != 0xFF) {
@@ -317,6 +328,38 @@ impl Overlay {
             o.entries = entries;
         }
         o
+    }
+
+    /// How many sectors of bank `b` are still to erase: none when every byte of it reads erased, else all.
+    fn dirty<R: Region>(region: &R, b: u8) -> u8 {
+        let mut bytes = alloc::vec![0u8; BANK as usize];
+        if region.read(u32::from(b) * BANK, &mut bytes).is_ok() && bytes.iter().all(|&x| x == 0xFF)
+        {
+            0
+        } else {
+            SECTORS
+        }
+    }
+
+    /// Whether [`Self::tidy`] has a sector to erase.
+    pub const fn untidy(&self) -> bool {
+        self.present && self.spare_dirty > 0
+    }
+
+    /// Erase one more sector of the bank that is not live, its first (the old header) first: for the glue's loop,
+    /// between two transfers of its link and not while a stroke is owed, a sector a call, so the next compaction
+    /// finds the bank erased. False with nothing to erase, or a flash error (tried again by the next call).
+    pub fn tidy<R: Region>(&mut self, region: &mut R) -> bool {
+        if !self.untidy() {
+            return false;
+        }
+        let sector = u32::from(SECTORS - self.spare_dirty);
+        let start = u32::from(1 - self.bank) * BANK;
+        if region.erase(start + sector * SECTOR).is_err() {
+            return false;
+        }
+        self.spare_dirty -= 1;
+        true
     }
 
     /// Erase bank `b` and write its header.
@@ -366,7 +409,11 @@ impl Overlay {
         }
         let target = 1 - self.bank;
         let start = u32::from(target) * BANK;
-        for s in 0..BANK / SECTOR {
+        // Only the sectors [`Self::tidy`] has not erased yet. Whatever happens from here on, the bank is no
+        // longer known to be erased
+        let erased = u32::from(SECTORS - self.spare_dirty.min(SECTORS));
+        self.spare_dirty = SECTORS;
+        for s in erased..BANK / SECTOR {
             region.erase(start + s * SECTOR).map_err(|()| code::FLASH)?;
         }
         if !bytes.is_empty() {

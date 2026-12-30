@@ -25,6 +25,7 @@
 
 use crate::link::{BrainLink, In, Out};
 use crate::overlay::Via;
+use crate::phases::Holds;
 use crate::steno::Brain;
 use crate::update::{Flash, Updater, Verify};
 use steno_protocol::link::{BrainState, FRAME_LEN, Part, ack};
@@ -38,6 +39,9 @@ pub const VERIFY_BYTES: u32 = 16 << 10;
 /// A new longest hold-up of the brain's loop from this many ms on is reported in a status at once
 /// ([`Session::held_up`]).
 pub const HELD_UP_REPORT_MS: u32 = 100;
+
+/// The least time between two sectors of the overlay's spare bank erased in the background ([`Session::tidy`]).
+pub const TIDY_EVERY_MS: u32 = 500;
 
 /// What the brain knows about itself, for its hello reply.
 #[derive(Clone, Copy, Debug)]
@@ -65,6 +69,11 @@ pub struct Session {
     lexicon_rewritten: bool,
     /// The longest the glue's loop was held up since the start, in ms (the status's `detail`)
     longest_ms: u32,
+    /// The same by what held it ([`Holds`]), and what the last frame's handling was mostly ([`Self::frame_cause`])
+    holds: Holds,
+    frame_cause: u8,
+    /// When the overlay's spare bank last had a sector erased ([`Self::tidy`])
+    tidied_ms: u32,
     /// The last strokes read, (bits, the F723's time): one the F723 sends again after it lost the brain is not read
     /// twice
     recent: [(u32, u32); RECENT],
@@ -74,6 +83,21 @@ pub struct Session {
 /// Strokes remembered against a replay ([`Session::on_frame`]): more than the F723 can have in flight and queued
 /// behind a lost brain that it had sent already (one).
 const RECENT: usize = 8;
+
+/// What handling `message` is as a cause of a hold-up of the loop ([`Holds`]); `owed`: a go at a stroke that was
+/// owed came first.
+const fn cause_of(message: &In<'_>, owed: bool) -> u8 {
+    match message {
+        In::Stroke { .. } | In::KeyUp { .. } | In::OffloadAnswer { .. } => Holds::STROKE,
+        In::DictRequest { .. } => Holds::OVERLAY,
+        In::PartBegin { .. }
+        | In::PartChunk { .. }
+        | In::PartCommit { .. }
+        | In::PartAbort { .. } => Holds::UPDATE,
+        _ if owed => Holds::WORK,
+        _ => Holds::OTHER,
+    }
+}
 
 impl Session {
     pub fn new() -> Self {
@@ -116,9 +140,20 @@ impl Session {
         });
     }
 
-    /// The glue's loop could not serve the link for `ms` (a flash erase, a long read of the solver): kept when it is
-    /// the longest yet, and reported at once from [`HELD_UP_REPORT_MS`].
-    pub fn held_up(&mut self, ms: u32, id: &Identity<'_>, now: u32) {
+    /// What the last frame's handling ([`Self::on_frame`]) was, as a cause of a hold-up ([`Holds::STROKE`] ...).
+    pub const fn frame_cause(&self) -> u8 {
+        self.frame_cause
+    }
+
+    /// The longest hold-ups by cause.
+    pub const fn holds(&self) -> &Holds {
+        &self.holds
+    }
+
+    /// The glue's loop could not serve the link for `ms` because of `cause` ([`Holds::STROKE`] ...: a go at a
+    /// stroke, a flash erase): kept when it is the longest yet, and reported at once from [`HELD_UP_REPORT_MS`].
+    pub fn held_up(&mut self, ms: u32, cause: u8, id: &Identity<'_>, now: u32) {
+        self.holds.record(cause, ms);
         if ms > self.longest_ms {
             self.longest_ms = ms;
             if ms >= HELD_UP_REPORT_MS {
@@ -155,6 +190,20 @@ impl Session {
             }
             self.status(id, now);
         }
+    }
+
+    /// Between transfers, with nothing else to do: one sector of the dictionary overlay's spare bank erased, at
+    /// most one every [`TIDY_EVERY_MS`] (an erase is some 50 ms in which nothing serves the link). True when a
+    /// sector was erased.
+    pub fn tidy<F: Flash>(&mut self, brain: &mut Brain<'_>, flash: &mut F, now: u32) -> bool {
+        if self.updater.busy() || now.wrapping_sub(self.tidied_ms) < TIDY_EVERY_MS {
+            return false;
+        }
+        if !brain.tidy_overlay(&mut Via(flash)) {
+            return false;
+        }
+        self.tidied_ms = now;
+        true
     }
 
     /// A stroke the solver needs long for ([`Brain::reading_slow`]): read it now. The glue calls this once the next frame
@@ -212,6 +261,20 @@ impl Session {
         }
     }
 
+    /// An entry the board's own add window made (`crate::prompt`) goes into the overlay.
+    fn save<F: Flash>(&mut self, brain: &mut Brain<'_>, flash: &mut F, now: u32) {
+        let Some((strokes, text)) = brain.take_save() else {
+            return;
+        };
+        self.frame_cause = Holds::OVERLAY;
+        if brain
+            .board_put(&mut Via(flash), &strokes, Some(&text), now)
+            .is_err()
+        {
+            brain.save_failed(&mut self.link);
+        }
+    }
+
     /// A frame clocked in from the F723 at `now` ms.
     pub fn on_frame<F: Flash>(
         &mut self,
@@ -223,6 +286,9 @@ impl Session {
     ) {
         // For the status's pages
         brain.longest_loop_ms = self.longest_ms;
+        brain.holds = self.holds;
+        // What this frame's handling is, should it hold the loop up: a go at a stroke that was owed comes first
+        let owed = brain.busy();
         // A stroke waiting to be read again comes before what this frame brings. Only an answer that is owed: a
         // stroke read ahead is the wait loop's work, between transfers. A go at it here and then the stroke itself,
         // which this frame may well bring, were two goes with the link not served between them (174 ms seen on the
@@ -233,7 +299,9 @@ impl Session {
         // A stroke held for keymux past its deadline types the brain's own reading
         brain.poll(&mut self.link, now);
         let busy = self.updater.busy();
-        match self.link.on_frame(now, frame) {
+        let message = self.link.on_frame(now, frame);
+        self.frame_cause = cause_of(&message, owed);
+        match message {
             In::None => {}
             In::Hello { caps, .. } => self.hello(brain, id, caps, now),
             // Sent again after a Hello though the brain had read it (its ack was lost): read once
@@ -315,14 +383,7 @@ impl Session {
                 self.link.send(Out::DictReply { report });
             }
         }
-        // An entry the board's own add window made (`crate::prompt`)
-        if let Some((strokes, text)) = brain.take_save()
-            && brain
-                .board_put(&mut Via(flash), &strokes, Some(&text), now)
-                .is_err()
-        {
-            brain.save_failed(&mut self.link);
-        }
+        self.save(brain, flash, now);
         if busy != self.updater.busy() {
             self.status(id, now);
         }

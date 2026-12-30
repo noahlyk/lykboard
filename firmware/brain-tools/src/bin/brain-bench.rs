@@ -280,6 +280,12 @@ struct HeapSim {
     live: HashMap<usize, (u8, u32, u32)>,
     /// Count the holes a call walks (LLFF); TLSF walks none
     walk: bool,
+    /// Bytes of the PSRAM in use, the most there were at once, and calls that found no room in any region (the
+    /// chip's allocator fails there, and a failed allocation is a panic: the brain restarts)
+    psram_used: u32,
+    psram_peak: u32,
+    no_room: u64,
+    no_room_bytes: u32,
 }
 
 static HEAP_ON: AtomicBool = AtomicBool::new(false);
@@ -296,6 +302,10 @@ impl HeapSim {
                 .collect(),
             live: HashMap::new(),
             walk,
+            psram_used: 0,
+            psram_peak: 0,
+            no_room: 0,
+            no_room_bytes: 0,
         }
     }
 
@@ -335,6 +345,8 @@ impl HeapSim {
                 self.holes[r][at] = (start + size, len - size);
             }
             if self.psram(r) {
+                self.psram_used += size;
+                self.psram_peak = self.psram_peak.max(self.psram_used);
                 bump(HEAP_PSRAM_BYTES, u64::from(size));
                 // Filled once: its lines come into the cache
                 touch(AT_HEAP + u64::from(start), size as usize, LINES_HEAP);
@@ -342,6 +354,8 @@ impl HeapSim {
             self.live.insert(ptr, (r as u8, start, size));
             return;
         }
+        self.no_room += 1;
+        self.no_room_bytes = self.no_room_bytes.max(size);
     }
 
     fn free(&mut self, ptr: usize) {
@@ -350,6 +364,9 @@ impl HeapSim {
         };
         let r = usize::from(r);
         bump(HEAP_CALLS, 1);
+        if self.psram(r) {
+            self.psram_used -= size;
+        }
         let at = self.holes[r].partition_point(|h| h.0 < start);
         self.walked(r, at);
         let holes = &mut self.holes[r];
@@ -718,9 +735,122 @@ fn line(name: &str, v: Vec<f64>, show: impl Fn(f64) -> String) {
     );
 }
 
+/// This machine's time since the first call, ns.
+fn host_ns() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_nanos() as u64
+}
+
+/// The kinds of stroke of the mixed stream.
+const KINDS: [&str; 7] = [
+    "word", "command", "undo", "joined", "fresh", "number", "random",
+];
+
+/// `--mix N`: N strokes of every kind on one long history, as a session is (the runs of [`stream`] are the
+/// solver's alone): dictionary entries of any length, entries that are commands or macros (a fifth), undo, words
+/// then joined strokes, fresh random strokes with joined ones after, number strokes, random strokes. With `modes`
+/// the commands include the outline and wrap modes and the lookup and add windows (a modal one stays on until a
+/// stroke ends it); without, those entries are left out and no mode is ever on. Each stroke with its kind
+/// ([`KINDS`]).
+fn mixed_stream(dict: &PackedDict<'_>, n: usize, modes: bool) -> Vec<(u32, usize)> {
+    const JOIN: u32 = 1 << 23;
+    let entries: Vec<(Vec<u32>, bool)> = dict
+        .iter()
+        .filter(|(s, _)| s[0] < steno_engine::dict::META)
+        .filter(|(_, t)| {
+            let t = t.to_ascii_lowercase();
+            modes
+                || !["outline", "surround", "lookup", "add_translation", "normal"]
+                    .iter()
+                    .any(|mode| t.contains(mode))
+        })
+        .map(|(s, t)| {
+            let special = t.contains('{') || t.starts_with('=') || t.contains('\\');
+            (s, special)
+        })
+        .collect();
+    let special: Vec<usize> = (0..entries.len()).filter(|&i| entries[i].1).collect();
+    let mut rng = Rng(0x1234_5678_9ABC_DEF1);
+    let keys = |rng: &mut Rng| ((rng.next() as u32) & (rng.next() as u32) & 0x3F_FFFF).max(1);
+    let mut seq: Vec<(u32, usize)> = Vec::new();
+    while seq.len() < n {
+        let entry = |rng: &mut Rng| &entries[(rng.next() % entries.len() as u64) as usize].0;
+        match rng.next() % 100 {
+            0..40 => seq.extend(entry(&mut rng).iter().map(|&s| (s, 0))),
+            40..62 if !special.is_empty() => {
+                let at = special[(rng.next() % special.len() as u64) as usize];
+                seq.extend(entries[at].0.iter().map(|&s| (s, 1)));
+            }
+            62..72 => seq.push((1 << 9, 2)),
+            72..82 => {
+                seq.extend(entry(&mut rng).iter().map(|&s| (s, 0)));
+                for _ in 0..=(rng.next() % 3) {
+                    seq.push((keys(&mut rng) | JOIN, 3));
+                }
+            }
+            82..88 => {
+                seq.push((keys(&mut rng), 4));
+                for _ in 0..(rng.next() % 3) {
+                    seq.push((keys(&mut rng) | JOIN, 3));
+                }
+            }
+            88..93 => seq.push(((1 << 22) | keys(&mut rng), 5)),
+            _ => seq.push((
+                ((rng.next() as u32) & (rng.next() as u32) & 0x1FF_FFFF).max(1),
+                6,
+            )),
+        }
+    }
+    seq
+}
+
+/// This machine's time outside the solver (its readings and its key groups), by kind of stroke of the mixed
+/// stream, with no deadline: what the engine itself costs (the lower of two passes: the machine has other work).
+fn outside<'a>(brain: impl Fn() -> Brain<'a>, seq: &[(u32, usize)]) {
+    let mut outside = vec![u64::MAX; seq.len()];
+    let mut grouping = steno_brain_core::phases::Grouping::default();
+    for _ in 0..2 {
+        let mut b = brain();
+        let mut link = BrainLink::new();
+        for (i, &(bits, _)) in seq.iter().enumerate() {
+            let reader = b.engine.translator.reader();
+            let inside = reader.counters().solving_us + reader.grouping().us;
+            let began = host_ns();
+            b.stroke(&mut link, i as u16, bits, 0, 0);
+            while b.reading_slow() {
+                b.read_slow(&mut link, 0);
+            }
+            let took = host_ns() - began;
+            let reader = b.engine.translator.reader();
+            let inside = reader.counters().solving_us + reader.grouping().us - inside;
+            outside[i] = outside[i].min(took.saturating_sub(inside));
+            let _ = link.take_queued();
+        }
+        grouping = b.engine.translator.reader().grouping();
+    }
+    println!(
+        "this machine, no deadline: key groups asked {} times, {:.1} ms in all, {:.2} ms the longest; time outside \
+         the solver by kind of stroke, us:",
+        grouping.asked,
+        grouping.us as f64 / 1e6,
+        grouping.max_us as f64 / 1e6
+    );
+    for (kind, name) in KINDS.iter().enumerate() {
+        let v: Vec<f64> = (0..seq.len())
+            .filter(|&i| seq[i].1 == kind)
+            .map(|i| outside[i] as f64)
+            .collect();
+        if !v.is_empty() {
+            line(&format!("{name} ({})", v.len()), v, |ns| {
+                format!("{:.1}", ns / 1e3)
+            });
+        }
+    }
+}
+
 const USAGE: &str = "brain-bench --lexicon FILE --dict FILE --runs BACKUPS.json [--step N] [--slips PCT] [--limit N] \
                      [--heap llff|tlsf] [--internal KB,KB] [--lexicon-ram KB] [--slowdown K] [--read-ns N] [--remap-us U] \
-                     [--ahead MS] [--no-slices] [--no-memo] [--host-only]";
+                     [--ahead MS] [--no-slices] [--no-memo] [--host-only] [--mix N [--no-modes]] [--psram-kb KB]";
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -729,6 +859,8 @@ fn main() {
     let (mut walk, mut internal_kb, mut ram_kb) = (true, vec![160u32], LEXICON_RAM >> 10);
     let (mut slowdown, mut slices, mut memo, mut host_only) = (60.0f64, true, true, false);
     let (mut read_ns, mut ahead_ms) = (None, 0.0f64);
+    let (mut mix, mut modes) = (None, true);
+    let mut psram_heap_kb = None;
     while let Some(a) = args.next() {
         let mut number = || -> f64 {
             args.next().and_then(|v| v.parse().ok()).unwrap_or_else(|| {
@@ -761,6 +893,9 @@ fn main() {
             "--no-slices" => slices = false,
             "--no-memo" => memo = false,
             "--host-only" => host_only = true,
+            "--mix" => mix = Some(number() as usize),
+            "--no-modes" => modes = false,
+            "--psram-kb" => psram_heap_kb = Some(number() as u32),
             "--heap" => walk = args.next().as_deref() != Some("tlsf"),
             _ => {
                 eprintln!("{USAGE}");
@@ -776,15 +911,31 @@ fn main() {
     let dict_image = Aligned::from_bytes(&std::fs::read(&dict).expect("the dictionary image"));
     let backups = std::fs::read_to_string(&runs).expect("the backups");
     let whole_dict = PackedDict::open(dict_image.bytes(), false).expect("the dictionary opens");
-    let strokes = stream(&whole_dict, &backups, step, slips, limit);
+    let kinds = mix.map(|n| mixed_stream(&whole_dict, n, modes));
+    let strokes = kinds.as_ref().map_or_else(
+        || stream(&whole_dict, &backups, step, slips, limit),
+        |seq| seq.iter().map(|&(bits, kind)| (bits, kind >= 3)).collect(),
+    );
     drop(backups);
     let in_runs = strokes.iter().filter(|s| s.1).count();
-    println!(
-        "{} strokes: {} of the solver's runs (every {step}th backup, {slips} % with a slipped key), {} dictionary words between",
-        strokes.len(),
-        in_runs,
-        strokes.len() - in_runs
-    );
+    if kinds.is_some() {
+        println!(
+            "{} strokes of every kind on one history, {}",
+            strokes.len(),
+            if modes {
+                "the outline and wrap modes and the board's windows among the commands"
+            } else {
+                "no mode ever on"
+            }
+        );
+    } else {
+        println!(
+            "{} strokes: {} of the solver's runs (every {step}th backup, {slips} % with a slipped key), {} dictionary words between",
+            strokes.len(),
+            in_runs,
+            strokes.len() - in_runs
+        );
+    }
 
     let fast_brain = || {
         let model = Model::open_whole(lexicon.bytes(), false).expect("the lexicon opens");
@@ -825,6 +976,22 @@ fn main() {
         |v| format!("{:.3}", v / 1e6),
     );
 
+    if let Some(seq) = &kinds {
+        outside(
+            || {
+                let model = Model::open_whole(lexicon.bytes(), false).expect("the lexicon opens");
+                let mut solver = Solver::new(Some(model));
+                solver.stopwatch = Some(host_ns);
+                let mut brain = Brain::new(
+                    PackedDict::open(dict_image.bytes(), false).expect("opens"),
+                    solver,
+                );
+                brain.stopwatch = Some(host_ns);
+                brain
+            },
+            seq,
+        );
+    }
     if host_only {
         return;
     }
@@ -849,7 +1016,9 @@ fn main() {
     };
     *DCACHE.0.ways.borrow_mut() = vec![(0, 0); SETS * WAYS];
     // The heap as the brain's start leaves it: the solver's lists first, then the engine
-    let psram_kb = 8192 - (in_ram >> 10);
+    // (--psram-kb: the heap's PSRAM by hand. This machine's lists and strings have 64-bit heads: what the start
+    // leaves in the PSRAM here is some 680 KB more than on the chip, which says 2369 KB free of 2563)
+    let psram_kb = psram_heap_kb.unwrap_or(8192 - (in_ram >> 10));
     let internal: Vec<u32> = internal_kb.iter().map(|kb| kb << 10).collect();
     *HEAP.0.borrow_mut() = Some(HeapSim::new(&internal, psram_kb << 10, walk));
     HEAP_ON.store(true, Ordering::Relaxed);
@@ -910,6 +1079,11 @@ fn main() {
     let model_clock = || phases(snap()).iter().sum::<f64>();
     let chip = pass(&mut brain, &strokes, &model_clock, ahead_ms * 1e6);
     HEAP_ON.store(false, Ordering::Relaxed);
+    let heap_room = HEAP
+        .0
+        .borrow()
+        .as_ref()
+        .map_or((0, 0, 0), |h| (h.psram_peak, h.no_room, h.no_room_bytes));
 
     let differ = chip
         .iter()
@@ -966,6 +1140,19 @@ fn main() {
         int,
     );
     line("holes walked", count(HOLES), int);
+    let remembered = brain.engine.translator.reader().remembered();
+    println!(
+        "  remembered readings at the end: {} runs, about {} KB of heap",
+        remembered.0,
+        remembered.1 >> 10
+    );
+    println!(
+        "  the heap's PSRAM: {} KB of {psram_kb} KB in use at the most; {} allocations found no room anywhere (the \
+         largest {} bytes): on the chip the first of those is a panic and a restart",
+        heap_room.0 >> 10,
+        heap_room.1,
+        heap_room.2
+    );
     line("looks at the clock", count(CHECKS), int);
     let sliced = chip.iter().filter(|c| c.solver && c.goes > 1).count();
     let mut total = Snap::default();
@@ -1000,6 +1187,11 @@ fn main() {
     println!("the same pass by the brain's own status page:");
     let mut text = String::new();
     let _ = steno_protocol::dict::detail::write_solver(&page, &mut text);
+    let grouping = brain.engine.translator.reader().grouping();
+    let _ = steno_protocol::dict::detail::write_engine(
+        &brain.engine_times.page(&grouping, &brain.holds),
+        &mut text,
+    );
     for l in text.lines() {
         println!("  {l}");
     }

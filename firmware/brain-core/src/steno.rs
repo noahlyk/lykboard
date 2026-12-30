@@ -12,7 +12,7 @@
 //! it comes in time and differs, replaces the brain's (the stroke is struck again from the history before it, with
 //! keymux's reading given for that run); else the brain's own is typed. Strokes after it wait behind it, in order.
 //!
-//! **Time** (no keymux to ask): a stroke's first reading has [`SOLVER_BUDGET_US`], keymux's 30 ms. One that runs out
+//! **Time** (no keymux to ask): a stroke's first go has [`SOLVER_BUDGET_US`]. One that runs out
 //! of it is taken back untyped, the engine as it was before it, and read on in slices of [`SOLVER_SLICE_US`] by
 //! [`Brain::read_slow`], which the glue calls between its link's transfers (`Session::work`; the F723 is told to
 //! wait, `flags::BUSY`): the solver keeps the walk a slice cut short and goes on from it (`steno_solver`'s
@@ -23,15 +23,15 @@
 
 use crate::link::{BrainLink, Out};
 use crate::overlay::{Layered, Overlay, Region};
-use crate::phases::{Counters, Phases, Track};
+use crate::phases::{Counters, EngineTimes, Go, Grouping, Holds, Phases, Track};
 use crate::prompt::{Kind, Next, Prompt, SHOWN, Stage, Struck};
 use crate::timing::Timing;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
-use steno_engine::dict::PackedDict;
-use steno_engine::engine::{Engine, Repeat, Snapshot};
+use steno_engine::dict::{PackedDict, Scan};
+use steno_engine::engine::{Engine, Repeat, Snapshot, cut_at};
 use steno_engine::formatter::Options;
 use steno_engine::layout::{Layout, NUMBER};
 use steno_engine::translate::{Dictionary, History, OutputOp, Reader, Translator};
@@ -44,9 +44,12 @@ pub const JOIN: u32 = 1 << 23;
 /// How long a held stroke waits for keymux's answer to its solver question.
 pub const OFFLOAD_WAIT_MS: u32 = 30;
 
-/// How long a stroke's first solver reading may take, in microseconds on the brain's clock: keymux's
-/// `plugin_deadline_ms`. A stroke read in time is answered as fast as ever, and the F723 never waits for it.
-pub const SOLVER_BUDGET_US: u64 = 30_000;
+/// How long a stroke's first go at the solver may take, in microseconds on the brain's clock. A stroke read in time
+/// is answered as fast as ever, and the F723 never waits for it; one that is not is read on in slices, so the
+/// number decides only how long the brain's loop is away from its link in one piece, never what is typed. It was
+/// keymux's `plugin_deadline_ms`, 30 ms: a go is its budget and the stretch it is in when the budget runs out (up to
+/// some 25 ms on the chip), and the loop is to be back within 50.
+pub const SOLVER_BUDGET_US: u64 = 15_000;
 
 /// How long a stroke whose first reading ran out of time may be read on for in all, in microseconds
 /// ([`Brain::read_slow`], in slices of [`SOLVER_SLICE_US`]), every question of it counted. Past it the reading is typed
@@ -58,7 +61,7 @@ pub const SOLVER_SLOW_BUDGET_US: u64 = 4_000_000;
 /// How long one go at a stroke that is read again may take, in microseconds ([`Brain::read_slow`]): the longest the
 /// brain's loop is away from its link for the solver. The solver goes on where the go before stopped, so a short
 /// slice costs only the stroke's dictionary lookups again (a millisecond or two).
-pub const SOLVER_SLICE_US: u64 = 25_000;
+pub const SOLVER_SLICE_US: u64 = 15_000;
 
 /// How long one go at a stroke read ahead may take, in microseconds ([`Brain::read_ahead`]): short, since the stroke
 /// that then comes may be another one, and waits for the go to end.
@@ -72,6 +75,23 @@ pub const SOLVER_SLICES: u32 = (SOLVER_SLOW_BUDGET_US / SOLVER_SLICE_US) as u32;
 /// struck again, or the same stroke asked about after other text, is answered from them in microseconds instead of
 /// tens to hundreds of milliseconds, with the same answer.
 pub const MEMO_RUNS: usize = 4096;
+
+/// About how much heap the remembered readings may take (`Scratch::remember_within`), the oldest runs forgotten
+/// first. The brain's heap has 2.3 MB of PSRAM for everything: these, the runs the solver keeps, the lists of a
+/// beam that outgrew its home (a megabyte, kept), the history. An allocation that finds no room is a panic.
+pub const MEMO_BYTES: usize = 640 << 10;
+
+/// How much of the heap the solver's working memory keeps from one run to the next in the lists a heavy stroke
+/// made grow (`Scratch::trim`): what is over it goes back to the heap when the run is read, the largest list first.
+/// The usual lists (a beam's spare of a few thousand positions, the wide slot table of a quarter megabyte) fit
+/// and stay, so the usual stroke allocates nothing; a list of 32,768 positions (655 KB) does not stay.
+pub const KEPT_BYTES: usize = 768 << 10;
+/// The same for the working memory that traces key groups (the outline commands): rarely used, so less.
+pub const KEPT_TRACING_BYTES: usize = 192 << 10;
+
+/// How long the trail of the working memory that traces key groups may get before a new run starts it anew
+/// ([`Solver`]'s `tracing`): twelve bytes an entry, a few thousand entries a stroke.
+const TRAIL_KEPT: usize = 1 << 15;
 
 /// A run the solver was asked to read: what an offload question carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +134,11 @@ pub struct Solver<'a> {
     /// A clock to time the solver's own work with (microseconds; `None`: not timed), and that time since the start
     pub stopwatch: Option<fn() -> u64>,
     solving_us: core::cell::Cell<u64>,
+    /// The same for [`Reader::groups`] (the outline commands' question of how a reading split its keys)
+    grouping: core::cell::Cell<Grouping>,
+    /// The run whose key groups were asked for last, and the working memory that traced it (`Model::groups_in`): a
+    /// question the go's budget cut short is asked again by the next go at the same stroke and goes on in it
+    tracing: RefCell<Option<(Vec<u32>, Scratch)>>,
     /// Questions asked and answered, and how many ran out of time
     pub asked: core::cell::Cell<u32>,
     pub late: core::cell::Cell<u32>,
@@ -143,6 +168,7 @@ impl<'a> Solver<'a> {
     pub fn with_scratch(model: Option<Model<'a, Paged>>, mut scratch: Scratch) -> Self {
         // A run asked again (a word struck again, a stroke after other text) is answered at once
         scratch.remember_readings(MEMO_RUNS);
+        scratch.remember_within(MEMO_BYTES);
         Self {
             model,
             scratch: RefCell::new(scratch),
@@ -156,6 +182,13 @@ impl<'a> Solver<'a> {
             until: core::cell::Cell::new(None),
             stopwatch: None,
             solving_us: core::cell::Cell::new(0),
+            grouping: core::cell::Cell::new(Grouping {
+                asked: 0,
+                cut: 0,
+                us: 0,
+                max_us: 0,
+            }),
+            tracing: RefCell::new(None),
             asked: core::cell::Cell::new(0),
             late: core::cell::Cell::new(0),
             question: RefCell::new(None),
@@ -208,6 +241,11 @@ impl<'a> Solver<'a> {
         self.scratch.get_mut().remember_readings(0);
     }
 
+    /// Runs whose readings are remembered now, and about how many bytes of heap they take.
+    pub fn remembered(&self) -> (usize, usize) {
+        self.scratch.borrow().remembered()
+    }
+
     /// Solver questions answered from remembered readings, and questions read (`Scratch::memo_counts`).
     pub fn memo_counts(&self) -> (u64, u64) {
         self.scratch.borrow().memo_counts()
@@ -223,6 +261,38 @@ impl<'a> Solver<'a> {
             remembered: sc.memo_counts().0,
             steps: sc.checks(),
             io: [0; 4],
+        }
+    }
+
+    /// The key-group questions since the start ([`Reader::groups`]): asked, cut short, their time on the stopwatch.
+    pub const fn grouping(&self) -> Grouping {
+        self.grouping.get()
+    }
+
+    /// Give `sc` what is left of this go's budget, or start the go's budget at its first look at the clock: the
+    /// questions of one go share one budget.
+    fn arm(&self, sc: &mut Scratch) {
+        match (self.clock, self.until.get()) {
+            // A question before this one started the go's budget: this one has what is left of it
+            (Some((now, _)), Some(until)) => {
+                sc.set_deadline(Some(steno_solver::Deadline { now, until }));
+            }
+            // The go's first question: its budget runs from here, not from the solver's first look at the clock,
+            // which comes only after the stroke's readings are listed (a stretch of up to 25 ms that came on top
+            // of the budget; a go that began with it and ended in another was three stretches long)
+            (Some((now, budget)), None) => {
+                let budget = if self.ahead.get() {
+                    self.ahead_budget.unwrap_or(budget)
+                } else if self.slow.get() {
+                    self.slow_budget.unwrap_or(budget)
+                } else {
+                    budget
+                };
+                let until = now().saturating_add(budget);
+                self.until.set(Some(until));
+                sc.set_deadline(Some(steno_solver::Deadline { now, until }));
+            }
+            (None, _) => sc.set_budget(None),
         }
     }
 
@@ -278,9 +348,53 @@ impl Reader for Solver<'_> {
         prev_stroke: Option<u32>,
     ) -> Option<Vec<Vec<u32>>> {
         let model = self.model.as_ref().filter(|_| !self.paused.get())?;
+        // The stroke is read again anyway: not worth the wait
+        let retrying = self.retrying.get();
+        if retrying && self.ran_out.get() {
+            return None;
+        }
         // keymux asks with the outline as it writes it, and gets keys back in its own bits
         let outline = Layout::lyk().render_strokes(strokes);
-        let groups = model.groups_after(&outline, before, prev_stroke == Some(NUMBER))?;
+        let began = self.stopwatch.map(|now| now());
+        // The run is read again from its first stroke with every reading traced, as long as a run of the solver's
+        // takes: on what is left of this go's budget when the stroke can be gone on with (a go cut short is asked
+        // again, and goes on in the same working memory), else to the end as ever
+        // One working memory for this, made at the first question and kept (made anew for every question, its
+        // lists grew by doubling through the PSRAM each time). The run it read last, or one that run begins (the
+        // same word a stroke longer, as the outline modes ask), goes on from what is there; any other run starts
+        // anew in it
+        let mut kept = self.tracing.borrow_mut();
+        let (run, mut sc) = kept.take().unwrap_or_else(|| (Vec::new(), model.tracing()));
+        if !strokes.starts_with(&run) || (run.len() != strokes.len() && sc.traced() > TRAIL_KEPT) {
+            sc.retrace();
+        }
+        if retrying {
+            self.arm(&mut sc);
+        } else {
+            sc.set_deadline(None);
+        }
+        let groups = model.groups_in(&mut sc, &outline, before, prev_stroke == Some(NUMBER));
+        let cut = sc.expired();
+        let mut g = self.grouping.get();
+        g.asked += 1;
+        g.cut += u64::from(cut);
+        if let (Some(now), Some(began)) = (self.stopwatch, began) {
+            let took = now().saturating_sub(began);
+            g.us += took;
+            g.max_us = g.max_us.max(took);
+        }
+        self.grouping.set(g);
+        if !cut {
+            sc.trim(KEPT_TRACING_BYTES);
+        }
+        *kept = Some((strokes.to_vec(), sc));
+        drop(kept);
+        if cut {
+            self.late.set(self.late.get() + 1);
+            self.ran_out.set(true);
+            return None;
+        }
+        let groups = groups?;
         Some(
             groups
                 .into_iter()
@@ -309,22 +423,7 @@ impl Reader for Solver<'_> {
             let mut sc = self.scratch.borrow_mut();
             // The budget starts at the solver's first look at the clock: a question answered from remembered
             // readings takes none
-            match (self.clock, self.until.get()) {
-                // A question before this one started the go's budget: this one has what is left of it
-                (Some((now, _)), Some(until)) => {
-                    sc.set_deadline(Some(steno_solver::Deadline { now, until }));
-                }
-                (clock, _) => sc.set_budget(clock.map(|(now, budget)| {
-                    let budget = if self.ahead.get() {
-                        self.ahead_budget.unwrap_or(budget)
-                    } else if self.slow.get() {
-                        self.slow_budget.unwrap_or(budget)
-                    } else {
-                        budget
-                    };
-                    (now, budget)
-                })),
-            }
+            self.arm(&mut sc);
             // A reading cut short of a stroke that is read again is not used: none is made
             sc.set_drop_cut(self.retrying.get());
             self.asked.set(self.asked.get() + 1);
@@ -334,12 +433,12 @@ impl Reader for Solver<'_> {
                 self.solving_us
                     .set(self.solving_us.get() + now().saturating_sub(began));
             }
-            if self.until.get().is_none() {
-                self.until.set(sc.deadline().map(|d| d.until));
-            }
             if sc.expired() {
                 self.late.set(self.late.get() + 1);
                 self.ran_out.set(true);
+            } else {
+                // The run is read: what it made the lists grow to beyond their share goes back to the heap
+                sc.trim(KEPT_BYTES);
             }
             answer
         });
@@ -385,7 +484,7 @@ enum Held {
 }
 
 /// A stroke read again in slices ([`Brain::read_slow`]).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Slow {
     seq: u16,
     bits: u32,
@@ -396,6 +495,79 @@ struct Slow {
     began: Option<u64>,
     /// What it has cost so far
     track: Track,
+    /// The stroke itself is read and stands; a command of it was cut short (`steno_engine::engine::cut_at`: the key
+    /// groups `{:outline:last}` asks for): what the stroke typed before that command, and the output from that
+    /// command on, still to run ([`Engine::resume`])
+    cut: Option<(Vec<OutputOp>, Vec<OutputOp>)>,
+    /// What is typed before the stroke's own answer: the board's window closing as the stroke came
+    erase: Vec<OutputOp>,
+    /// The solver's question count when the stroke came
+    asked: u32,
+}
+
+/// What [`Brain::prompt_stroke`] made of a stroke.
+enum Prompted {
+    /// The prompt's own: answered
+    Taken,
+    /// Read as usual, after these are typed
+    Usual(Vec<OutputOp>),
+    /// The solver ran out of the go's time on it
+    Cut,
+}
+
+/// The lookup window's search of the dictionary for a word ([`Brain::read_slow`], a piece a go).
+struct Search {
+    /// The stroke that asked
+    seq: u16,
+    word: String,
+    scan: Scan,
+    /// What the packed dictionary has for it so far: (not the word's own case, the outline)
+    found: Vec<(bool, Vec<u32>)>,
+}
+
+/// Entries of the packed dictionary a search looks at between two looks at the clock (about 15 KB of the image).
+const SEARCH_PIECE: usize = 512;
+
+/// The clocks when a go began ([`Brain::mark`]).
+#[derive(Clone, Copy)]
+struct Mark {
+    at: u64,
+    solving_us: u64,
+    grouping_us: u64,
+    copying_us: u64,
+}
+
+/// A region with its writes and erases timed (the overlay's flash, for the status).
+struct Timed<'r, R: Region> {
+    region: &'r mut R,
+    clock: Option<fn() -> u64>,
+    longest_us: u64,
+}
+
+impl<R: Region> Timed<'_, R> {
+    fn time<T>(&mut self, f: impl FnOnce(&mut R) -> T) -> T {
+        let began = self.clock.map(|now| now());
+        let out = f(self.region);
+        if let (Some(now), Some(began)) = (self.clock, began) {
+            self.longest_us = self.longest_us.max(now().saturating_sub(began));
+        }
+        out
+    }
+}
+
+impl<R: Region> Region for Timed<'_, R> {
+    fn len(&self) -> u32 {
+        self.region.len()
+    }
+    fn read(&self, offset: u32, out: &mut [u8]) -> Result<(), ()> {
+        self.region.read(offset, out)
+    }
+    fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), ()> {
+        self.time(|r| r.write(offset, data))
+    }
+    fn erase(&mut self, offset: u32) -> Result<(), ()> {
+        self.time(|r| r.erase(offset))
+    }
 }
 
 /// The engine on the brain.
@@ -429,8 +601,8 @@ pub struct Brain<'a> {
     prompt: Option<Prompt>,
     /// An entry the add window made, for [`Self::take_save`]
     save: Option<(Vec<u32>, String)>,
-    /// A word the lookup window searches for in [`Self::read_slow`], and the stroke that asked
-    search: Option<(u16, String)>,
+    /// A word the lookup window searches the dictionary for, a piece a go of [`Self::read_slow`]
+    search: Option<Search>,
     /// A clock for [`Self::timing`] (microseconds; `None`: nothing is timed). Not the solver's deadline clock: the
     /// host's models charge time for every look at that one.
     pub stopwatch: Option<fn() -> u64>,
@@ -438,6 +610,10 @@ pub struct Brain<'a> {
     pub timing: Timing,
     /// Where that time went ([`crate::phases`])
     pub phases: Phases,
+    /// Every go at every stroke, and what the engine does around the solver (the status's third page)
+    pub engine_times: EngineTimes,
+    /// What held the glue's loop up, by cause (`Session`'s, for the status)
+    pub holds: Holds,
     /// The page windows' counters since the start, for [`Self::phases`]: reads and remaps of the lexicon's, then of
     /// the dictionary's (the glue's; `None`: not counted)
     pub io: Option<&'a dyn Fn() -> [u64; 4]>,
@@ -445,6 +621,8 @@ pub struct Brain<'a> {
     /// together (`steno_protocol::dict::detail::link`): both the glue's, for the status
     pub longest_loop_ms: u32,
     pub link_page: [u16; steno_protocol::dict::Detail::VALUES],
+    /// Why the brain last started and its last panic (`crate::crash::page`): the glue's, for the status
+    pub start_page: [u16; steno_protocol::dict::Detail::VALUES],
     /// A cache line's fetch from flash and from where the trie is read, in 10 ns, and the trie's place and the
     /// lexicon's presence (`steno_protocol::dict::solver_flags`): measured and set by the glue, for the status
     pub probe: (u16, u16, u8),
@@ -489,9 +667,16 @@ impl<'a> Brain<'a> {
             stopwatch: None,
             timing: Timing::new(),
             phases: Phases::new(),
+            engine_times: EngineTimes::new(),
+            holds: Holds {
+                longest_ms: [0; 5],
+                over: 0,
+                cause: 0,
+            },
             io: None,
             longest_loop_ms: 0,
             link_page: [0; steno_protocol::dict::Detail::VALUES],
+            start_page: [0; steno_protocol::dict::Detail::VALUES],
             probe: (0, 0, 0),
             offloaded: 0,
             keymux_won: 0,
@@ -531,17 +716,37 @@ impl<'a> Brain<'a> {
                 page.set(at::READ_AHEAD_DONE, u64::from(self.read_ahead_done));
                 return page.encode(report[1]);
             }
+            steno_protocol::dict::detail::engine::PAGE => {
+                let grouping = self.engine.translator.reader().grouping();
+                return self
+                    .engine_times
+                    .page(&grouping, &self.holds)
+                    .encode(report[1]);
+            }
             page => {
                 let mut detail = steno_protocol::dict::Detail::new(page);
                 if page == steno_protocol::dict::detail::link::PAGE {
                     detail.values = self.link_page;
+                } else if page == steno_protocol::dict::detail::start::PAGE {
+                    detail.values = self.start_page;
                 }
                 return detail.encode(report[1]);
             }
         }
         let dict = self.engine.translator.dictionary();
         let main = (!dict.main.is_empty()).then_some(&dict.main);
-        let mut answer = dict.overlay_mut().request(region, main, report, now_ms);
+        let mut region = Timed {
+            region,
+            clock: self.stopwatch,
+            longest_us: 0,
+        };
+        let mut answer = dict
+            .overlay_mut()
+            .request(&mut region, main, report, now_ms);
+        self.engine_times.overlay_flash_max_us = self
+            .engine_times
+            .overlay_flash_max_us
+            .max(region.longest_us);
         // A status answer carries the solver's timing in the bytes the overlay leaves free
         if answer[0] == steno_protocol::tagteam::cmd::DICT_STATUS
             && steno_protocol::dict::head(&answer).0 == 0
@@ -597,12 +802,46 @@ impl<'a> Brain<'a> {
             outline,
             text: text.unwrap_or("").as_bytes(),
         };
-        self.engine
+        let mut region = Timed {
+            region,
+            clock: self.stopwatch,
+            longest_us: 0,
+        };
+        let done = self
+            .engine
             .translator
             .dictionary()
             .overlay_mut()
-            .apply(region, [item], 0, now_ms)
-            .map(|(seq, _)| seq)
+            .apply(&mut region, [item], 0, now_ms)
+            .map(|(seq, _)| seq);
+        self.engine_times.overlay_flash_max_us = self
+            .engine_times
+            .overlay_flash_max_us
+            .max(region.longest_us);
+        done
+    }
+
+    /// One sector of the overlay's spare bank erased, when one is still to erase and no stroke is owed
+    /// (`Overlay::tidy`): the glue's loop calls it between transfers, so a compaction, when it comes, only writes.
+    pub fn tidy_overlay<R: Region>(&mut self, region: &mut R) -> bool {
+        if self.reading_slow() || self.pending.is_some() {
+            return false;
+        }
+        let dict = self.engine.translator.dictionary();
+        if !dict.overlay().untidy() {
+            return false;
+        }
+        let mut region = Timed {
+            region,
+            clock: self.stopwatch,
+            longest_us: 0,
+        };
+        let done = dict.overlay_mut().tidy(&mut region);
+        self.engine_times.overlay_flash_max_us = self
+            .engine_times
+            .overlay_flash_max_us
+            .max(region.longest_us);
+        done
     }
 
     /// What keymux agreed to (`tagteam::caps`; the F723 sends it, 0 when keymux is not there).
@@ -732,6 +971,17 @@ impl<'a> Brain<'a> {
 
     /// One go at the stroke read ahead.
     fn go_ahead(&mut self, bits: u32) {
+        let began = self.stopwatch.map(|now| now());
+        self.go_ahead_untimed(bits);
+        if let (Some(now), Some(began)) = (self.stopwatch, began) {
+            self.engine_times.ahead_max_us = self
+                .engine_times
+                .ahead_max_us
+                .max(now().saturating_sub(began));
+        }
+    }
+
+    fn go_ahead_untimed(&mut self, bits: u32) {
         let reader = self.engine.translator.reader();
         let _ = reader.take_question();
         reader.begin_stroke(true);
@@ -789,12 +1039,24 @@ impl<'a> Brain<'a> {
         }
     }
 
-    /// What `bits` means on a history of its own (nothing typed, nothing remembered by the engine).
-    fn struck_on(&mut self, kind: Kind, history: &mut History, bits: u32) -> Struck {
+    /// What `bits` means on a history of its own (nothing typed, nothing remembered by the engine). `None`: the
+    /// solver ran out of this go's time on it (only with `retry`); the history is as it was, and the stroke is
+    /// struck on it again by the next go.
+    fn struck_on(
+        &mut self,
+        kind: Kind,
+        history: &mut History,
+        bits: u32,
+        retry: bool,
+    ) -> Option<Struck> {
         let translator = &mut self.engine.translator;
-        translator.reader().begin_stroke(false);
+        translator.reader().begin_stroke(retry);
         let ops = translator.on_shadow(history, |t| t.stroke(bits));
         let _ = translator.reader().take_question();
+        // The translator took the stroke back itself: it changes nothing before every question is answered
+        if retry && translator.reader().ran_out() {
+            return None;
+        }
         let confirms = ops.iter().any(|op| match op {
             OutputOp::Text(text) => text.contains('\n'),
             OutputOp::Combo(combo) => {
@@ -805,11 +1067,11 @@ impl<'a> Brain<'a> {
             OutputOp::Command(command) => prompt_kind(command) == Some(kind),
             OutputOp::Backspaces(_) => false,
         });
-        if confirms {
+        Some(if confirms {
             Struck::Confirm
         } else {
             Struck::Other(ops)
-        }
+        })
     }
 
     fn empty_history(&self) -> History {
@@ -818,35 +1080,42 @@ impl<'a> Brain<'a> {
         history
     }
 
-    /// A stroke while a prompt is up: `None` when it is the prompt's, else what to type before it (a result line
-    /// erased) as it is read as usual.
+    /// A stroke while a prompt is up: the prompt's own ([`Prompted::Taken`]), or one that is read as usual after what
+    /// is typed before it (a result line erased), or, with `retry`, one the solver ran out of this go's time on
+    /// ([`Prompted::Cut`]: the prompt is as it was). A stroke in the board's window had no second go: its reading was
+    /// typed cut short after the first 30 ms, the keys read back as sounds.
     fn prompt_stroke(
         &mut self,
         link: &mut BrainLink,
         seq: u16,
         bits: u32,
-    ) -> Option<Vec<OutputOp>> {
+        retry: bool,
+    ) -> Prompted {
         let Some(mut p) = self.prompt.take() else {
-            return Some(Vec::new());
+            return Prompted::Usual(Vec::new());
         };
         let undo = Layout::lyk().parse_stroke("*") == Some(bits);
         let struck = match p.stage() {
             // Undo takes back the text's last stroke while there is text
-            Stage::Text if undo && !p.has_text() => Struck::Undo,
+            Stage::Text if undo && !p.has_text() => Some(Struck::Undo),
             Stage::Text => {
                 let mut history = core::mem::take(&mut p.history);
-                let struck = self.struck_on(p.kind(), &mut history, bits);
+                let struck = self.struck_on(p.kind(), &mut history, bits, retry);
                 p.history = history;
                 struck
             }
-            _ if undo => Struck::Undo,
+            _ if undo => Some(Struck::Undo),
             _ => {
                 let mut history = self.empty_history();
-                self.struck_on(p.kind(), &mut history, bits)
+                self.struck_on(p.kind(), &mut history, bits, retry)
             }
         };
+        let Some(struck) = struck else {
+            self.prompt = Some(p);
+            return Prompted::Cut;
+        };
         let ops = match p.stroke(bits, struck) {
-            Next::Again(ops) => return Some(ops),
+            Next::Again(ops) => return Prompted::Usual(ops),
             Next::Stay(ops) => {
                 self.prompt = Some(p);
                 ops
@@ -858,12 +1127,18 @@ impl<'a> Brain<'a> {
             }
             Next::Search(ops, word) => {
                 self.prompt = Some(p);
-                self.search = Some((seq, word));
+                self.engine_times.searches += 1;
+                self.search = Some(Search {
+                    seq,
+                    word,
+                    scan: Scan::default(),
+                    found: Vec::new(),
+                });
                 ops
             }
         };
         Self::queue_ops(link, seq, ops);
-        None
+        Prompted::Taken
     }
 
     /// A stroke that asked for a window while keymux is not there to open it: the board's own comes up after what the
@@ -886,16 +1161,44 @@ impl<'a> Brain<'a> {
         ops.extend(shown);
     }
 
-    /// Every outline of `word` the dictionary and its overlay have, shortest first, written.
-    fn outlines_of(&self, word: &str) -> Vec<String> {
+    /// One go at a search: pieces of the packed dictionary until the go's time is up (a slice's,
+    /// [`Solver::slow_budget`]; with no clock the whole pass, which is megabytes of flash read). True when the pass
+    /// is over.
+    fn search_go(&self, search: &mut Search) -> bool {
+        let dict = self.engine.translator.dictionary();
+        let reader = self.engine.translator.reader();
+        let limit = reader
+            .clock
+            .zip(reader.slow_budget)
+            .map(|((now, _), budget)| (now, now().saturating_add(budget)));
+        loop {
+            let piece = if limit.is_some() {
+                SEARCH_PIECE
+            } else {
+                usize::MAX
+            };
+            let found = &mut search.found;
+            if dict
+                .main
+                .scan(&mut search.scan, piece, &search.word, |strokes, exact| {
+                    found.push((!exact, strokes.to_vec()));
+                })
+            {
+                return true;
+            }
+            if limit.is_some_and(|(now, until)| now() >= until) {
+                return false;
+            }
+        }
+    }
+
+    /// Every outline of `word` the dictionary (`found`: what its pass gave, [`Self::search_go`]) and its overlay
+    /// have, shortest first, written.
+    fn outlines_of(&self, word: &str, mut found: Vec<(bool, Vec<u32>)>) -> Vec<String> {
         let dict = self.engine.translator.dictionary();
         let overlay = dict.overlay();
-        let mut found: Vec<(bool, Vec<u32>)> = Vec::new();
-        dict.main.outlines_of(word, |strokes, exact| {
-            if overlay.entry(strokes).is_none() {
-                found.push((!exact, strokes.to_vec()));
-            }
-        });
+        // What the overlay has an entry for is the overlay's to say
+        found.retain(|(_, strokes)| overlay.entry(strokes).is_none());
         for (strokes, entry) in overlay.iter() {
             if entry.op == steno_protocol::dict::op::PUT && entry.text.eq_ignore_ascii_case(word) {
                 found.push((entry.text != word, strokes.clone()));
@@ -920,11 +1223,24 @@ impl<'a> Brain<'a> {
     /// (`Session::work`), so the F723 is never left without an answer for longer than a slice. False with nothing
     /// to read.
     pub fn read_slow(&mut self, link: &mut BrainLink, now_ms: u32) -> bool {
-        if let Some((seq, word)) = self.search.take() {
-            let outlines = self.outlines_of(&word);
+        if let Some(mut search) = self.search.take() {
+            let began = self.stopwatch.map(|now| now());
+            let done = self.search_go(&mut search);
+            self.engine_times.search_goes += 1;
+            if let (Some(now), Some(began)) = (self.stopwatch, began) {
+                self.engine_times.search_max_us = self
+                    .engine_times
+                    .search_max_us
+                    .max(now().saturating_sub(began));
+            }
+            if !done {
+                self.search = Some(search);
+                return true;
+            }
+            let outlines = self.outlines_of(&search.word, search.found);
             if let Some(p) = &mut self.prompt {
-                let ops = p.answer(&word, &outlines);
-                Self::queue_ops(link, seq, ops);
+                let ops = p.answer(&search.word, &outlines);
+                Self::queue_ops(link, search.seq, ops);
             }
             return true;
         }
@@ -944,33 +1260,59 @@ impl<'a> Brain<'a> {
             return false;
         };
         slow.slices += 1;
-        let go = self.stopwatch.map(|now| now());
-        let retry = slow.slices < SOLVER_SLICES;
-        let rewind = (retry && !self.takes_back(slow.repeat)).then(|| self.engine.snapshot());
-        let reader = self.engine.translator.reader();
-        let _ = reader.take_question();
-        reader.begin_stroke(retry);
-        reader.set_slow(true);
-        let ops = self.translate(slow.bits, slow.repeat);
-        let reader = self.engine.translator.reader();
-        reader.set_slow(false);
-        let _ = reader.take_question();
-        let ran_out = reader.ran_out();
-        self.went(&mut slow.track, go);
-        if retry && ran_out && self.taken_back(rewind) {
-            self.slow = Some(slow);
-            return true;
-        }
-        self.read_again += 1;
-        if ran_out {
-            self.read_again_late += 1;
-            self.phases.cut_short += 1;
-        }
-        self.timed(slow.began, &slow.track);
-        Self::queue_ops(link, slow.seq, ops);
-        // What waited behind it goes on with the glue's next calls, a stroke each: the link is served in between
-        let _ = now_ms;
+        self.go_at(link, slow, now_ms);
         true
+    }
+
+    /// The clocks now, for [`Self::go_over`].
+    fn mark(&self) -> Option<Mark> {
+        let now = self.stopwatch?;
+        let reader = self.engine.translator.reader();
+        Some(Mark {
+            at: now(),
+            solving_us: reader.counters().solving_us,
+            grouping_us: reader.grouping().us,
+            copying_us: self.engine_times.copying_us,
+        })
+    }
+
+    /// A go at a stroke that began at `mark` is over: what it was made of, for the status's engine page.
+    fn go_over(&mut self, mark: Option<Mark>, kind: u16) {
+        let (Some(now), Some(mark)) = (self.stopwatch, mark) else {
+            return;
+        };
+        let reader = self.engine.translator.reader();
+        let go = Go {
+            took_us: now().saturating_sub(mark.at),
+            solving_us: reader.counters().solving_us.saturating_sub(mark.solving_us),
+            grouping_us: reader.grouping().us.saturating_sub(mark.grouping_us),
+            copying_us: self.engine_times.copying_us.saturating_sub(mark.copying_us),
+            kind,
+        };
+        self.engine_times.go(go);
+    }
+
+    /// A copy of the engine as it is, to put back ([`Self::taken_back`]): the whole history, timed.
+    fn snapshot(&mut self) -> Snapshot {
+        let began = self.stopwatch.map(|now| now());
+        let copy = self.engine.snapshot();
+        self.copied(began);
+        copy
+    }
+
+    /// A copy that was not needed goes.
+    fn dropped(&mut self, copy: Option<Snapshot>) {
+        if let Some(copy) = copy {
+            let began = self.stopwatch.map(|now| now());
+            drop(copy);
+            self.copied(began);
+        }
+    }
+
+    fn copied(&mut self, began: Option<u64>) {
+        if let (Some(now), Some(began)) = (self.stopwatch, began) {
+            self.engine_times.copied(now().saturating_sub(began));
+        }
     }
 
     /// A go at a stroke that began at `go` on the stopwatch is over.
@@ -1004,7 +1346,9 @@ impl<'a> Brain<'a> {
     fn taken_back(&mut self, rewind: Option<Snapshot>) -> bool {
         match rewind {
             Some(rewind) => {
+                let began = self.stopwatch.map(|now| now());
                 self.engine.restore(rewind);
+                self.copied(began);
                 true
             }
             None => self.engine.translator.gave_up(),
@@ -1021,84 +1365,180 @@ impl<'a> Brain<'a> {
     }
 
     fn run_stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, repeat: u8, now_ms: u32) {
-        let Some(erase) = self.prompt_stroke(link, seq, bits) else {
-            return;
-        };
-        // `{:tape:peek}` shows keymux's tape while it is held (keymux does that from the keys mirrored to it): it types
-        // nothing and takes no place in the history
-        if self
-            .engine
-            .translator
-            .dictionary()
-            .lookup(&[bits])
-            .is_some_and(|entry| entry.trim().eq_ignore_ascii_case("{:tape:peek}"))
-        {
-            Self::queue_ops(link, seq, erase);
-            return;
-        }
-        // Only a stroke no mode takes is asked about: the outline modes read on a copy
-        let before = (self.offload && erase.is_empty() && self.engine.modes().plain())
-            .then(|| self.engine.snapshot());
-        // Without keymux to answer, a stroke whose reading runs out of time is taken back untyped and read again
-        // with more time once its ack is out (`read_slow`): a reading cut short types the keys read back as sounds
-        let reader = self.engine.translator.reader();
-        let retry = !self.offload && erase.is_empty() && reader.reads_again();
-        // The engine as it is now, to put back: only when the translator cannot take the stroke back itself (a
-        // mode is on, the stroke is a repeat). Copying the history before every stroke cost more than most strokes
-        let rewind = (retry && !self.takes_back(repeat)).then(|| self.engine.snapshot());
         let began = self.stopwatch.map(|now| now());
-        let mut track = Track {
-            began: began.unwrap_or(0),
-            from: self.counters(),
-            ..Track::default()
+        let slow = Slow {
+            seq,
+            bits,
+            repeat,
+            slices: 0,
+            began,
+            track: Track {
+                began: began.unwrap_or(0),
+                from: self.counters(),
+                ..Track::default()
+            },
+            cut: None,
+            erase: Vec::new(),
+            asked: self.engine.translator.reader().asked.get(),
         };
+        self.go_at(link, slow, now_ms);
+    }
+
+    /// One go at a stroke: its first ([`Self::run_stroke`], `slices` 0) or a later one ([`Self::read_slow`]). Every
+    /// go takes the stroke from where it came in: through the board's window when one is up, then the engine. A go
+    /// the solver runs out of time on leaves everything as it was and the stroke in [`Self::slow`] for the next;
+    /// the last one queues what the stroke types.
+    fn go_at(&mut self, link: &mut BrainLink, mut slow: Slow, now_ms: u32) {
+        use steno_protocol::dict::detail::engine as kind;
+        let first = slow.slices == 0;
+        let go = self.stopwatch.map(|now| now());
+        let mark = self.mark();
         let reader = self.engine.translator.reader();
-        let asked = reader.asked.get();
-        let _ = reader.take_question();
-        reader.begin_stroke(retry);
-        let ops = self.translate(bits, repeat);
-        self.went(&mut track, began);
-        if retry && self.engine.translator.reader().ran_out() && self.taken_back(rewind) {
+        // Without keymux to answer, a stroke whose reading runs out of time is taken back untyped and read on with
+        // more time once its ack is out: a reading cut short types the keys read back as sounds
+        let retry = if first {
+            !self.offload && reader.reads_again()
+        } else {
+            slow.slices < SOLVER_SLICES
+        };
+        reader.set_slow(!first);
+        let mut before = None;
+        let mut rewind = None;
+        // The stroke stands, a command of it was cut short: on with the command
+        let was_cut = slow.cut.take();
+        let commanded = was_cut.is_some();
+        let mut ops = if let Some((mut head, tail)) = was_cut {
+            self.engine_times.resumed += 1;
+            self.engine.translator.reader().begin_stroke(retry);
+            head.extend(self.engine.resume(tail));
+            head
+        } else {
+            match self.prompt_stroke(link, slow.seq, slow.bits, retry) {
+                Prompted::Taken => {
+                    self.gone(&mut slow, go, mark, first);
+                    if !first {
+                        self.read_again += 1;
+                        self.timed(slow.began, &slow.track);
+                    }
+                    return;
+                }
+                Prompted::Cut => {
+                    self.gone(&mut slow, go, mark, first);
+                    self.ran_out_first(&slow, first);
+                    self.slow = Some(slow);
+                    return;
+                }
+                Prompted::Usual(erase) => slow.erase.extend(erase),
+            }
+            // `{:tape:peek}` shows keymux's tape while it is held (keymux does that from the keys mirrored to it):
+            // it types nothing and takes no place in the history
+            if self
+                .engine
+                .translator
+                .dictionary()
+                .lookup(&[slow.bits])
+                .is_some_and(|entry| entry.trim().eq_ignore_ascii_case("{:tape:peek}"))
+            {
+                self.gone(&mut slow, go, mark, first);
+                Self::queue_ops(link, slow.seq, slow.erase);
+                return;
+            }
+            if first && !self.engine.takes_back_itself() {
+                self.engine_times.mode_strokes += 1;
+            }
+            // Only a stroke no mode takes is asked about: the outline modes read on a copy
+            before =
+                (first && self.offload && slow.erase.is_empty() && self.engine.modes().plain())
+                    .then(|| self.snapshot());
+            // The engine as it is now, to put back: only when the translator cannot take the stroke back itself (a
+            // mode is on, the stroke is a repeat). Copying the history before every stroke cost more than most
+            // strokes
+            rewind = (retry && !self.takes_back(slow.repeat)).then(|| self.snapshot());
             let reader = self.engine.translator.reader();
             let _ = reader.take_question();
-            // Why the first go was not enough: its one question, or several sharing it
-            if reader.asked.get().wrapping_sub(asked) > 1 {
-                self.phases.out_several += 1;
+            reader.begin_stroke(retry);
+            self.translate(slow.bits, slow.repeat)
+        };
+        let ran_out = self.engine.translator.reader().ran_out();
+        let given_up = if retry && ran_out && !commanded {
+            self.taken_back(rewind)
+        } else {
+            self.dropped(rewind);
+            false
+        };
+        self.went(&mut slow.track, go);
+        self.go_over(
+            mark,
+            if commanded {
+                kind::KIND_COMMAND
+            } else if first {
+                kind::KIND_FIRST
             } else {
-                self.phases.out_one_question += 1;
-            }
-            self.slow = Some(Slow {
-                seq,
-                bits,
-                repeat,
-                slices: 0,
-                began,
-                track,
-            });
+                kind::KIND_SLICE
+            },
+        );
+        self.engine.translator.reader().set_slow(false);
+        if given_up {
+            let _ = self.engine.translator.reader().take_question();
+            self.ran_out_first(&slow, first);
+            self.slow = Some(slow);
             return;
         }
+        // The stroke stands, but a command of it ran out of time on the question it asks (the key groups of the
+        // last reading, `{:outline:last}`): what the stroke typed waits, and the command is gone on with in slices
+        if retry
+            && ran_out
+            && let Some(at) = cut_at(&ops)
+        {
+            let _ = self.engine.translator.reader().take_question();
+            let tail = ops.split_off(at);
+            slow.cut = Some((ops, tail));
+            self.slow = Some(slow);
+            return;
+        }
+        self.answered(link, slow, ops, before, ran_out, now_ms);
+    }
+
+    /// A stroke is read ([`Self::go_at`]'s last go at it): its timing, the window it may open, and what it types
+    /// queued, or held for keymux's answer.
+    fn answered(
+        &mut self,
+        link: &mut BrainLink,
+        mut slow: Slow,
+        mut ops: Vec<OutputOp>,
+        before: Option<Snapshot>,
+        ran_out: bool,
+        now_ms: u32,
+    ) {
+        let first = slow.slices == 0;
+        if !first {
+            self.read_again += 1;
+            if ran_out {
+                self.read_again_late += 1;
+                self.phases.cut_short += 1;
+            }
+        }
         // A stroke the solver read: how long its answer took
-        if self.engine.translator.reader().asked.get() != asked {
-            self.timed(began, &track);
+        if !first || self.engine.translator.reader().asked.get() != slow.asked {
+            self.timed(slow.began, &slow.track);
         }
         let question = self.engine.translator.reader().take_question();
-        let mut ops = ops;
         self.open_prompt(&mut ops);
-        if !erase.is_empty() {
-            ops.splice(0..0, erase);
+        if !slow.erase.is_empty() {
+            ops.splice(0..0, core::mem::take(&mut slow.erase));
         }
         if let (Some(before), Some(question)) = (before, question) {
             link.send(Out::SolverOffload {
-                stroke_seq: seq,
+                stroke_seq: slow.seq,
                 lane: question.lane,
                 outline: Layout::lyk().render_strokes(&question.run),
                 context: question.before.clone(),
             });
             self.offloaded += 1;
             self.pending = Some(Pending {
-                seq,
-                bits,
-                repeat,
+                seq: slow.seq,
+                bits: slow.bits,
+                repeat: slow.repeat,
                 before,
                 ops,
                 question,
@@ -1106,7 +1546,35 @@ impl<'a> Brain<'a> {
             });
             return;
         }
-        Self::queue_ops(link, seq, ops);
+        Self::queue_ops(link, slow.seq, ops);
+    }
+
+    /// A go that ended in the board's window is over.
+    fn gone(&mut self, slow: &mut Slow, go: Option<u64>, mark: Option<Mark>, first: bool) {
+        use steno_protocol::dict::detail::engine as kind;
+        self.went(&mut slow.track, go);
+        self.go_over(
+            mark,
+            if first {
+                kind::KIND_FIRST
+            } else {
+                kind::KIND_SLICE
+            },
+        );
+        self.engine.translator.reader().set_slow(false);
+    }
+
+    /// Why a stroke's first go was not enough: its one question, or several sharing it.
+    const fn ran_out_first(&mut self, slow: &Slow, first: bool) {
+        if !first {
+            return;
+        }
+        let asked = self.engine.translator.reader().asked.get();
+        if asked.wrapping_sub(slow.asked) > 1 {
+            self.phases.out_several += 1;
+        } else {
+            self.phases.out_one_question += 1;
+        }
     }
 
     /// keymux's answer to the question of stroke `for_seq` (empty: no reading). Late or unasked: ignored.

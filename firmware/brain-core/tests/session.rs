@@ -3,6 +3,7 @@
 
 #![allow(clippy::cast_possible_truncation)]
 
+use steno_brain_core::phases::Holds;
 use steno_brain_core::session::{Identity, LINK_SILENT_MS, REBOOT_GRACE_MS, Session, VERIFY_BYTES};
 use steno_brain_core::steno::{Brain, Solver};
 use steno_brain_core::update::Flash;
@@ -376,17 +377,21 @@ fn the_longest_hold_up_of_the_loop_is_in_the_status() {
     r.pump(4);
     r.details.clear();
     // Short: kept, not reported on its own
-    r.session.held_up(40, &ID, r.now);
+    r.session.held_up(40, Holds::STROKE, &ID, r.now);
     r.pump(4);
     assert!(r.details.is_empty(), "{:?}", r.details);
     assert_eq!(r.session.longest_held_up(), 40);
     // Long: a status at once
-    r.session.held_up(2500, &ID, r.now);
+    r.session.held_up(2500, Holds::WORK, &ID, r.now);
     r.pump(4);
     assert_eq!(r.details, [2500]);
     // Never down
-    r.session.held_up(300, &ID, r.now);
+    r.session.held_up(300, Holds::OVERLAY, &ID, r.now);
     r.pump(4);
     assert_eq!(r.details, [2500]);
     assert_eq!(r.session.longest_held_up(), 2500);
+    // By what held it, for the status's engine page
+    let holds = r.session.holds();
+    assert_eq!(holds.longest_ms, [40, 2500, 300, 0, 0]);
+    assert_eq!((holds.over, holds.cause), (2, Holds::WORK));
 }

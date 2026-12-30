@@ -43,14 +43,15 @@ mod spi_nor;
 
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Instant, Timer};
-use esp_backtrace as _;
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::spi::Mode;
 use esp_hal::spi::slave::Spi;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{dma_rx_buffer, dma_tx_buffer};
 use flash::Source;
+use steno_brain_core::crash;
 use steno_brain_core::diag::{LinkStats, LinkTimes};
+use steno_brain_core::phases::Holds;
 use steno_brain_core::session::{Identity, Session};
 use steno_brain_core::steno::{Brain, SOLVER_AHEAD_US, SOLVER_BUDGET_US, SOLVER_SLICE_US, Solver};
 use steno_protocol::link::FRAME_LEN;
@@ -121,6 +122,41 @@ fn fetch_cost(bytes: &[u8]) -> u16 {
     u16::try_from(u64::from(cycles) * 10 / 24 / u64::from(PROBES)).unwrap_or(u16::MAX)
 }
 
+/// The last panic, in memory a software reset leaves alone (the RTC's fast RAM; a power-up or the F723's reset line
+/// clears it): written by the panic handler, read at the next start (`steno_brain_core::crash`).
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static mut CRASH: [u8; crash::LEN] = [0; crash::LEN];
+
+/// A panic (an allocation with no room left, an index out of bounds, an `expect`): said on the UART as before,
+/// kept for the status, and then the brain starts again at once. It used to sit silent until the F723 reset it
+/// some ten seconds later, and what had happened was gone with that reset. After a few panics right at the start,
+/// one after another, it stays down as before.
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    esp_println::println!();
+    esp_println::println!("====================== PANIC ======================");
+    esp_println::println!("{info}");
+    let backtrace = esp_backtrace::Backtrace::capture();
+    let mut pcs = [0u32; crash::PCS];
+    for (slot, frame) in pcs.iter_mut().zip(backtrace.frames()) {
+        *slot = frame.program_counter() as u32;
+    }
+    esp_println::println!("backtrace: {pcs:#010x?}");
+    let (file, line) = info
+        .location()
+        .map_or(("?", 0), |at| (at.file(), at.line()));
+    // SAFETY: one core, and a panic never returns: nothing else reads or writes the record from here on
+    let kept = unsafe { &mut *core::ptr::addr_of_mut!(CRASH) };
+    let record = crash::Record::write(kept, now_ms(), file, line, &info.message(), &pcs);
+    if record.stay_down() {
+        esp_println::println!("panic {} right after a start: staying down", record.early);
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+    esp_hal::system::software_reset()
+}
+
 fn now_us() -> u64 {
     Instant::now().as_micros()
 }
@@ -152,6 +188,27 @@ async fn main(_spawner: Spawner) {
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
     log::info!("steno-brain {VERSION}");
+    // Why this start, and the last panic if one is kept: for the log and the status
+    let reset_reason = esp_hal::system::reset_reason().map_or(0, |reason| reason as u16);
+    // SAFETY: read and marked as read once, here, before anything can panic into it from another context (one core)
+    let last_panic = unsafe {
+        let kept = &mut *core::ptr::addr_of_mut!(CRASH);
+        let last = crash::Record::read(kept);
+        crash::Record::seen(kept);
+        last
+    };
+    match &last_panic {
+        Some(last) => log::warn!(
+            "start: reset reason {reset_reason:#04x}; {} panic(s) since the power came up, the last {} s after its \
+             start{}: {} (backtrace {:#010x?})",
+            last.count,
+            last.uptime_ms / 1000,
+            if last.fresh { ", just now" } else { "" },
+            last.text(),
+            last.pcs
+        ),
+        None => log::info!("start: reset reason {reset_reason:#04x}, no panic kept"),
+    }
 
     // Partitions: the dictionary and the lexicon read in place, mapped whole or through the page window
     let mut store = flash::Store::new(peripherals.FLASH);
@@ -294,6 +351,7 @@ async fn main(_spawner: Spawner) {
         probe.2 |= steno_protocol::dict::solver_flags::LEXICON;
     }
     brain.probe = probe;
+    brain.start_page = crash::page(reset_reason, last_panic.as_ref()).values;
     let mut session = Session::new();
 
     log::info!("engine ready");
@@ -346,6 +404,10 @@ async fn main(_spawner: Spawner) {
     let mut stats = LinkStats::new();
     let mut times = LinkTimes::new();
     let mut page_at = 0u32;
+    // The PSRAM free at the last look and the least at any look, KB. A look walks every block of the heap (some
+    // milliseconds of the loop), so there is one every five minutes, and none while a stroke is owed
+    let mut psram_kb = (heap_free.1, heap_free.1);
+    let mut heap_at = 0u32;
     loop {
         // Have the next frame ready before the F723 clocks
         session.link.next_frame(now_ms(), &mut frame);
@@ -423,14 +485,39 @@ async fn main(_spawner: Spawner) {
                     u64::from(option_env!("ESP_ALLOC_CONFIG_HEAP_ALGORITHM") == Some("TLSF")),
                 );
                 page.set(at::LEXICON_RAM_KB, u64::from(lexicon_ram_kb));
+                if now.wrapping_sub(heap_at) >= 300_000 && !brain.reading_slow() {
+                    heap_at = now;
+                    psram_kb.0 = esp_alloc::HEAP
+                        .free_caps(esp_alloc::MemoryCapability::External.into())
+                        >> 10;
+                    psram_kb.1 = psram_kb.1.min(psram_kb.0);
+                }
+                page.set(at::PSRAM_FREE_KB, psram_kb.0 as u64);
+                page.set(at::PSRAM_LEAST_KB, psram_kb.1 as u64);
                 brain.link_page = page.values;
             }
+            let verifying = session.updater.verifying();
             session.service(&mut store.data, &identity, now);
             // A stroke the solver needs long for: one slice of it now that a frame (with its ack and the busy flag)
             // is armed, then back to the link; the F723 has the ack while the brain reads, and waits patiently
             if brain.reading_slow() {
                 session.work(&mut brain, now);
-                session.held_up(now_ms().wrapping_sub(now), &identity, now_ms());
+                session.held_up(now_ms().wrapping_sub(now), Holds::WORK, &identity, now_ms());
+            } else if verifying {
+                session.held_up(
+                    now_ms().wrapping_sub(now),
+                    Holds::UPDATE,
+                    &identity,
+                    now_ms(),
+                );
+            } else if !clocking && session.tidy(&mut brain, &mut store.data, now) {
+                // A sector of the overlay's spare bank erased ahead of its next compaction
+                session.held_up(
+                    now_ms().wrapping_sub(now),
+                    Holds::OVERLAY,
+                    &identity,
+                    now_ms(),
+                );
             }
             if session.reboot_due(now) {
                 esp_hal::system::software_reset();
@@ -458,7 +545,12 @@ async fn main(_spawner: Spawner) {
         let began = now_ms();
         session.on_frame(&mut brain, &mut store.data, &identity, began, &incoming);
         // A flash erase or write of an update holds the loop up: how long at most is in the status
-        session.held_up(now_ms().wrapping_sub(began), &identity, now_ms());
+        session.held_up(
+            now_ms().wrapping_sub(began),
+            session.frame_cause(),
+            &identity,
+            now_ms(),
+        );
     }
 }
 

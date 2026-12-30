@@ -3,6 +3,7 @@
 //!
 //! - [`link`]: the brain's side of the SPI link.
 //! - [`prompt`]: the add and lookup windows typed into the focused field when keymux is not there.
+//! - [`crash`]: the last panic, kept across the restart that follows it, for the status.
 //! - [`diag`]: the link's counters and pads for the brain's UART log.
 //! - [`steno`]: strokes through keymux's translator and lyk's solver into what to type.
 //! - [`update`]: A/B images and data partitions written from link chunks.
@@ -29,6 +30,7 @@
 
 extern crate alloc;
 
+pub mod crash;
 pub mod diag;
 pub mod link;
 pub mod nor;

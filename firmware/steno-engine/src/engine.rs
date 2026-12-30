@@ -220,16 +220,35 @@ impl<D: Dictionary + Spellings, R: Reader> Engine<D, R> {
         self.translator.options()
     }
 
+    /// (Board) Run what [`cut_at`] found left over (the output from that command on), as the stroke that made
+    /// it would have: the same commands in the same order. It may be cut short again.
+    pub fn resume(&mut self, output: Vec<OutputOp>) -> Vec<OutputOp> {
+        let output = self.run_commands(output);
+        if let (Some((verb, keys)), Mode::Off) = (self.modes.outline_each, &self.modes.outline) {
+            self.modes.outline = Mode::Armed(verb, keys);
+        }
+        output
+    }
+
     fn run_commands(&mut self, output: Vec<OutputOp>) -> Vec<OutputOp> {
         let mut rest = Vec::new();
-        for op in output {
+        let mut output = output.into_iter();
+        while let Some(op) = output.next() {
             match op {
                 OutputOp::Command(command) => {
                     let (name, args) = command.split_once(':').unwrap_or((&command, ""));
                     match name.trim().to_lowercase().as_str() {
                         "outline_control" => {
                             let args = args.split_once(':').map_or("", |(_, args)| args);
-                            rest.extend(self.run_outline_control(args));
+                            if let Some(typed) = self.run_outline_control(args) {
+                                rest.extend(typed);
+                            } else {
+                                // (Board) The reader gave its question up: this command and what follows it wait
+                                // as they are ([`cut_at`], `Self::resume`)
+                                rest.push(OutputOp::Command(command));
+                                rest.extend(output);
+                                return rest;
+                            }
                         }
                         "normal" if args.trim().eq_ignore_ascii_case("next") => {
                             self.modes.pass_next = true;
@@ -387,14 +406,16 @@ impl<D: Dictionary + Spellings, R: Reader> Engine<D, R> {
         self.translator.type_text(&text)
     }
 
-    fn run_outline_control(&mut self, args: &str) -> Vec<OutputOp> {
+    /// What an `{:outline:...}` command types. (Board) `None`: the reader gave up the question the command asks
+    /// (how the last reading split its keys); nothing was changed, and the command is run again later.
+    fn run_outline_control(&mut self, args: &str) -> Option<Vec<OutputOp>> {
         let mut parts = args.split(':').map(str::trim);
         let verb = match parts.next() {
             Some("last") => Verb::Last,
             Some("next") => Verb::Next,
             Some("explain") => Verb::Explain,
             Some("raw") => Verb::Raw,
-            _ => return Vec::new(),
+            _ => return Some(Vec::new()),
         };
         let (mut keys, mut each) = (false, false);
         for flag in parts {
@@ -437,13 +458,31 @@ impl<D: Dictionary + Spellings, R: Reader> Engine<D, R> {
                 let strokes = self.translator.last_outline();
                 if !strokes.is_empty() {
                     let groups: Vec<_> = self.translator.read_groups().into_iter().collect();
+                    // (Board) Out of time on the way: nothing is typed of half an answer
+                    if self.translator.reader().gave_up() {
+                        return None;
+                    }
                     let text = self.written(keys, &strokes, &[], &groups);
-                    return self.translator.type_text(&text);
+                    return Some(self.translator.type_text(&text));
                 }
             }
         }
-        Vec::new()
+        Some(Vec::new())
     }
+}
+
+/// (Board) Where `output`, as [`Engine::stroke`] gave it, holds a command that was not run because the reader gave up
+/// the question it asks ([`Reader::gave_up`]: how the last reading split its keys, which `{:outline:last}` writes).
+/// Everything from that command on is as the translator made it, nothing of it run: [`Engine::resume`] runs it. (An
+/// outline command that ran is never in the output.)
+pub fn cut_at(output: &[OutputOp]) -> Option<usize> {
+    output.iter().position(|op| {
+        matches!(op, OutputOp::Command(command)
+            if command
+                .split(':')
+                .next()
+                .is_some_and(|name| name.trim().eq_ignore_ascii_case("outline_control")))
+    })
 }
 
 /// `{:outline:explain}`'s text: `NOTATION -> ENTRY ENTRY`, braces escaped so an entry is typed as it is written.

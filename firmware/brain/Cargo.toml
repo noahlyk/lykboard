@@ -26,7 +26,8 @@ esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3"] }
 esp-storage = { version = "0.10", features = ["esp32s3"] }
 critical-section = "1.2"
 esp-alloc = "0.10"
-esp-backtrace = { version = "0.19", features = ["esp32s3", "panic-handler", "println"] }
+# No panic handler of its own: main.rs has one (it keeps the panic for the status and restarts)
+esp-backtrace = { version = "0.19", features = ["esp32s3", "println"] }
 esp-println = { version = "0.17", features = ["esp32s3", "log-04"] }
 embassy-executor = "0.10"
 embassy-time = "0.5"

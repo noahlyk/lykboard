@@ -18,6 +18,9 @@ struct Shy {
     gave_up: Cell<bool>,
     /// The stroke is only read ahead
     ahead: Cell<bool>,
+    /// How many more times the question of how a reading split its keys is given up, and how often it was asked
+    groups_cut: Cell<usize>,
+    groups_asked: Cell<usize>,
 }
 
 impl Shy {
@@ -46,6 +49,15 @@ impl Reader for Shy {
     }
     fn plain(&self) -> bool {
         true
+    }
+    fn groups(&self, strokes: &[u32], _: &str, _: Option<u32>) -> Option<Vec<Vec<u32>>> {
+        self.groups_asked.set(self.groups_asked.get() + 1);
+        if self.groups_cut.get() > 0 {
+            self.groups_cut.set(self.groups_cut.get() - 1);
+            self.gave_up.set(true);
+            return None;
+        }
+        Some(vec![Vec::new(); strokes.len()])
     }
     fn may_give_up(&self) -> bool {
         self.give_up_at.get().is_some()
@@ -76,6 +88,7 @@ fn translator() -> Translator<PackedDict<'static>, Shy> {
         (vec![stroke("-G")], "{^ing}".to_string()),
         (vec![stroke("R-R")], "{*+}".to_string()),
         (vec![stroke("STA*R")], "{*}".to_string()),
+        (vec![stroke("HRAFT")], "{:outline:last}".to_string()),
     ];
     let mut b = Builder::new();
     b.add_table(entries);
@@ -150,4 +163,69 @@ fn a_stroke_given_up_changes_nothing_and_struck_again_types_the_same() {
         ahead_questions >= 12 && ahead_questions <= questions,
         "{ahead_questions} questions ahead of {questions}"
     );
+}
+
+/// `{:outline:last}` asks the reader how the last reading split its keys: on the board that is the run read again,
+/// as long as a solver stroke takes. Given up (out of the go's time), the command is not run and nothing is typed of
+/// half an answer: it is left in the output with everything after it ([`cut_at`]), and run again
+/// ([`Engine::resume`]) it types what it types when the question is answered at once.
+#[test]
+fn an_outline_command_whose_question_is_given_up_is_left_to_run_again() {
+    use steno_engine::engine::{Engine, Repeat, cut_at};
+    let engine = || {
+        let t = translator();
+        let notation = t.dictionary().notation(plus());
+        Engine::new(t, notation)
+    };
+    let (mut reference, mut shy) = (engine(), engine());
+    for s in ["KAT", "PHOR", "+TPHEUG"] {
+        let bits = stroke(s);
+        reference.translator.reader().begin(None);
+        shy.translator.reader().begin(None);
+        assert_eq!(
+            shy.stroke(bits, Repeat::No),
+            reference.stroke(bits, Repeat::No)
+        );
+    }
+    let last = stroke("HRAFT");
+    reference.translator.reader().begin(None);
+    let want = reference.stroke(last, Repeat::No);
+    assert_eq!(reference.translator.reader().groups_asked.get(), 1);
+    assert!(
+        want.iter().any(|op| matches!(op, OutputOp::Text(_))),
+        "the command types the outline: {want:?}"
+    );
+    assert_eq!(
+        cut_at(&want),
+        None,
+        "a command that ran is not in the output"
+    );
+    // Given up twice, then answered
+    let reader = shy.translator.reader();
+    reader.begin(Some(usize::MAX));
+    reader.groups_cut.set(2);
+    let mut typed = shy.stroke(last, Repeat::No);
+    for go in 0..2 {
+        let at = cut_at(&typed).unwrap_or_else(|| panic!("go {go}: the command waits: {typed:?}"));
+        let rest = typed.split_off(at);
+        assert!(
+            !typed.iter().any(|op| matches!(op, OutputOp::Text(_))),
+            "go {go}: nothing typed of half an answer: {typed:?}"
+        );
+        shy.translator.reader().begin(Some(usize::MAX));
+        typed.extend(shy.resume(rest));
+    }
+    assert_eq!(typed, want);
+    assert_eq!(shy.translator.reader().groups_asked.get(), 3);
+    // And both go on the same
+    for s in ["TKOG", "*", "PHEU"] {
+        let bits = stroke(s);
+        reference.translator.reader().begin(None);
+        shy.translator.reader().begin(None);
+        assert_eq!(
+            shy.stroke(bits, Repeat::No),
+            reference.stroke(bits, Repeat::No),
+            "{s}"
+        );
+    }
 }

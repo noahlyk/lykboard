@@ -382,6 +382,13 @@ fn detail_text(w: &dyn Wire) -> String {
     if let Some(d) = page(detail::link::PAGE) {
         let _ = detail::write_link(&d, &mut out);
     }
+    // (A brain before these pages answers them with an empty page of that number: nothing to say then)
+    if let Some(d) = page(detail::engine::PAGE).filter(|d| d.values.iter().any(|&v| v != 0)) {
+        let _ = detail::write_engine(&d, &mut out);
+    }
+    if let Some(d) = page(detail::start::PAGE).filter(|d| d.values.iter().any(|&v| v != 0)) {
+        let _ = detail::write_start(&d, &mut out);
+    }
     out
 }
 
