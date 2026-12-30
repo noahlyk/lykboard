@@ -538,6 +538,117 @@ code again.
   scan still waits for its conversions by polling (a timer- and DMA-driven scan with the pass running beside it
   would need the mux selects and the ADC triggers on timers: not something to write without the board on the bench).
 
+## Round five: the scan on a timer (2026-12-29; host-tested, never run)
+
+Read on the board (`1f61963`, 2432 s): 6,890 scans a second, 2.7 million slots missed. A rest pass is 49 us of ADC
+(the CPU polling) and 46 us of the rest, 95 of 125 us; a pass with a key edge is 185 us of engine alone (482 longest)
+and takes two or three slots; the brain's task polls for up to 86 us, the USB task once for 2 ms. The loop took a
+sample only when its task got the CPU in time, so each of those cost samples.
+
+- **The timer takes the samples** (`common/src/sampler.rs`, `app/src/sampler.rs`). TIM8 counts 216 MHz with a period
+  of 27,000 ticks, exactly 125 us. Its compare interrupt, above every other interrupt, runs one step of the scan and
+  returns: check the step before, write the selects, wait the 1 us settle, start the three ADCs, copy the finished
+  step's readings into the ring, move the compare to where this step will have converted. Nine interrupts a scan,
+  about 1.5 us each: about 14 us of CPU a scan instead of 49, and no task's poll can delay a sample. The register
+  writes and their order are the loop's (`ChainHw` in `app/src/scan.rs` beside `scan_stepped`), so a key is sampled
+  as before: the same settle time, the same ADC sequence, the mux resting on the last state between scans.
+- **The ring and the pass.** 32 scans (4 ms). The scan task is woken when 6 of a scan's 8 steps are in the ring and
+  filters them while the last two convert (`sampler::filter_scan`, in the ITCM), then runs the pass as before
+  (`scan_pass`, unchanged). When more than one scan is waiting (after a pass with a key edge, or another task's long
+  poll) the older ones are **merged**: each goes through the filter, the depth and the learner in order, with the
+  learner's note a rest pass leaves (`Frontend::step` + `finish` + `note_visited`), and the rapid-trigger engine
+  and everything after it run once, on the newest. Before, those periods had no sample at all; the engine and the
+  stages see the same cadence as before, the filter and the learner see every sample. Nothing is dropped unless the
+  task is more than 30 scans behind (counted). The pass uses the clock as read when it runs, as before.
+- **What "missed" means now:** a scan period in which the timer took no scan, counted in the interrupt from the cycle
+  counter between two scan starts. Only code that masks interrupts for a period can cause one (a flash erase stalls
+  the whole chip, as before). The USB driver's endpoint-0 stop, which masked everything for up to 2 ms, now masks
+  only the OTG interrupt (`board/src/usb.rs`).
+- **ADC1's other user:** the radio board's cell and reference readings are injected conversions on ADC1 (18 us).
+  With the timer running they start only with no scan in flight and 30 us of the period left (`sampler::quiet`),
+  else at the next pass.
+- **Fallback: the loop is still there**, unchanged, and runs whenever the timer does not: before the first scan (it
+  primes the filter), on the cell's slower tiers and gated scans, with crosstalk correction or `sof_lock` built in,
+  with the bench flag (`lykboard-calib diag sampler loop`; `diag sampler timer` brings the timer back; RAM only),
+  after a step of a timer scan never finished or no sample came for 2 ms (then until the next power-up), and for the
+  whole power-up after a watchdog reset, a panic or a fault (so a timer that hangs the board costs one reset).
+- **`lykboard-calib diag`, lines "sampler" and "latency"** (page 8, `DiagSampler`): samples a second over the
+  timer's run, periods without a sample, samples lost in the ring, merged samples, the most found waiting, a scan's
+  length and its longest interrupt, how far a scan start was off the grid, what a rest pass and a full pass cost,
+  and the keyboard report's latency from the start of the scan that saw the key: to the pass's end, into the USB
+  FIFO, taken by the host (the endpoint's transfer-complete interrupt). "scan loop ... missed slots" now includes the
+  timer's periods without a sample.
+- **Checked on the host:** `common/tests/sampler.rs` runs the chain against a model of the mux, the ADCs and the
+  circular DMA buffers that fails on a select write during a conversion or a reading taken before its step was seen
+  done: every scan in the ring is the scan the loop's `keys_from_dma` reads; a step that never finishes stops the
+  chain with only finished steps taken; the consumer takes every scan once and in order through random stalls and
+  the counter's wrap. A merged scan against a rest pass's front end is `common/tests/frontend_step.rs` (steps, then
+  `finish` and `note_visited`, against `process` and `note_visited`).
+- **Sizes** (release ELF, `arm-none-eabi-nm`): the interrupt 754 bytes and `filter_scan` 466 in the ITCM, which
+  now holds 15,996 of 16,352 bytes (the wired-brain build; `fw-build-nobrain` links too). To fit: the DMA flag
+  clear is one write a stream (206 bytes before), and the interrupt's once-a-scan bookkeeping (`scan_started`) is
+  in flash, called at a scan's start, where nothing waits for it. The ring (4,864 bytes) is in SRAM behind the
+  data cache; the DTCM is at 78.5 % as before.
+- **Two things looked at and left alone, with the numbers.** *Keys without an action in the layers that are on:*
+  a rest pass already runs no stage after the rapid-trigger engine for any key, so there is nothing to skip (0 us);
+  what it does for every key (filter, depth, the engine's 5.6 us) is what the learner, the LED looks and rapid
+  trigger need of every key. In a full pass the work that depends on a key's action (`press_in`, `release_in`,
+  the steno capture's stroke) runs only on that key's own edge, and a key without an action is not pressed in
+  normal use; the loops over all 76 keys that remain copy or compare flags that every key feeds (the learner's
+  `note_down`, the host's key status, the Fn light, `any_down` for the power plan and dry mode): about eight loops
+  of a few instructions a key, 15 to 30 us of the 152 us of "keys" and "keymap" by the instruction count (read in
+  the code, not measured); the rest is the stages' own logic fetched from flash. Not a real gain, not done.
+  *The learner on keys that are already calibrated:* it does not run for every key every scan. `Frontend::finish`
+  visits one key a scan, round robin (a key every 76 scans, 9.5 ms), and that visit is the unlock checks and the
+  drift follower; every scan each key only has its filter step, which also keeps the lowest and highest reading
+  since its last visit (two compares). The whole of `finish` with its visit is the "front" part of a pass: 6.9 us
+  mean, 24 longest, read on the board, so 0.09 us a key a scan. Left as it is.
+- **Not run on the board:** the timer, its interrupt's priority and timing, the ring, every number below that is not
+  marked as read. Expected: 8,000 samples a second with 0 periods without a sample; a rest pass at about 14 us of
+  interrupts + 10 us of filter + 46 us of pass = 70 of 125 us; a key edge's pass (185 to 270 us) merges one to three
+  samples; latency from scan start to the report handed over about 105 us at rest (95 before when the loop was on
+  time) and 250 to 300 us for a key edge (as before: the full pass).
+
+## Ceilings: what limits the scan rate and the latency (2026-12-29; arithmetic from the datasheets, not measured)
+
+| Stage | Now | Floor on this board | Whose limit |
+|---|---|---|---|
+| Sensor (SC4702, 250 kHz bandwidth, `pcb/README.md` 5.3) | about 0.6 us | the same | physics / the part |
+| Per-key RC, 2.2 k x 22 nF: tau 48.5 us, corner 3.3 kHz, 10-90 % 106 us (`pcb/README.md` 5.2) | a moving key reads 48.5 us late | the same (other R and C: a board change, and more noise) | the board |
+| Wait for the next scan | 0 to 125 us, 62 on average at 8,000 scans/s | 0 to 40 us at 25,000 scans/s (below) | our choice of rate |
+| The scan: 8 states x (1 us settle + 4 x 1.0 us conversions on the longest ADC) | 44 to 50 us (49 read on the board, by the loop) | 8 x 5 = 40 us as configured; about 19 us with 3-cycle sampling and a 150 ns settle (untested, the 22 nF bucket would have to hold the reading) | the ADC: 27 MHz clock (36 MHz max, not reachable from 108 MHz), 12 bits |
+| Digital filter (`FILTER_SHIFT` 1: half the step a sample) | a moving key lags one sample: 125 us | 0 with the filter off (noise then decides the thresholds) | our code, a feature |
+| Pass, no key edge | 46 us read on the board | - | our code |
+| Pass with a key edge (`full_stages`, 16 KB from flash through the 8 KB instruction cache) | 185 us mean, 482 longest, read on the board | a few tens of us if it ran at the ITCM's cycle an instruction | our code |
+| Wait for the host's IN token | 0 to 125 us, 62 on average | 0 to a few us if the report is ready just before the token every time | USB + our phase |
+| USB 2.0 high-speed interrupt endpoint, bInterval 1 | one report a 125 us microframe: 8,000 a second | the same | USB 2.0 (5.7.4: period 2^(bInterval-1) microframes; 1 is the least) |
+
+- **Scan rate.** The ADCs could scan the 76 keys 25,000 times a second as configured (40 us a scan), about 50,000
+  with the shortest sampling. The keys cannot use it: the RC in front of each input has its corner at 3.3 kHz and a
+  noise bandwidth of 5.2 kHz, so readings closer together than about 100 us are mostly the same reading of the key
+  (only the ADC's own noise differs), and the host takes 8,000 reports a second whatever the board does. What a
+  faster scan would buy is latency, not rate: at 16,000 scans a second the wait for a scan and the filter's lag both
+  halve (62 + 125 us on average down to 31 + 62). It is **not switched on**: every time constant of the front end is
+  counted in scans (`SCAN_HZ`: the filter, the drift followers, the learner's spring timing), the knobs and the
+  mouse step once a scan, and whether the filter still holds the noise at twice the rate is a measurement on the
+  board. The ring and the merge are what it would use: a second scan a period, merged.
+- **USB.** A high-speed interrupt endpoint is served once a microframe at bInterval 1; nothing in USB 2.0 is
+  faster. A high-bandwidth endpoint (USB 2.0 5.9.2, up to three transactions in one microframe) carries more bytes
+  in that microframe, not earlier ones: the extra transactions follow the first directly, and a HID driver's
+  transfer ends with the first report, so it would not bring a report sooner (by the specification; not tried on
+  Linux or Windows). What the host does after the transfer (the controller's interrupt moderation, the HID stack)
+  is outside the board.
+- **Report on the next microframe.** A report waits 0 to 125 us for its IN token because the scan's timer and the
+  host's frames are two clocks. The timer makes locking them a matter of one register (a period one tick longer or
+  shorter, 4.6 ns); `sof_lock` is the old loop's version of it and stays off. Not done here: with a key edge's
+  pass at 185 to 480 us the report's moment moves by more than a microframe from one press to the next, so there
+  is no phase to hold yet; the full pass comes first, and the token's place in the microframe has to be read on the
+  board (`diag`'s "taken by the host" minus "in the USB FIFO" is that wait, now measured).
+- **Press to host, on average, by this arithmetic:** RC 48 + scan wait 62 + filter lag 125 + scan start to report
+  about 250 (a key edge) + token wait 62 = about 550 us after the key reaches its actuation point. Physics and USB
+  in that: the RC's 48 us and the one report a microframe. The rest is our code and our choices; the largest are
+  the full pass (185 us and more), the filter's sample of lag (125) and the two unlocked waits (62 each).
+
 ## Fault visibility, SOF lock and suspend (2026-12-18; host-tested, never run)
 
 - **`lykboard-calib diag`** (also the end of `status`, and a `board_diag` section in `lykboard-bench scan`): vendor
@@ -548,7 +659,8 @@ code again.
   2026-12-29: late scans alone never counted a loop whose work ran past its period; page 6 (`DiagPass`, the same
   day): passes that rested and that ran in full, the engine phase of each kind and its parts, the LED task's longest
   stretch between two awaits, and what the CPU runs on (clock by the PLL and by the cycle counter against the timer,
-  flash wait states, the caches on or off and their sizes); page 7 (`DiagRest`): a rest pass part by part. Boot readings:
+  flash wait states, the caches on or off and their sizes); page 7 (`DiagRest`): a rest pass part by part; page 8 (`DiagSampler`): the scan's timer and the report latency
+  (round five). Boot readings:
   self-test word (`common/src/diag.rs`), reset cause (the bootloader leaves what it read from RCC_CSR in the reserved
   RAM word `RESET_CAUSE_ADDR`, because it clears the flags at every reset), 3V3A from the internal reference, stack
   high-water mark (painted at boot, walked on request in 2 KB slices that yield to the scan), OTG core ID / PHY / speed once the host
