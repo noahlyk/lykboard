@@ -419,6 +419,12 @@ pub fn vendor_request(buf: &[u8; REPORT_LEN], ms: u32) -> Option<[u8; REPORT_LEN
             ms,
         );
         tagteam.poll(link, ms);
+        // A request relayed to the brain (a status page, the overlay, keymux's race answer) wakes its task now:
+        // left to its next tick it waited half a millisecond on average
+        #[cfg(feature = "brain")]
+        if link.wants_transfer(ms) {
+            TO_BRAIN.signal(());
+        }
         answer
     })
 }
@@ -501,7 +507,7 @@ mod task {
     use steno_hands::link::Event;
     use steno_hands::tagteam::RomCmd;
     use steno_hands::watch::BrainWatch;
-    use steno_protocol::link::{CommandKind, FRAME_LEN};
+    use steno_protocol::link::{CommandKind, FRAME_LEN, GRANT_MS};
 
     /// Wireless: the power plan lets the brain run.
     #[cfg(feature = "wireless")]
@@ -652,7 +658,7 @@ mod task {
                 // ignores its SPI pads; the UART is DMA-fed, so the ~150 us of a frame loses nothing.
                 let now = super::super::now_ms();
                 if STENO.lock(|s| s.borrow().link.wants_transfer(now)) {
-                    exchange(&mut link, tx, rx).await;
+                    let _ = exchange(&mut link, tx, rx).await;
                 }
                 continue;
             }
@@ -688,9 +694,30 @@ mod task {
                 }
                 continue;
             }
-            exchange(&mut link, tx, rx).await;
+            // A frame of the F723's own (the brain's line did not ask): a brain whose line grants is asked first and
+            // clocked when its slave is armed (`steno_brain_core::turn`). Clocked at once, the frame is lost
+            // whenever the brain is reading the frame before or has not armed the next (the 0.3 ms after every
+            // transfer, a stroke's first go), and went again only after the resend time: 45 % of the requests
+            // relayed to the brain took 100 ms so. A brain without the line, or one that never grants, is clocked as
+            // before, after [`GRANT_MS`] at the latest
+            if !asked && STENO.lock(|s| s.borrow().link.handshake()) {
+                let began = embassy_time::Instant::now();
+                link.request();
+                let ok = with_timeout(Duration::from_millis(u64::from(GRANT_MS)), async {
+                    // An old request first lets go (the brain saw the last transfer), then the grant
+                    if !released {
+                        link.wait_released().await;
+                    }
+                    link.wait_irq().await;
+                })
+                .await
+                .is_ok();
+                let waited = u32::try_from(began.elapsed().as_micros()).unwrap_or(u32::MAX);
+                STENO.lock(|s| s.borrow_mut().link.granted(ok, waited));
+            }
+            let stale = exchange(&mut link, tx, rx).await;
             clocked_ms = super::super::now_ms();
-            released = !link.wants();
+            released = !stale;
         }
     }
 
@@ -698,18 +725,19 @@ mod task {
     const IRQ_STUCK_MS: u32 = 3;
 
     /// One frame each way with the brain, and what came back handled: typed text, engine commands, offload
-    /// questions, update acks.
+    /// questions, update acks. True: the brain's line was still low at the transfer's end (an old request,
+    /// `BrainLink::transfer`).
     #[allow(clippy::future_not_send)]
     async fn exchange(
         link: &mut BrainLink<'static>,
         tx: &mut [u8; FRAME_LEN],
         rx: &mut [u8; FRAME_LEN],
-    ) {
+    ) -> bool {
         let now = super::super::now_ms();
         STENO.lock(|s| s.borrow_mut().link.next_frame(now, tx));
-        if link.transfer(&tx[..], &mut rx[..]).await.is_err() {
-            return;
-        }
+        let Ok(stale) = link.transfer(&tx[..], &mut rx[..]).await else {
+            return false;
+        };
         // The clock again: the vendor task may have run during the transfer and taken a request with a later
         // reading (an update step, keymux's heartbeat); judged by the earlier one its wait would be negative
         let now = super::super::now_ms();
@@ -759,5 +787,6 @@ mod task {
                 keys.dropped += 1;
             }
         });
+        stale
     }
 }

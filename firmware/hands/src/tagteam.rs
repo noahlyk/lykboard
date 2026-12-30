@@ -192,6 +192,9 @@ pub struct TagTeam {
     pub reports_dropped: u32,
     /// The dictionary overlay request relayed to the brain and not answered yet: command, id, since
     dict: Option<(u8, u8, u32)>,
+    /// Requests relayed to the brain and answered: how many, those that took `detail::turn::SLOW_MS` or more, the
+    /// longest (ms)
+    pub relays: (u32, u32, u32),
     /// The stored settings' fingerprint (0x8D), kept current by the app (at boot and after every save)
     pub settings: steno_protocol::dict::Fingerprint,
     /// A shutdown waits for the brain's flash work in flight: no new work is taken ([`TagTeam::set_closing`])
@@ -258,6 +261,7 @@ impl TagTeam {
             commands_dropped: 0,
             reports_dropped: 0,
             dict: None,
+            relays: (0, 0, 0),
             settings: steno_protocol::dict::Fingerprint {
                 crc: 0,
                 image_seq: 0,
@@ -1002,12 +1006,29 @@ impl TagTeam {
             } => self.echo(link.answered_stroke(), 0, text, more, true, now_ms),
             Event::DictReply { report } => {
                 // The answer to the request in flight (a late one, after a timeout, is dropped)
-                if self
+                if let Some((_, _, since)) = self
                     .dict
                     .take_if(|(c, id, _)| report[0] == *c && report[3] == *id)
-                    .is_some()
                 {
-                    self.push(*report);
+                    let took = now_ms.wrapping_sub(since);
+                    self.relays.0 = self.relays.0.saturating_add(1);
+                    if took >= steno_protocol::dict::detail::turn::SLOW_MS {
+                        self.relays.1 = self.relays.1.saturating_add(1);
+                    }
+                    self.relays.2 = self.relays.2.max(took);
+                    let mut report = *report;
+                    // The link's turn page: the brain's half came, the F723's goes in beside it
+                    if let Some(mut page) = steno_protocol::dict::Detail::read(&report)
+                        .filter(|d| d.page == steno_protocol::dict::detail::turn::PAGE)
+                    {
+                        use steno_protocol::dict::detail::turn as at;
+                        link.turns.write(link.handshake(), &mut page);
+                        page.set(at::F_RELAYS, u64::from(self.relays.0));
+                        page.set(at::F_RELAY_SLOW, u64::from(self.relays.1));
+                        page.set(at::F_RELAY_MAX_MS, u64::from(self.relays.2));
+                        page.write_from(at::F723_FROM, &mut report);
+                    }
+                    self.push(report);
                 }
             }
             Event::Offload {

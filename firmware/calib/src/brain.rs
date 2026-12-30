@@ -392,6 +392,10 @@ fn detail_text(w: &dyn Wire) -> String {
     if let Some(d) = page(detail::offload::PAGE).filter(|d| d.values.iter().any(|&v| v != 0)) {
         let _ = detail::write_offload(&d, &mut out);
     }
+    // The link's turns from both chips (the F723 writes its half into the brain's answer as it relays it)
+    if let Some(d) = page(detail::turn::PAGE).filter(|d| d.values.iter().any(|&v| v != 0)) {
+        let _ = detail::write_turn(&d, &mut out);
+    }
     out
 }
 

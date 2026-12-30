@@ -53,6 +53,7 @@ use steno_brain_core::crash;
 use steno_brain_core::diag::{LinkStats, LinkTimes};
 use steno_brain_core::phases::Holds;
 use steno_brain_core::session::{Identity, Session};
+use steno_brain_core::turn::Line;
 use steno_brain_core::steno::{Brain, SOLVER_AHEAD_US, SOLVER_BUDGET_US, SOLVER_SLICE_US, Solver};
 use steno_protocol::link::FRAME_LEN;
 
@@ -368,8 +369,9 @@ async fn main(_spawner: Spawner) {
         .with_cs(peripherals.GPIO10)
         .with_dma(peripherals.DMA_CH0);
     let mut irq_out = Output::new(peripherals.GPIO9, Level::High, OutputConfig::default());
-    // The F723's line: low from just before it clocks a frame until the frame is done
-    let f723_irq = Input::new(
+    // The F723's line: low while it asks to send a frame (its select still high) and until that frame is done. Read
+    // with the other pads (`link_hw::pads`); the pin is held as an input with its pull-up
+    let _f723_irq = Input::new(
         peripherals.GPIO14,
         InputConfig::default().with_pull(Pull::Up),
     );
@@ -383,6 +385,8 @@ async fn main(_spawner: Spawner) {
     if have_overlay {
         caps |= steno_protocol::link::caps::DICT_OVERLAY;
     }
+    // This loop's line grants the F723's requests (`steno_brain_core::turn`)
+    caps |= steno_protocol::link::caps::READY_LINE;
     let identity = Identity {
         caps,
         slot: store.running_slot(),
@@ -405,19 +409,23 @@ async fn main(_spawner: Spawner) {
     let mut frame = [0u8; FRAME_LEN];
     let mut stats = LinkStats::new();
     let mut times = LinkTimes::new();
+    // The brain's line: low only while the slave is armed, for a frame that wants out or a request of the F723's
+    let mut line = Line::new();
     let mut page_at = 0u32;
     // The PSRAM free at the last look and the least at any look, KB. A look walks every block of the heap (some
     // milliseconds of the loop), so there is one every five minutes, and none while a stroke is owed
     let mut psram_kb = (heap_free.1, heap_free.1);
     let mut heap_at = 0u32;
     loop {
+        let arming = now_ms();
         // Have the next frame ready before the F723 clocks
         session.link.next_frame(now_ms(), &mut frame);
         tx.as_mut_slice()[..FRAME_LEN].copy_from_slice(&frame);
-        // The F723 is in the middle of a transfer (its line is low): arming now would catch the end of it. Let it
-        // finish (a transfer is about 150 us; do not wait for ever on a stuck line).
+        // The F723 is in the middle of a transfer (its select is low): arming now would catch the end of it. Let it
+        // finish (a transfer is about 150 us; do not wait for ever on a stuck line). Its IRQ line alone being low is
+        // no transfer: it asks for one and waits for this slave to be armed
         let mut waited = 0;
-        while f723_irq.is_low() && waited < 40 {
+        while !link_hw::pads().cs && waited < 40 {
             Timer::after(Duration::from_micros(25)).await;
             waited += 1;
         }
@@ -448,33 +456,63 @@ async fn main(_spawner: Spawner) {
                 link_hw::pads()
             );
         }
-        // Only now, with the slave armed, tell the F723 that a frame waits (an IRQ before this would have it clock
-        // into a slave that is not listening)
-        let asking = session.link.wants_irq();
+        line.armed();
+        session.held_up(
+            now_ms().wrapping_sub(arming),
+            Holds::ARM,
+            &identity,
+            now_ms(),
+        );
+        // Only now, with the slave armed, tell the F723 that a frame waits, or that the frame it asks to send may
+        // come (a line pulled before this would have it clock into a slave that is not listening)
+        let pads = link_hw::pads();
+        let asking = line.look(
+            now_us(),
+            session.link.wants_irq(),
+            !pads.host_irq,
+            !pads.cs,
+        );
         times.armed(now_us(), asking);
         if asking {
             irq_out.set_low();
         } else {
             irq_out.set_high();
         }
-        // The F723 has begun to clock this frame: the line is let go, and not pulled again for this frame
-        let mut clocking = false;
         // The master decides when: poll the DMA without blocking the executor, and use the time: the next piece of
         // a commit's CRC pass, a silent F723 ending an update, the restart once a committed update's ack is out
         while !transfer.is_done() {
             Timer::after(Duration::from_micros(50)).await;
-            // The F723 is clocking (its line is low for the length of a transfer): the brain's line has done its
-            // work. Let go now: still low when the transfer ends, it had the F723 clock again at once, into a slave
-            // that is not armed yet (the brain sees the end up to 50 us late, then reads the frame and makes the next)
-            if !clocking && f723_irq.is_low() {
-                clocking = true;
+            // The line follows the pads (`steno_brain_core::turn`): let go when the F723's select falls (still low
+            // when the transfer ends, it had the F723 clock again at once, into a slave that is not armed yet),
+            // pulled for a frame that wants out and for a request of the F723's
+            let pads = link_hw::pads();
+            stats.sample(pads);
+            let was_low = line.low();
+            let low = line.look(
+                now_us(),
+                session.link.wants_irq(),
+                !pads.host_irq,
+                !pads.cs,
+            );
+            if low {
+                if !was_low {
+                    times.asked(now_us());
+                }
+                irq_out.set_low();
+            } else {
                 irq_out.set_high();
             }
-            stats.sample(link_hw::pads());
-            beat(&mut stats, irq_out.is_set_low());
+            // What keeps the loop from looking for a while and can wait (a log line, the status page, a sector of
+            // the overlay erased) is done only while the line is high and the F723 is not clocking: nobody waits
+            // for this slave then
+            let quiet = !low && !line.clocking();
             let now = now_ms();
+            if quiet && beat(&mut stats, false) {
+                session.held_up(now_ms().wrapping_sub(now), Holds::LOG, &identity, now_ms());
+            }
             // The link's and the memory's page of the status, once a second
-            if now.wrapping_sub(page_at) >= 1000 {
+            let now = now_ms();
+            if quiet && now.wrapping_sub(page_at) >= 1000 {
                 page_at = now;
                 use steno_protocol::dict::detail::link as at;
                 let mut page = times.page(&stats, session.link.resent);
@@ -497,14 +535,22 @@ async fn main(_spawner: Spawner) {
                 page.set(at::PSRAM_FREE_KB, psram_kb.0 as u64);
                 page.set(at::PSRAM_LEAST_KB, psram_kb.1 as u64);
                 brain.link_page = page.values;
+                brain.turn_page = line.page(session.holds(), times.unarmed()).values;
+                session.held_up(now_ms().wrapping_sub(now), Holds::PAGE, &identity, now_ms());
             }
+            let now = now_ms();
             let verifying = session.updater.verifying();
             session.service(&mut store.data, &identity, now);
             // A stroke the solver needs long for: one slice of it now that a frame (with its ack and the busy flag)
-            // is armed, then back to the link; the F723 has the ack while the brain reads, and waits patiently
+            // is armed, then back to the link; the F723 has the ack while the brain reads, and waits patiently. A
+            // frame the line asks for goes first (the F723 clocks it within a millisecond), and the line is let go
+            // for the slice: a transfer that comes during it must not end on a low line
             if brain.reading_slow() {
-                session.work(&mut brain, now);
-                session.held_up(now_ms().wrapping_sub(now), Holds::WORK, &identity, now_ms());
+                if line.may_work(now_us()) {
+                    irq_out.set_high();
+                    session.work(&mut brain, now);
+                    session.held_up(now_ms().wrapping_sub(now), Holds::WORK, &identity, now_ms());
+                }
             } else if verifying {
                 session.held_up(
                     now_ms().wrapping_sub(now),
@@ -512,7 +558,7 @@ async fn main(_spawner: Spawner) {
                     &identity,
                     now_ms(),
                 );
-            } else if !clocking && session.tidy(&mut brain, &mut store.data, now) {
+            } else if quiet && session.tidy(&mut brain, &mut store.data, now) {
                 // A sector of the overlay's spare bank erased ahead of its next compaction
                 session.held_up(
                     now_ms().wrapping_sub(now),
@@ -524,16 +570,11 @@ async fn main(_spawner: Spawner) {
             if session.reboot_due(now) {
                 esp_hal::system::software_reset();
             }
-            if !clocking && session.link.wants_irq() {
-                if irq_out.is_set_high() {
-                    times.asked(now_us());
-                }
-                irq_out.set_low();
-            }
         }
         let (s, (r, t)) = transfer.wait();
         (spi, rx, tx) = (s, r, t);
         irq_out.set_high();
+        line.done();
         times.done(now_us());
         let mut incoming = [0u8; FRAME_LEN];
         incoming.copy_from_slice(&rx.as_slice()[..FRAME_LEN]);
@@ -556,10 +597,10 @@ async fn main(_spawner: Spawner) {
     }
 }
 
-/// The link's heartbeat line on the UART log, when one is due ([`LinkStats::beat_due`]).
-fn beat(stats: &mut LinkStats, irq_out_low: bool) {
+/// The link's heartbeat line on the UART log, when one is due ([`LinkStats::beat_due`]): true when a line was written.
+fn beat(stats: &mut LinkStats, irq_out_low: bool) -> bool {
     if !stats.beat_due(now_ms()) {
-        return;
+        return false;
     }
     log::info!(
         "link: armed {} done {} framed {} arm-errors {} | samples {} CS-low {} HOST_IRQ-low {} SCK-high {} \
@@ -579,6 +620,7 @@ fn beat(stats: &mut LinkStats, irq_out_low: bool) {
         u8::from(!irq_out_low),
         stats.verdict()
     );
+    true
 }
 
 /// The link's registers, read (and two bits set) without the driver: what esp-hal configured, checked on the chip.

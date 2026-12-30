@@ -157,6 +157,11 @@ impl LinkTimes {
         self.waited_out = self.waited_out.saturating_add(1);
     }
 
+    /// Transfers the F723 began while the slave was not armed (its select was low when the slave was to be armed).
+    pub const fn unarmed(&self) -> u32 {
+        self.waited_out
+    }
+
     /// The link's part of the status page (the memory's values are the glue's own to add).
     pub fn page(&self, stats: &LinkStats, resent: u32) -> steno_protocol::dict::Detail {
         use steno_protocol::dict::detail::link as at;

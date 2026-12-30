@@ -217,6 +217,15 @@ die of the command just sent.
   is 4 ms (`OFFLOAD_SLICE_US`); two of a stroke's questions in a row unanswered in 30 ms end that. Every keymux reading typed is read again by the brain when it is idle, 2 ms a go: a
   mismatch turns the race off until a restart. `lykboard-calib brain status` prints the race's page (questions,
   keymux first, brain first, timeouts, refused, mismatches, round trip).
+- The link's turns (`steno_brain_core::turn`, `link::caps::READY_LINE`): the brain's IRQ line is also its ready line.
+  It is low only while the slave is armed, let go when the F723's select falls, and pulled for a frame that wants out
+  or when the F723 asks (its line low, its select still high); the F723 clocks a frame of its own only then (after
+  50 ms anyway), so none is clocked into a slave that is not armed. A slice of a slow stroke waits (1 ms at most, once
+  a frame) for a frame the line asks for, and the line is let go for the slice; the UART log, the status page and the
+  overlay's background erase run only while the line is high. A frame the F723 did lose (a brain from before, a grant
+  that never came) goes again after 1 ms, doubling up to the old resend time. `lykboard-calib brain status` prints
+  both chips' counts (detail page 6) and what held the loop by its finer causes (a hello, keys, settings, an idle
+  frame, the log, the status page, arming). Host model: `brain-core/tests/turn.rs`. Not run on the board.
 - Slow solver strokes (no keymux to ask): a stroke's first go has 15 ms (`SOLVER_BUDGET_US`; it was keymux's 30).
   One that runs out is taken back untyped and read on in slices of 15 ms (`SOLVER_SLICE_US`) between the link's
   transfers (`Session::work` in the transfer wait), the solver going on where the slice before stopped, up to 4 s in

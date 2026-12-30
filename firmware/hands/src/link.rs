@@ -104,6 +104,64 @@ struct InFlight {
     /// When it last went out: a send the brain answered after, without taking it, is a try used
     sent_ms: u32,
     tries: u8,
+    /// When it first went out (for the time to its ack)
+    first_ms: u32,
+    /// Sends in a row that got nothing back (no frame, a broken one): the brain's slave was not armed, the frame
+    /// is lost and goes again at once ([`link::LOST_RESEND_MS`], doubling). 0: the last send was answered
+    lost: u8,
+}
+
+/// The link's turns as the F723 sees them, for the status (`steno_protocol::dict::detail::turn`). Saturating.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Turns {
+    /// Frames of its own the F723 asked the brain's line for, the wait for the grant (sum and longest,
+    /// microseconds), and those clocked without one
+    pub requests: u32,
+    pub grant_us: u64,
+    pub grant_max_us: u32,
+    pub ungranted: u32,
+    /// Frames clocked into a slave that was not armed and sent again at once; frames sent again after the resend
+    /// time
+    pub lost: u32,
+    pub resent_slow: u32,
+    /// Frames acknowledged, those that took `detail::turn::SLOW_MS` or more, the longest (ms)
+    pub acked: u32,
+    pub ack_slow: u32,
+    pub ack_max_ms: u32,
+}
+
+impl Turns {
+    pub const fn new() -> Self {
+        Self {
+            requests: 0,
+            grant_us: 0,
+            grant_max_us: 0,
+            ungranted: 0,
+            lost: 0,
+            resent_slow: 0,
+            acked: 0,
+            ack_slow: 0,
+            ack_max_ms: 0,
+        }
+    }
+
+    /// The F723's half of the turn page.
+    pub fn write(&self, handshake: bool, d: &mut steno_protocol::dict::Detail) {
+        use steno_protocol::dict::detail::turn as at;
+        d.set(at::F_HANDSHAKE, u64::from(handshake));
+        d.set(at::F_REQUESTS, u64::from(self.requests));
+        d.set(
+            at::F_GRANT_US,
+            self.grant_us / u64::from(self.requests.max(1)),
+        );
+        d.set(at::F_GRANT_MAX_US, u64::from(self.grant_max_us));
+        d.set(at::F_UNGRANTED, u64::from(self.ungranted));
+        d.set(at::F_LOST, u64::from(self.lost));
+        d.set(at::F_RESENT_SLOW, u64::from(self.resent_slow));
+        d.set(at::F_ACKED, u64::from(self.acked));
+        d.set(at::F_ACK_SLOW, u64::from(self.ack_slow));
+        d.set(at::F_ACK_MAX_MS, u64::from(self.ack_max_ms));
+    }
 }
 
 /// What a received frame meant.
@@ -208,6 +266,12 @@ pub struct HandsLink {
     hold: bool,
     /// The frame number the update step last queued went out with ([`HandsLink::step_seq`]), once it has
     step_seq: Option<u16>,
+    /// The brain's line grants (`link::caps::READY_LINE` in its hello reply)
+    ready_line: bool,
+    /// The frame clocked last carried the one in flight (not a heartbeat beside it)
+    carried: bool,
+    /// The link's turns, for the status
+    pub turns: Turns,
 }
 
 /// Sent strokes remembered for [`HandsLink::answered_stroke`] (the brain holds a few behind one keymux reads).
@@ -356,7 +420,41 @@ impl HandsLink {
             lost_at: None,
             hold: false,
             step_seq: None,
+            ready_line: false,
+            carried: false,
+            turns: Turns::new(),
         }
+    }
+
+    /// Whether the F723 clocks a frame of its own only on the brain's grant: the brain is up and its line grants
+    /// (`link::caps::READY_LINE`). The glue then pulls its own line, waits for the brain's (at most
+    /// [`link::GRANT_MS`]) and reports the wait ([`Self::granted`]); a transfer the brain's line asked for needs
+    /// none (the line is low only while the slave is armed).
+    pub const fn handshake(&self) -> bool {
+        self.up && self.ready_line
+    }
+
+    /// The glue asked the brain's line for a transfer and waited `us`; `ok`: the line granted it (else the wait ran
+    /// out and the frame is clocked anyway).
+    pub fn granted(&mut self, ok: bool, us: u32) {
+        self.turns.requests = self.turns.requests.saturating_add(1);
+        self.turns.grant_us += u64::from(us);
+        self.turns.grant_max_us = self.turns.grant_max_us.max(us);
+        if !ok {
+            self.turns.ungranted = self.turns.ungranted.saturating_add(1);
+        }
+    }
+
+    /// When the frame in flight goes again: at once after a send that got nothing back (the slave was not armed),
+    /// twice as long each time, never later than the ordinary resend.
+    fn resend_after(&self, f: &InFlight) -> u32 {
+        if f.lost == 0 {
+            return self.resend_ms();
+        }
+        link::LOST_RESEND_MS
+            .checked_shl(u32::from(f.lost - 1))
+            .unwrap_or(u32::MAX)
+            .min(self.resend_ms())
     }
 
     /// Keep strokes queued instead of sending them (or stop): the typer has more to type than one more answer may
@@ -614,6 +712,7 @@ impl HandsLink {
             self.lost_at = Some(self.last_sent_ms);
         }
         self.up = false;
+        self.ready_line = false;
         self.brain_busy = false;
         self.last_uptime = None;
         self.hello_sent_ms = None;
@@ -731,7 +830,7 @@ impl HandsLink {
             && (self.extras_len > 0 || (self.queue_len > 0 && !self.front_held())))
             || self
                 .in_flight
-                .is_some_and(|f| now_ms.wrapping_sub(f.sent_ms) >= self.resend_ms())
+                .is_some_and(|f| now_ms.wrapping_sub(f.sent_ms) >= self.resend_after(&f))
             || now_ms.wrapping_sub(self.last_sent_ms) >= HEARTBEAT_MS
     }
 
@@ -758,7 +857,9 @@ impl HandsLink {
             seq = self.seq.next();
             self.hello_sent_ms = Some(now_ms);
         } else if let Some(mut f) = self.in_flight {
-            if now_ms.wrapping_sub(f.sent_ms) >= self.resend_ms() {
+            // A frame that was lost goes with any transfer there is (the brain's line asked for this one: its slave
+            // is armed), else when its time has come
+            if f.lost > 0 || now_ms.wrapping_sub(f.sent_ms) >= self.resend_after(&f) {
                 // Out of tries while the brain answers other frames: it does not take this one (a session out of
                 // step), start again. A brain that answers nothing at all is not lost for want of an ack: it stalled
                 // (a slow solver reading, flash work) and the silence rule (`LOST_MS`) decides; losing it sooner
@@ -778,6 +879,11 @@ impl HandsLink {
                 } else {
                     if answered {
                         f.tries = f.tries.saturating_add(1).min(self.tries());
+                    }
+                    if f.lost > 0 {
+                        self.turns.lost = self.turns.lost.saturating_add(1);
+                    } else {
+                        self.turns.resent_slow = self.turns.resent_slow.saturating_add(1);
                     }
                     f.sent_ms = now_ms;
                     self.in_flight = Some(f);
@@ -812,6 +918,8 @@ impl HandsLink {
                     seq,
                     sent_ms: now_ms,
                     tries: 1,
+                    first_ms: now_ms,
+                    lost: 0,
                 });
                 what = Some(w);
             } else {
@@ -864,6 +972,7 @@ impl HandsLink {
             }
         };
         self.last_sent_ms = now_ms;
+        self.carried = what.is_some();
         // Every message here fits a frame
         let _ = message.encode(header, frame);
     }
@@ -872,17 +981,30 @@ impl HandsLink {
     pub fn on_frame<'a>(&mut self, now_ms: u32, frame: &'a [u8; FRAME_LEN]) -> Event<'a> {
         let (header, message) = match link::decode(frame) {
             Ok(x) => x,
-            Err(link::Error::NoFrame) => {
-                self.no_frames = self.no_frames.saturating_add(1);
-                self.no_frame_head.copy_from_slice(&frame[..4]);
-                return Event::None;
-            }
-            Err(_) => {
-                self.errors += 1;
+            Err(e) => {
+                if e == link::Error::NoFrame {
+                    self.no_frames = self.no_frames.saturating_add(1);
+                    self.no_frame_head.copy_from_slice(&frame[..4]);
+                } else {
+                    self.errors += 1;
+                }
+                // Nothing whole came back with the frame in flight: the brain's slave was not armed (or the wires
+                // lost it), so the brain has not got it either. It goes again at once, not after the resend time; a
+                // brain that did get it drops the second (the same `seq`)
+                if self.carried
+                    && let Some(f) = self.in_flight.as_mut()
+                {
+                    f.lost = f.lost.saturating_add(1);
+                }
                 return Event::None;
             }
         };
         self.last_heard_ms = Some(now_ms);
+        if self.carried
+            && let Some(f) = self.in_flight.as_mut()
+        {
+            f.lost = 0;
+        }
         let busy = header.flags & link::flags::BUSY != 0;
         // The brain is done reading a slow stroke: the sends it could not hear meanwhile do not count against it
         if self.brain_busy
@@ -901,6 +1023,23 @@ impl HandsLink {
             }
             self.last_uptime = Some(uptime_ms);
         }
+        // The ack first, whatever the frame is: the brain makes a frame again until it is acknowledged, and the one
+        // made again carries the ack of what the F723 sent meanwhile. Dropped with the frame it came on (already
+        // taken, below), that ack was lost for good: the brain had sent it and asked for nothing more, and the
+        // F723's frame went again only after its resend time (30 ms, 100 ms while the brain is busy).
+        // Exactly its own number: frames go one at a time, so nothing else can be acknowledged, and a stale ack
+        // must never match a frame sent much later
+        if let Some(f) = self.in_flight
+            && header.ack == f.seq
+        {
+            self.in_flight = None;
+            let took = now_ms.wrapping_sub(f.first_ms);
+            self.turns.acked = self.turns.acked.saturating_add(1);
+            self.turns.ack_max_ms = self.turns.ack_max_ms.max(took);
+            if took >= steno_protocol::dict::detail::turn::SLOW_MS {
+                self.turns.ack_slow = self.turns.ack_slow.saturating_add(1);
+            }
+        }
         let needs_ack = !matches!(message, Message::Idle | Message::Heartbeat { .. });
         // Before the brain is up only its hello reply counts: anything else is neither taken nor acknowledged (an
         // ack would tell the brain it arrived)
@@ -914,13 +1053,6 @@ impl HandsLink {
                 return Event::None;
             }
             self.heard_seq = Some(header.seq);
-        }
-        // Exactly its own number: frames go one at a time, so nothing else can be acknowledged, and a stale ack
-        // must never match a frame sent much later
-        if let Some(f) = self.in_flight
-            && header.ack == f.seq
-        {
-            self.in_flight = None;
         }
         if let Message::Output { stroke_seq, .. } | Message::Command { stroke_seq, .. } = message {
             self.answered = self
@@ -941,6 +1073,7 @@ impl HandsLink {
                 fw,
             } => {
                 self.up = true;
+                self.ready_line = caps & link::caps::READY_LINE != 0;
                 self.resumed = true;
                 self.lost_at = None;
                 Event::Up {

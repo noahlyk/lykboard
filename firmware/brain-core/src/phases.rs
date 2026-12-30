@@ -209,11 +209,16 @@ pub struct Grouping {
 /// The longest the glue's loop was held up, by what held it (`detail::engine::CAUSES`), in ms: `Session`'s.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Holds {
+    /// By the engine page's five causes; the fifth ("anything else") is the longest of the finer ones too
     pub longest_ms: [u32; 5],
+    /// By the finer causes of that fifth ([`Self::HELLO`] to [`Self::ARM`], `detail::turn`)
+    pub fine_ms: [u32; 7],
     /// Hold-ups of `detail::engine::HOLD_LIMIT_MS` and more
     pub over: u32,
-    /// Which was the longest of all
+    /// Which was the longest of all: of the five, of all twelve (`detail::turn::CAUSES`), and the uptime then, s
     pub cause: u8,
+    pub fine_cause: u8,
+    pub at_s: u16,
 }
 
 impl Holds {
@@ -222,14 +227,33 @@ impl Holds {
     pub const OVERLAY: u8 = 2;
     pub const UPDATE: u8 = 3;
     pub const OTHER: u8 = 4;
+    /// The finer causes of "anything else": the F723's hello (the session starts again), keys typed by hand, a new
+    /// context or keymux's settings (reset, host caps, options), a frame with nothing in it, a line of the UART log,
+    /// the status page and the heap's look, arming the slave (the F723 waited out)
+    pub const HELLO: u8 = 5;
+    pub const KEYS: u8 = 6;
+    pub const SETUP: u8 = 7;
+    pub const IDLE: u8 = 8;
+    pub const LOG: u8 = 9;
+    pub const PAGE: u8 = 10;
+    pub const ARM: u8 = 11;
 
-    /// The loop was held up for `ms` by `cause`.
-    pub fn record(&mut self, cause: u8, ms: u32) {
-        let at = usize::from(cause).min(self.longest_ms.len() - 1);
+    /// The loop was held up for `ms` by `cause`, `now_ms` after the brain started.
+    pub fn record(&mut self, cause: u8, ms: u32, now_ms: u32) {
+        let fine = cause.min(Self::ARM);
+        let at = usize::from(fine.min(Self::OTHER));
         if ms > self.longest_ms.iter().copied().max().unwrap_or(0) {
             self.cause = at as u8;
+            self.fine_cause = fine;
+            self.at_s = u16::try_from(now_ms / 1000).unwrap_or(u16::MAX);
         }
         self.longest_ms[at] = self.longest_ms[at].max(ms);
+        if let Some(held) = self
+            .fine_ms
+            .get_mut(usize::from(fine.wrapping_sub(Self::HELLO)))
+        {
+            *held = (*held).max(ms);
+        }
         if ms >= steno_protocol::dict::detail::engine::HOLD_LIMIT_MS {
             self.over += 1;
         }
@@ -357,9 +381,9 @@ mod tests {
             max_us: 40_000,
         };
         let mut holds = Holds::default();
-        holds.record(Holds::STROKE, 31);
-        holds.record(Holds::WORK, 81);
-        holds.record(Holds::OVERLAY, 49);
+        holds.record(Holds::STROKE, 31, 0);
+        holds.record(Holds::WORK, 81, 0);
+        holds.record(Holds::OVERLAY, 49, 0);
         let d = e.page(&grouping, &holds);
         assert_eq!(steno_protocol::dict::Detail::read(&d.encode(3)), Some(d));
         assert_eq!((d.get(at::GOES_10), d.get(at::GO)), (1, 555));

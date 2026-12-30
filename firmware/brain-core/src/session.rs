@@ -95,7 +95,10 @@ const fn cause_of(message: &In<'_>, owed: bool) -> u8 {
         | In::PartCommit { .. }
         | In::PartAbort { .. } => Holds::UPDATE,
         _ if owed => Holds::WORK,
-        _ => Holds::OTHER,
+        In::Hello { .. } => Holds::HELLO,
+        In::Keys { .. } => Holds::KEYS,
+        In::ResetContext | In::Host { .. } | In::Options { .. } => Holds::SETUP,
+        In::None | In::OffloadAnswer { .. } => Holds::IDLE,
     }
 }
 
@@ -153,7 +156,7 @@ impl Session {
     /// The glue's loop could not serve the link for `ms` because of `cause` ([`Holds::STROKE`] ...: a go at a
     /// stroke, a flash erase): kept when it is the longest yet, and reported at once from [`HELD_UP_REPORT_MS`].
     pub fn held_up(&mut self, ms: u32, cause: u8, id: &Identity<'_>, now: u32) {
-        self.holds.record(cause, ms);
+        self.holds.record(cause, ms, now);
         if ms > self.longest_ms {
             self.longest_ms = ms;
             if ms >= HELD_UP_REPORT_MS {
@@ -393,5 +396,33 @@ impl Session {
             self.status(id, now);
         }
         self.link.set_busy(brain.busy());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Holds, In, cause_of};
+
+    #[test]
+    fn every_frame_has_a_cause_of_its_own_for_a_hold_up() {
+        let hello = In::Hello { caps: 0, fw: &[] };
+        let keys = In::Keys { text: b"a" };
+        let stroke = In::Stroke {
+            seq: 1,
+            bits: 2,
+            repeat: 0,
+            time_ms: 3,
+        };
+        // What the engine page called "anything else", told apart
+        assert_eq!(cause_of(&hello, false), Holds::HELLO);
+        assert_eq!(cause_of(&keys, false), Holds::KEYS);
+        assert_eq!(cause_of(&In::ResetContext, false), Holds::SETUP);
+        assert_eq!(cause_of(&In::Host { caps: 0 }, false), Holds::SETUP);
+        assert_eq!(cause_of(&In::None, false), Holds::IDLE);
+        // A go at a stroke that was owed came first: that is the work
+        assert_eq!(cause_of(&hello, true), Holds::WORK);
+        assert_eq!(cause_of(&In::None, true), Holds::WORK);
+        assert_eq!(cause_of(&stroke, true), Holds::STROKE);
+        assert_eq!(cause_of(&stroke, false), Holds::STROKE);
     }
 }

@@ -837,6 +837,8 @@ pub struct Brain<'a> {
     /// together (`steno_protocol::dict::detail::link`): both the glue's, for the status
     pub longest_loop_ms: u32,
     pub link_page: [u16; steno_protocol::dict::Detail::VALUES],
+    /// The brain's half of the link's turn page (`crate::turn::Line::page`), as the glue last put it together
+    pub turn_page: [u16; steno_protocol::dict::Detail::VALUES],
     /// Why the brain last started and its last panic (`crate::crash::page`): the glue's, for the status
     pub start_page: [u16; steno_protocol::dict::Detail::VALUES],
     /// A cache line's fetch from flash and from where the trie is read, in 10 ns, and the trie's place and the
@@ -893,12 +895,16 @@ impl<'a> Brain<'a> {
             engine_times: EngineTimes::new(),
             holds: Holds {
                 longest_ms: [0; 5],
+                fine_ms: [0; 7],
                 over: 0,
                 cause: 0,
+                fine_cause: 0,
+                at_s: 0,
             },
             io: None,
             longest_loop_ms: 0,
             link_page: [0; steno_protocol::dict::Detail::VALUES],
+            turn_page: [0; steno_protocol::dict::Detail::VALUES],
             start_page: [0; steno_protocol::dict::Detail::VALUES],
             probe: (0, 0, 0),
             keymux: false,
@@ -952,6 +958,8 @@ impl<'a> Brain<'a> {
                     detail.values = self.link_page;
                 } else if page == steno_protocol::dict::detail::start::PAGE {
                     detail.values = self.start_page;
+                } else if page == steno_protocol::dict::detail::turn::PAGE {
+                    detail.values = self.turn_page;
                 }
                 return detail.encode(report[1]);
             }

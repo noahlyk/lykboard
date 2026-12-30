@@ -14,6 +14,7 @@
 //! - [`overlay`]: the dictionary overlay: live edits over the packed dictionary (`docs/board-sync.md`).
 //! - [`session`]: what the brain does with each frame that comes in (the loop of `brain/src/main.rs`).
 //! - [`timing`]: how long solver strokes take on the chip, as percentiles for the status.
+//! - [`turn`]: whose turn it is on the link: the brain's IRQ line as its ready line.
 //! - [`phases`]: where a solver stroke's time goes (the solver, the engine around it, waits), a page of the status.
 
 #![no_std]
@@ -43,6 +44,7 @@ pub mod session;
 pub mod steno;
 pub mod store;
 pub mod timing;
+pub mod turn;
 pub mod update;
 
 /// Capabilities the brain reports, from what it has loaded.

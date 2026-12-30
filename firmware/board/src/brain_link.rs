@@ -109,14 +109,26 @@ impl<'d> BrainLink<'d> {
 
     /// One frame each way: `IRQ out` low, CS low, both buffers clocked at once, CS high, `IRQ out` high. (Runs on
     /// the one thread-mode executor, so the future need not be `Send`.)
+    ///
+    /// `Ok(true)`: the brain's line was still low when the last bit was clocked. The brain lets go of it when it sees
+    /// the select fall, so that is an old request (it was away from its link: a slice of a stroke, a flash write) and
+    /// not a new one: its slave is not armed again until the line has been high.
     #[allow(clippy::future_not_send)]
-    pub async fn transfer(&mut self, tx: &[u8], rx: &mut [u8]) -> Result<(), spi::Error> {
+    pub async fn transfer(&mut self, tx: &[u8], rx: &mut [u8]) -> Result<bool, spi::Error> {
         self.irq_out.set_low();
         self.cs.set_low();
         let r = self.spi.transfer(rx, tx).await;
+        let stale = self.irq_in.is_low();
         self.cs.set_high();
         self.irq_out.set_high();
-        r
+        r.map(|()| stale)
+    }
+
+    /// Ask the brain for a transfer (`steno_protocol::link::caps::READY_LINE`): `IRQ out` low with CS still high.
+    /// The brain pulls its line once its slave is armed ([`Self::wait_irq`]); [`Self::transfer`] follows and lets
+    /// the line go at its end, also when the grant never came.
+    pub fn request(&mut self) {
+        self.irq_out.set_low();
     }
 
     /// Whether the brain asks for a transfer now (its IRQ line low).
