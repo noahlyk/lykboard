@@ -527,15 +527,18 @@ function renderSettings() {
   const rowsS = [];
   if (infoNow) rowsS.push(['calibration page', K.page_error_text[infoNow.page_error] || 'unknown']);
   if (profile) rowsS.push(['active profile', (K.slot_names[profile.info.active] || profile.info.active) + ', boot profile ' + (K.slot_names[profile.info.boot] || profile.info.boot)]);
-  // analog WASD is per profile: the active one's (Fn+G steps off -> analog -> Rocket League in RAM, `profile save` keeps it)
+  // analog WASD: only the gaming profile's runs, while gaming is active (Fn+G steps it off -> analog -> Rocket League
+  // from any profile, in RAM; `profile save gaming` keeps it); in typing, steno and raw W A S D type
   const rocketMap = K.wasd_map.presets.find((p) => p.name === 'rocket');
   const analogNow = extras && K.wasd_modes[extras.mode] === 'analog';
-  if (extras) rowsS.push(['analog WASD (' + lib.slotName(extras.slot) + ')', (analogNow && rocketMap && (extras.map & 255) === rocketMap.map
+  const live = extras && extras.active === extras.slot;
+  if (extras) rowsS.push(['analog WASD (' + lib.slotName(extras.slot) + ' profile)', (analogNow && rocketMap && (extras.map & 255) === rocketMap.map
     ? 'ROCKET LEAGUE: A D steer on the stick (they glow purple), W S type; the next Fn+G turns it off'
     : analogNow ? 'ON: the keys on the pad are a gamepad (they glow gold)' : 'off: W A S D type letters') +
+    (analogNow && !live ? '; in ' + lib.slotName(extras.active) + ' W A S D type (it runs in the gaming profile only; hold Fn to see it)' : '') +
     ', map ' + lib.wasdMapText(extras.map || 0) +
     (analogNow && extras.stick !== null && extras.stick !== undefined ? ', stick SOCD ' + K.stick_socd[extras.stick] : '') +
-    '; Fn+G steps off, analog, Rocket League, profile save keeps it; tap-hold ' + extras.tap_hold + ' ms']);
+    '; Fn+G steps off, analog, Rocket League from any profile, profile save gaming keeps it; tap-hold ' + extras.tap_hold + ' ms']);
   if (ploverNow !== undefined) rowsS.push(['Plover HID', ploverNow ? ploverNow.mode : 'not in this firmware']);
   if (ploverNow) rowsS.push(['crack assist (steno)', lib.crackText(ploverNow.crack)]);
   if (layerNow) rowsS.push(['layers on', String(layerNow.on.toString(2).padStart(K.num_layers, '0'))]);

@@ -877,19 +877,19 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
       info: async () => { st.calls.push('info'); return { page_error: 0 }; },
       profile: async () => { st.calls.push('profile'); return { info: { active: st.slot }, keys: [] }; },
       plover: async () => { st.calls.push('plover'); return null; },
-      extras: async () => { st.calls.push('extras'); return { mode: 0, wasd: [0, 0, 0, 0], tap_hold: 150 }; },
+      extras: async (s) => { st.calls.push('extras' + s); return { mode: 0, wasd: [0, 0, 0, 0], tap_hold: 150 }; },
     };
     return { st, board, io: { now: () => st.clock, sleep: async (ms) => { st.clock += ms + 50; } } };
   };
   await test('live: layers, status, calibration and slow reads follow the board without any button, and repeat', async () => {
     const f = fakeLive();
-    const got = { status: [], layers: [], keymaps: 0, info: 0, profile: 0, plover: 0, extras: 0, err: null };
+    const got = { status: [], layers: [], keymaps: 0, info: 0, profile: 0, plover: 0, extras: 0, extrasSeen: [], err: null };
     let p;
     const on = {
       status: (s) => { got.status.push(s); if (got.status.length === 3) { f.st.on = 3; f.st.keyDown = true; } if (got.status.length === 5) f.st.calibrated = true;
         if (got.status.length === 7) f.st.slot = 2; if (got.status.length >= 400) p.stop(); },
       learn: () => {}, layers: (l) => got.layers.push(l), keymaps: () => { got.keymaps++; }, info: () => { got.info++; }, profile: () => { got.profile++; },
-      plover: () => { got.plover++; }, extras: () => { got.extras++; }, error: (e) => { got.err = e; },
+      plover: () => { got.plover++; }, extras: (e) => { got.extras++; got.extrasSeen.push(e); }, error: (e) => { got.err = e; },
     };
     p = new lib.Poller(f.board, f.io, on);
     await p.run();
@@ -899,6 +899,9 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.ok(got.status.some((s) => s[0].flags & K.flag.PRESSED));
     assert.ok(got.status.some((s) => !(s[0].flags & K.flag.CALIBRATED)) && got.status[got.status.length - 1][5].flags & K.flag.CALIBRATED, 'calibration shows without reconnecting');
     assert.ok(got.layers.some((l) => l.slot === 2), 'a profile switch shows');
+    // only the gaming profile's WASD runs: the page reads slot 0's, whatever is active, and says which is active
+    assert.ok(f.st.calls.includes('extras0') && !f.st.calls.some((c) => /^extras[1-9]/.test(c)), 'the gaming slot\'s WASD');
+    assert.ok(got.extrasSeen.some((e) => e.slot === 0 && e.active === 2), JSON.stringify(got.extrasSeen));
     assert.ok(f.st.calls.includes('keymap5') && f.st.calls.filter((c) => c === 'keymap1').length >= 2, 'keymaps are read again');
     assert.ok(got.info >= 2 && got.profile >= 2 && got.plover >= 1 && got.extras >= 1, JSON.stringify(got.info + ',' + got.profile + ',' + got.plover + ',' + got.extras));
     // the legend the page would draw, holding Fn

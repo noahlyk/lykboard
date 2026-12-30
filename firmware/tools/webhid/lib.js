@@ -922,7 +922,7 @@ function makeLib(K) {
   // ---- everything live: one loop that keeps the page's numbers current while the board is connected.
   // board: Board; io: { sleep(ms), now() }; on: callbacks { status(keys), learn({keys,median}|null),
   // layers({slot,on,priority}), keymaps(slot, maps),
-  // info(i), profile(p), plover(p), extras(e), error(e) }. Each sweep reads every key's status, the active slot and its
+  // info(i), profile(p), plover(p), extras(e: the gaming slot's, with the active slot), error(e) }. Each sweep reads every key's status, the active slot and its
   // layers; the slower things are read when their period is up (the first time at once). Stops at the first error
   // (it is reported to on.error: the board is gone or stopped answering) or when stop() is called.
   const POLL = { layers_ms: 20, learn_ms: 500, info_ms: 2000, profile_ms: 2000, plover_ms: 3000, extras_ms: 3000, keymap_ms: 6000 };
@@ -978,7 +978,8 @@ function makeLib(K) {
       if (this.isDue('info')) { on.info(await b.info()); this.done('info'); }
       else if (this.isDue('profile')) { on.profile(await b.profile(between)); this.done('profile'); }
       else if (this.isDue('plover')) { on.plover(await b.plover()); this.done('plover'); }
-      else if (this.isDue('extras')) { on.extras(Object.assign({ slot }, await b.extras(slot))); this.done('extras'); }
+      // the gaming profile's (slot 0) WASD: the only one that runs, while gaming is active; elsewhere W A S D type
+      else if (this.isDue('extras')) { on.extras(Object.assign({ slot: 0, active: slot }, await b.extras(0))); this.done('extras'); }
     }
     async run() {
       try {
