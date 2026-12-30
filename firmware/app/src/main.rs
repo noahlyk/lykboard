@@ -123,7 +123,6 @@ use steno_common::protocol_knob as knobp;
 use steno_common::protocol_led as ledp;
 use steno_common::recovery::Detector;
 use steno_common::rest::{Kept, Probe, Rest};
-use steno_common::rocket::RocketChord;
 use steno_common::sampler::{Newest, Plan, Reader};
 use steno_common::scan::{Grid, keys_from_grid, step_keys_of};
 use steno_common::service::{Handled, ProfileService};
@@ -1171,8 +1170,6 @@ struct Pass {
     /// The keys the front end has filtered in the scan under way (`Scanner::scan_stepped`)
     stepped: Stepped,
     fn_light: FnLight,
-    /// Fn + ROBGT: Rocket League mode (`steno_common::rocket`).
-    rocket: RocketChord,
 }
 
 /// The cycle counter at a pass's wake, at its start and at the end of its ADC scan (`diag`).
@@ -1219,7 +1216,6 @@ async fn scan_task(
         rest: Rest::new(),
         stepped: Stepped::new(),
         fn_light: FnLight::new(),
-        rocket: RocketChord::new(),
     };
     // Not a `Ticker`: behind schedule it would run scan after scan without yielding to USB (`health`)
     #[cfg(not(feature = "wireless"))]
@@ -1470,7 +1466,6 @@ async fn scan_task(
                 leds::alert(Alert::Error);
                 release_all();
                 p.fn_light.reset();
-                p.rocket.reset();
                 leds::set_rescue(false);
                 p.held = Reports::default();
                 p.last = Reports::default();
@@ -1571,7 +1566,6 @@ fn full_stages(
     s: &mut Shared,
     rig: &mut Rig,
     fn_light: &mut FnLight,
-    rocket: &mut RocketChord,
     knobs: &mut Knobs,
     held: &Reports,
     was_busy: &mut bool,
@@ -1707,21 +1701,8 @@ fn full_stages(
     );
     // Knob keys let go at the release point, not by rapid trigger: easing off slows the repeat.
     knob::keep_down(&mut down, kb, &profiles.engine);
-    for (d, &r) in down.iter_mut().zip(raw.iter()) {
-        *d &= !r;
-    }
-    // Fn + ROBGT (Rocket League mode): its keys are held back while the chord may still come, then pressed in order
-    if calibrating || boot {
-        rocket.reset();
-    } else {
-        let fn_on = kb.fn_held();
-        let flush = rocket.scan(&physical, &mut down, |i| kb.is_pressed(i), fn_on, ms);
-        for &k in flush.keys() {
-            edges = true;
-            kb.press_in(map, usize::from(k));
-        }
-    }
     for (i, &d) in down.iter().enumerate() {
+        let d = d && !raw[i];
         if d != kb.is_pressed(i) {
             edges = true;
             if d {
@@ -1787,18 +1768,11 @@ fn full_stages(
     }
     leds::knob_held(knob.led_held);
     leds::knob_meter(knob.meter);
-    // Fn + G: analog WASD on or off, once, at key-down. The engine applies it at the start of the next scan.
+    // Fn + G: the next WASD mode (digital, analog, Rocket League, digital ...), once, at key-down. The engine applies
+    // it at the start of the next scan.
     if s.kb.take_toggle() {
         happened = true;
-        s.profiles.engine.toggle_wasd();
-    }
-    // Fn + ROBGT struck: Rocket League mode on (A and D steer, W and S type), RAM only like Fn+G
-    if rocket.take_chord() {
-        happened = true;
-        s.profiles.engine.enter_rocket();
-        // the chord's inner thumb key is also Fn+Enter, the radio's Bluetooth key: this press selects nothing
-        #[cfg(feature = "wireless")]
-        rig.radio_chord_used();
+        s.profiles.engine.cycle_wasd();
     }
     // for the dry escape gesture: the Esc key and the Fn layer
     let gesture_keys = (physical[steno_common::dry::ESC_KEY], s.kb.fn_held());
@@ -1810,7 +1784,6 @@ fn full_stages(
         && knob == knob::KnobOut::default()
         && knobs.idle()
         && s.kb.calm()
-        && rocket.calm()
         && s.profiles.settled()
         && steno::keys_calm();
     #[cfg(feature = "wireless")]
@@ -2036,7 +2009,6 @@ fn scan_pass(
                 s,
                 rig,
                 &mut p.fn_light,
-                &mut p.rocket,
                 &mut p.knobs,
                 &p.held,
                 &mut p.was_busy,

@@ -724,7 +724,7 @@ fn skipping_keys_whose_depth_stood_still_changes_nothing() {
                         e.set_socd(slot, 0, pair).unwrap();
                     }
                     3 => {
-                        e.toggle_wasd();
+                        e.cycle_wasd();
                     }
                     4 => {
                         let allow: [bool; NUM_KEYS] =

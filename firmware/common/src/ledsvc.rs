@@ -183,7 +183,7 @@ pub struct KeyboardState {
     pub caps: bool,
     /// Game mode is on (`ProfileService::game_mode`): the key, the host's game window or its flag.
     pub game: bool,
-    /// Analog WASD is on in the active slot (its `Extras::mode`; Fn+G, `wasd toggle`, `wasd set`).
+    /// Analog WASD is on in the active slot (its `Extras::mode`; Fn+G's cycle, `wasd toggle`, `wasd set`).
     pub wasd: bool,
     /// The active slot's WASD keys that are on the gamepad, as LEDs ([`wasd_pad_mask`]: all four, or A and D in
     /// Rocket League mode).

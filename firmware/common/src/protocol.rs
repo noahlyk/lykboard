@@ -359,7 +359,8 @@ pub enum Request {
         index: u8,
         bind: DepthBind,
     },
-    /// Flip the WASD mode of the active slot (what Fn + G does). Answers with the new mode in `detail`.
+    /// The active slot to the next WASD mode (what Fn + G does: digital, analog, Rocket League, digital ...). Answers
+    /// with the new `extras::WasdState` in `detail` (0 digital, 1 analog, 2 rocket).
     ToggleWasd,
     /// Depth-aware stroke settings of a slot.
     GetStroke {

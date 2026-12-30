@@ -1248,24 +1248,6 @@ fn a_tap_of_fn_enter_is_bluetooth_on_the_release() {
 }
 
 #[test]
-fn an_enter_used_by_the_rocket_chord_selects_nothing() {
-    let mut k = HostKeys::new();
-    actions(&mut k, &snap(true, true, false, NO), 0);
-    k.consume_ble();
-    assert!(
-        actions(&mut k, &snap(true, false, false, NO), 50).is_empty(),
-        "no Bluetooth on the release of a chord's Enter"
-    );
-    // consuming with no Enter down changes nothing: the next tap is Bluetooth
-    k.consume_ble();
-    actions(&mut k, &snap(true, true, false, NO), 100);
-    assert_eq!(
-        actions(&mut k, &snap(true, false, false, NO), 110),
-        [Action::Ble]
-    );
-}
-
-#[test]
 fn enter_and_a_digit_select_the_slot_and_the_tap_does_not_also_fire() {
     let mut k = HostKeys::new();
     actions(&mut k, &snap(true, true, false, NO), 0);

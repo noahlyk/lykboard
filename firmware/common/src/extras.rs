@@ -27,10 +27,10 @@
 //!
 //! **Rocket League mode** is the preset `rocket` in analog mode (`WasdMap::ROCKET`, `Extras::is_rocket`): only A and
 //! D are on the pad (the left stick's X, analog by depth: steering), W and S are `none`, so they keep typing their
-//! letters (the game takes keyboard and controller at once: W/S drive as keys, A/D steer). Fn held + the steno chord
-//! ROBGT turns it on in the active slot (`rocket::RocketChord`, `Engine::enter_rocket`); any Fn+G leaves it for
-//! digital WASD and puts back the map the slot had before (`Engine::toggle_wasd`). RAM only, like Fn+G; a profile save
-//! keeps it.
+//! letters (the game takes keyboard and controller at once: W/S drive as keys, A/D steer). Fn+G steps the active
+//! slot through the three in order, each press at once (`WasdState`, `Engine::cycle_wasd`): digital, analog (the
+//! slot's map), Rocket League, digital ...; leaving Rocket League mode puts back the map the slot had before. RAM only;
+//! a profile save keeps it.
 //!
 //! # Multi-depth binds
 //!
@@ -321,6 +321,58 @@ impl WasdMap {
             };
         }
         Ok(Self::of(t))
+    }
+}
+
+/// What the WASD keys do, in the order Fn+G steps through them.
+///
+/// `Engine::cycle_wasd`, `ToggleWasd`: `Digital` (W A S D are keys), `Analog` (on the gamepad with the slot's map,
+/// `stick` by default), `Rocket` (Rocket League mode: analog with `WasdMap::ROCKET`), then `Digital` again. The
+/// value is the `ToggleWasd` ack's detail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum WasdState {
+    Digital = 0,
+    Analog = 1,
+    Rocket = 2,
+}
+
+impl WasdState {
+    /// What the keys of `e` do.
+    pub fn of(e: &Extras) -> Self {
+        match e.mode {
+            WasdMode::Digital => Self::Digital,
+            WasdMode::Analog if e.map == WasdMap::ROCKET => Self::Rocket,
+            WasdMode::Analog => Self::Analog,
+        }
+    }
+
+    /// The next one Fn+G goes to.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Digital => Self::Analog,
+            Self::Analog => Self::Rocket,
+            Self::Rocket => Self::Digital,
+        }
+    }
+
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Digital),
+            1 => Some(Self::Analog),
+            2 => Some(Self::Rocket),
+            _ => None,
+        }
+    }
+
+    /// `digital`, `analog` or `rocket`, as `show_name`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Digital => "digital",
+            Self::Analog => "analog",
+            Self::Rocket => "rocket",
+        }
     }
 }
 

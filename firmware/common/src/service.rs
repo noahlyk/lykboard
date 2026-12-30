@@ -803,8 +803,9 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
                 Err(e) => refused(cmd::SET_REACH, e),
             },
             Request::ToggleWasd => {
-                let mode = self.engine.toggle_wasd();
-                ack(cmd::TOGGLE_WASD, Status::Ok, u16::from(mode as u8))
+                // the detail: the new `WasdState` (0 digital, 1 analog, 2 Rocket League)
+                let to = self.engine.cycle_wasd();
+                ack(cmd::TOGGLE_WASD, Status::Ok, u16::from(to as u8))
             }
             Request::LoadDefaults { slot } => match self.engine.load_defaults(slot as usize) {
                 Ok(()) => ack(cmd::LOAD_DEFAULTS, Status::Ok, 0),

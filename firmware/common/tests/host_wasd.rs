@@ -29,7 +29,7 @@
 )]
 
 use steno_common::engine::{Engine, HostWasd};
-use steno_common::extras::{D, DEFAULT_WASD_KEYS, S, W, WasdMap, WasdMode, WasdTarget};
+use steno_common::extras::{D, DEFAULT_WASD_KEYS, S, W, WasdMap, WasdMode, WasdState, WasdTarget};
 use steno_common::keymap::Keyboard;
 use steno_common::keytable::NUM_KEYS;
 use steno_common::modes::HEARTBEAT_TIMEOUT_MS;
@@ -142,18 +142,36 @@ fn the_hosts_wasd_holds_only_in_its_slot() {
 }
 
 #[test]
-fn fn_g_ends_the_hosts_wasd_and_flips_from_what_the_keys_did() {
+fn fn_g_ends_the_hosts_wasd_and_steps_from_what_the_keys_did() {
+    // the host's analog (racing) in force, the slot's own digital stick: Fn+G is the step after analog, Rocket League
     let mut s = Sim::new(0);
     s.e.set_host_wasd(Some(racing(0))).unwrap();
     s.scan(&[]);
-    assert_eq!(s.e.toggle_wasd(), WasdMode::Digital, "analog was in force");
+    assert_eq!(s.e.cycle_wasd(), WasdState::Rocket, "analog was in force");
     s.scan(&[]);
     assert_eq!(s.e.host_wasd(), None);
-    assert_eq!(s.e.wasd_mode(), WasdMode::Digital);
+    assert!(
+        s.e.slot(0).unwrap().extras.is_rocket(),
+        "the slot's own now"
+    );
+    // and on round the cycle from there: digital with the slot's own map back (stick), then analog
+    assert_eq!(s.e.cycle_wasd(), WasdState::Digital);
+    assert_eq!(s.e.slot(0).unwrap().extras.map, WasdMap::STICK);
+    assert_eq!(s.e.cycle_wasd(), WasdState::Analog);
     // On another slot it is not touched
     s.e.set_host_wasd(Some(racing(2))).unwrap();
-    assert_eq!(s.e.toggle_wasd(), WasdMode::Analog);
+    assert_eq!(s.e.cycle_wasd(), WasdState::Rocket);
     assert_eq!(s.e.host_wasd(), Some(racing(2)));
+    // the host's digital in force over the slot's own Rocket League: the step after digital, analog with the stick
+    s.e.set_host_wasd(Some(HostWasd {
+        slot: 0,
+        mode: WasdMode::Digital,
+        map: WasdMap::STICK,
+    }))
+    .unwrap();
+    assert_eq!(s.e.cycle_wasd(), WasdState::Analog);
+    assert_eq!(s.e.host_wasd(), None);
+    assert_eq!(s.e.slot(0).unwrap().extras.map, WasdMap::STICK);
 }
 
 fn svc() -> ProfileService {
@@ -286,7 +304,7 @@ fn the_hosts_wasd_is_never_saved_nor_shown_as_the_slots_own() {
 }
 
 /// Rocket League (keymux's `board_wasd: Rocket`): A and D steer on the stick, W and S keep typing; the A/D purple and
-/// the chord see it as Rocket League mode, and the owner's Fn + ROBGT takes it over as the slot's own.
+/// Fn+G see it as Rocket League mode, and the owner's Fn+G steps on from it (to digital) and ends it.
 #[test]
 fn the_hosts_rocket_steers_with_a_d_and_leaves_w_s_typing() {
     let mut s = Sim::new(0);
@@ -300,16 +318,20 @@ fn the_hosts_rocket_steers_with_a_d_and_leaves_w_s_typing() {
     assert!(out[W_], "W types");
     assert!(!out[D_], "D steers");
     assert_eq!(s.e.gamepad().x, 32767);
-    assert!(s.e.rocket(), "what the indicators and the chord see");
+    assert!(s.e.rocket(), "what the indicators and Fn+G see");
     assert!(s.e.extras_in_force(0).unwrap().is_rocket());
     assert!(
         !s.e.slot(0).unwrap().extras.is_rocket(),
         "the slot's own is untouched"
     );
-    // The chord on the board: the slot's own Rocket League mode from now on, the host's ends
-    s.e.enter_rocket();
+    // Fn+G on the board: the step after Rocket League, digital, as the slot's own; the host's ends. W keeps typing,
+    // D (held, on the pad until now) stays silent until let go
+    assert_eq!(s.e.cycle_wasd(), WasdState::Digital);
     assert_eq!(s.e.host_wasd(), None);
-    assert!(s.e.slot(0).unwrap().extras.is_rocket());
+    let out = s.scan(&[]);
+    assert!(out[W_] && !out[D_]);
+    assert!(s.e.gamepad().is_neutral());
     s.scan(&[(W_, 0), (D_, 0)]);
-    assert!(s.e.rocket());
+    assert!(!s.e.rocket());
+    assert!(s.scan(&[(D_, 1000)])[D_], "D types again");
 }

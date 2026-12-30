@@ -144,13 +144,18 @@ fn toggle_hands_the_keys_over_without_a_stray_press() {
     s.scan(&[(D_, 1000)]);
     assert!(s.e.outputs()[D_]);
     // to analog: the key output is gone on the very next scan, the stick takes over
-    assert_eq!(s.e.toggle_wasd(), WasdMode::Analog);
+    assert_eq!(s.e.cycle_wasd(), WasdState::Analog);
     let out = s.scan(&[]);
     assert!(!out[D_]);
     assert_eq!(s.e.gamepad().x, 32767);
     assert_eq!(s.e.wasd_mode(), WasdMode::Analog);
+    // Rocket League: D still steers
+    assert_eq!(s.e.cycle_wasd(), WasdState::Rocket);
+    let out = s.scan(&[]);
+    assert!(!out[D_]);
+    assert_eq!(s.e.gamepad().x, 32767);
     // back to digital while D is still held: it stays silent until released, then works again
-    assert_eq!(s.e.toggle_wasd(), WasdMode::Digital);
+    assert_eq!(s.e.cycle_wasd(), WasdState::Digital);
     let out = s.scan(&[]);
     assert!(!out[D_], "still held: no press appears out of the switch");
     assert!(s.e.gamepad().is_neutral());
@@ -811,45 +816,83 @@ fn rocket_steers_with_a_and_d_while_w_and_s_type_their_letters() {
     assert_eq!(u, [key::S, key::W]);
 }
 
+/// The state after each Fn+G press from `from`, and the map the slot keeps.
+fn fn_g_steps(from: Extras, n: usize) -> Vec<(WasdState, WasdMap)> {
+    let mut s = Sim::new(from);
+    (0..n)
+        .map(|_| {
+            let to = s.e.cycle_wasd();
+            s.scan(&[]);
+            assert_eq!(WasdState::of(&s.e.slot(0).unwrap().extras), to);
+            (to, s.e.slot(0).unwrap().extras.map)
+        })
+        .collect()
+}
+
 #[test]
-fn entering_rocket_and_fn_g_put_back_the_map_the_slot_had() {
-    // digital stick -> rocket -> Fn+G: digital stick, and the next Fn+G is plain analog again
-    let mut s = Sim::new(Extras::new());
-    assert!(s.e.enter_rocket());
-    assert!(!s.e.enter_rocket(), "on already");
-    assert!(s.e.rocket());
-    s.scan(&[]);
-    assert!(s.e.slot(0).unwrap().extras.is_rocket());
-    assert_eq!(s.e.toggle_wasd(), WasdMode::Digital);
+fn fn_g_cycles_digital_analog_rocket_digital_each_press_at_once() {
+    use WasdState::{Analog as An, Digital as Di, Rocket as Ro};
+    let st = WasdMap::STICK;
+    let ro = WasdMap::ROCKET;
+    // from digital: on (stick), Rocket League, off; a fourth press is on again, with the stick
+    assert_eq!(
+        fn_g_steps(Extras::new(), 7),
+        [
+            (An, st),
+            (Ro, ro),
+            (Di, st),
+            (An, st),
+            (Ro, ro),
+            (Di, st),
+            (An, st)
+        ]
+    );
+    // from analog and from rocket: the same order, wherever it starts
+    assert_eq!(fn_g_steps(analog(), 3), [(Ro, ro), (Di, st), (An, st)]);
+    assert_eq!(fn_g_steps(rocket(), 3), [(Di, st), (An, st), (Ro, ro)]);
+    // the analog step is the slot's own map: racing stays racing around the cycle
+    let rc = WasdMap::RACING;
+    assert_eq!(
+        fn_g_steps(racing(), 4),
+        [(Ro, ro), (Di, rc), (An, rc), (Ro, ro)]
+    );
+    let digital_racing = Extras {
+        mode: WasdMode::Digital,
+        ..racing()
+    };
+    assert_eq!(fn_g_steps(digital_racing, 2), [(An, rc), (Ro, ro)]);
+    // digital with the rocket map left on the slot (`wasd set <slot> digital --map rocket`): the analog step is the
+    // stick, never a skip straight to Rocket League
+    let digital_rocket_map = Extras {
+        mode: WasdMode::Digital,
+        map: WasdMap::ROCKET,
+        ..Extras::new()
+    };
+    assert_eq!(fn_g_steps(digital_rocket_map, 2), [(An, st), (Ro, ro)]);
+    // the step is in the engine at once: `rocket()` (what the LEDs read) changes with the press, no waiting
+    let mut s = Sim::new(analog());
     assert!(!s.e.rocket());
-    assert_eq!(s.e.slot(0).unwrap().extras.map, WasdMap::STICK);
-    assert_eq!(s.e.toggle_wasd(), WasdMode::Analog);
-    assert_eq!(s.e.slot(0).unwrap().extras.map, WasdMap::STICK);
-    // analog racing -> rocket -> Fn+G: digital, racing kept for the next Fn+G
-    let mut s = Sim::new(racing());
-    s.e.enter_rocket();
-    assert_eq!(s.e.slot(0).unwrap().extras.map, WasdMap::ROCKET);
-    assert_eq!(s.e.toggle_wasd(), WasdMode::Digital);
-    assert_eq!(s.e.slot(0).unwrap().extras.map, WasdMap::RACING);
-    // rocket saved and booted: the map before is not known, Fn+G goes to the stick
-    let mut s = Sim::new(rocket());
+    s.e.cycle_wasd();
     assert!(s.e.rocket());
-    assert_eq!(s.e.toggle_wasd(), WasdMode::Digital);
-    assert_eq!(s.e.slot(0).unwrap().extras.map, WasdMap::STICK);
-    // a map set by the host after the chord: Fn+G does not bring back the older one
+}
+
+#[test]
+fn a_map_set_by_hand_in_rocket_league_mode_forgets_the_older_one() {
     let mut s = Sim::new(racing());
-    s.e.enter_rocket();
+    assert_eq!(s.e.cycle_wasd(), WasdState::Rocket);
     s.e.set_extras(0, WasdMode::Analog, DEFAULT_WASD_KEYS, WasdMap::ROCKET, 64)
         .unwrap();
-    s.e.toggle_wasd();
+    assert_eq!(s.e.cycle_wasd(), WasdState::Digital);
     assert_eq!(s.e.slot(0).unwrap().extras.map, WasdMap::STICK);
 }
 
 #[test]
 fn rocket_is_per_slot() {
     let mut s = Sim::new(Extras::new());
-    s.e.enter_rocket();
+    s.e.cycle_wasd();
+    s.e.cycle_wasd();
     s.scan(&[]);
+    assert!(s.e.rocket());
     s.e.activate(1).unwrap();
     s.scan(&[]);
     assert!(!s.e.rocket(), "typing is still digital");
@@ -862,10 +905,10 @@ fn rocket_is_per_slot() {
 
 #[test]
 fn going_into_and_out_of_rocket_hands_held_keys_over_without_a_stray_press() {
-    // analog stick, W held (on the pad, silent) when the chord makes it rocket: W stays silent until let go
+    // analog stick, W held (on the pad, silent) when Fn+G makes it rocket: W stays silent until let go
     let mut s = Sim::new(analog());
     assert!(!s.scan(&[(W_, 1000)])[W_]);
-    s.e.enter_rocket();
+    assert_eq!(s.e.cycle_wasd(), WasdState::Rocket);
     assert!(!s.scan(&[])[W_], "no press in the middle of a stroke");
     assert_eq!(s.e.gamepad().y, 0, "W is off the pad");
     s.scan(&[(W_, 0)]);
@@ -874,7 +917,7 @@ fn going_into_and_out_of_rocket_hands_held_keys_over_without_a_stray_press() {
     let mut s = Sim::new(rocket());
     let out = s.scan(&[(W_, 1000), (A_, 1000)]);
     assert!(out[W_] && !out[A_]);
-    s.e.toggle_wasd();
+    assert_eq!(s.e.cycle_wasd(), WasdState::Digital);
     let out = s.scan(&[]);
     assert!(out[W_], "a typing key is not cut");
     assert!(!out[A_], "no a in the middle of a stroke");
@@ -884,10 +927,20 @@ fn going_into_and_out_of_rocket_hands_held_keys_over_without_a_stray_press() {
 }
 
 #[test]
-fn rocket_through_the_service_is_saved_with_the_slot_and_fn_g_leaves_it() {
+fn rocket_through_the_service_is_saved_with_the_slot_and_toggle_wasd_cycles() {
     let mut svc = ProfileService::from_page(&[0xFF; PAGE_BYTES]);
-    // the active slot is typing (1): the chord makes it rocket
-    assert!(svc.engine.enter_rocket());
+    let toggle = |svc: &mut ProfileService| match svc.handle(&Request::ToggleWasd) {
+        Handled::Reply(Response::Ack {
+            cmd: cmd::TOGGLE_WASD,
+            status: Status::Ok,
+            detail,
+        }) => detail,
+        h => panic!("{h:?}"),
+    };
+    // the active slot is typing (1): `wasd toggle` (one Fn+G) twice: analog, then Rocket League; the ack says which
+    assert_eq!(toggle(&mut svc), WasdState::Analog as u16);
+    assert_eq!(toggle(&mut svc), WasdState::Rocket as u16);
+    assert!(svc.engine.rocket());
     let Handled::Reply(Response::Extras { mode, map, .. }) =
         svc.handle(&Request::GetExtras { slot: 1 })
     else {
@@ -903,15 +956,24 @@ fn rocket_through_the_service_is_saved_with_the_slot_and_fn_g_leaves_it() {
     assert!(!back.slots[0].extras.is_rocket());
     let mut e = Engine::new(back);
     assert!(e.rocket(), "and it boots in it");
-    // Fn+G (or `wasd toggle`) leaves it: digital
-    assert_eq!(
-        svc.handle(&Request::ToggleWasd),
-        Handled::Reply(Response::Ack {
-            cmd: cmd::TOGGLE_WASD,
-            status: Status::Ok,
-            detail: 0
-        })
-    );
+    // the third press leaves it: digital
+    assert_eq!(toggle(&mut svc), WasdState::Digital as u16);
     assert!(!svc.engine.rocket());
-    assert_eq!(e.toggle_wasd(), WasdMode::Digital);
+    assert_eq!(e.cycle_wasd(), WasdState::Digital);
+}
+
+#[test]
+fn wasd_state_names_and_wire_values() {
+    for (s, v, name) in [
+        (WasdState::Digital, 0, "digital"),
+        (WasdState::Analog, 1, "analog"),
+        (WasdState::Rocket, 2, "rocket"),
+    ] {
+        assert_eq!(s as u8, v);
+        assert_eq!(WasdState::from_u8(v), Some(s));
+        assert_eq!(s.name(), name);
+    }
+    assert_eq!(WasdState::from_u8(3), None);
+    assert_eq!(WasdState::of(&rocket()).name(), rocket().mode_name());
+    assert_eq!(WasdState::Rocket.next(), WasdState::Digital);
 }

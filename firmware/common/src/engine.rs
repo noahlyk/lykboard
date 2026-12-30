@@ -31,7 +31,8 @@
 //! Nothing here writes flash: persistence is `ProfileSet::saved` plus the app's store.
 
 use crate::extras::{
-    A, BindState, D, DepthBind, Extras, MAX_BINDS, S, W, WasdKeys, WasdMap, WasdMode, WasdTarget,
+    A, BindState, D, DepthBind, Extras, MAX_BINDS, S, W, WasdKeys, WasdMap, WasdMode, WasdState,
+    WasdTarget,
 };
 use crate::gamepad::{GamepadReport, stick_from_axes, trigger};
 use crate::hid::NkroReport;
@@ -98,7 +99,7 @@ pub struct Engine {
     n_binds: usize,
     wasd_masked: [bool; 4],
     any_masked: bool,
-    /// The map each slot had before Rocket League mode came on (`enter_rocket`), put back when Fn+G leaves it.
+    /// The map each slot had before Rocket League mode came on (`cycle_wasd`), put back when Fn+G leaves it.
     rocket_prev: [Option<WasdMap>; NUM_SLOTS],
     /// keymux's WASD for one slot (`HostWasd`), in place of that slot's own while it is active.
     host_wasd: Option<HostWasd>,
@@ -273,57 +274,40 @@ impl Engine {
         self.extras.mode
     }
 
-    /// Flips the WASD mode of the active slot; takes effect at the start of the next scan. RAM only (a save keeps
-    /// it). Returns the new mode. In Rocket League mode (`Extras::is_rocket`) it leaves it: digital, with the map the
-    /// slot had before `enter_rocket` (`stick` when that is not known, as after a power cycle with rocket saved).
+    /// Fn+G (and `ToggleWasd`): the active slot's WASD to the next of digital, analog, Rocket League, digital ...
+    /// (`WasdState::next`); takes effect at the start of the next scan. RAM only (a save keeps it). Returns the new
+    /// state. Analog is the slot's own map (`stick` by default, `racing` if set). Rocket League mode (analog, map
+    /// `rocket`: A and D steer on the stick, W and S type) remembers the map it replaces, and leaving it puts that back
+    /// (`stick` when it is not known, as after a power cycle with rocket saved).
     ///
-    /// A host WASD on the slot ends here: the flip goes from the mode it gave, so Fn + G always changes what the keys
-    /// do, and the host's is not put back until the host sets it again. The slot's own map stays.
-    pub fn toggle_wasd(&mut self) -> WasdMode {
+    /// A host WASD on the slot ends here: the step goes from what the keys did with it, so Fn + G always changes what
+    /// the keys do, and the host's is not put back until the host sets it again.
+    pub fn cycle_wasd(&mut self) -> WasdState {
         let n = self.active_slot();
-        if let Some(h) = self.host_wasd
-            && h.slot as usize == n
-        {
+        let from = self
+            .extras_in_force(n)
+            .map_or(WasdState::Digital, |e| WasdState::of(&e));
+        if self.host_wasd.is_some_and(|h| h.slot as usize == n) {
             self.host_wasd = None;
-            let mode = h.mode.toggled();
-            self.slots[n].extras.mode = mode;
-            self.touched(n);
-            return mode;
         }
         let e = &mut self.slots[n].extras;
-        if e.is_rocket() {
-            e.mode = WasdMode::Digital;
+        if from == WasdState::Analog {
+            if e.map != WasdMap::ROCKET {
+                self.rocket_prev[n] = Some(e.map);
+            }
+            e.map = WasdMap::ROCKET;
+        } else if e.map == WasdMap::ROCKET {
+            // to digital from Rocket League, or to analog from digital with the rocket map left on the slot
             e.map = self.rocket_prev[n].take().unwrap_or(WasdMap::STICK);
+        }
+        e.mode = if from == WasdState::Rocket {
+            WasdMode::Digital
         } else {
-            e.mode = e.mode.toggled();
-        }
-        let mode = e.mode;
+            WasdMode::Analog
+        };
+        let to = WasdState::of(e);
         self.touched(n);
-        mode
-    }
-
-    /// Rocket League mode on in the active slot (the Fn + ROBGT chord): analog, map `rocket` (A and D steer on the
-    /// stick, W and S type). Remembers the map it replaces for `toggle_wasd`. RAM only. False if it was on already.
-    ///
-    /// A host WASD on the slot ends with it: the owner's chord wins.
-    pub fn enter_rocket(&mut self) -> bool {
-        let n = self.active_slot();
-        let hosted = self.host_wasd.is_some_and(|h| h.slot as usize == n);
-        if hosted {
-            self.host_wasd = None;
-            self.touched(n);
-        }
-        let e = &mut self.slots[n].extras;
-        if e.is_rocket() {
-            return hosted;
-        }
-        if e.map != WasdMap::ROCKET {
-            self.rocket_prev[n] = Some(e.map);
-        }
-        e.mode = WasdMode::Analog;
-        e.map = WasdMap::ROCKET;
-        self.touched(n);
-        true
+        to
     }
 
     /// The active slot (as of the next scan) is in Rocket League mode (its own, or the host's WASD).

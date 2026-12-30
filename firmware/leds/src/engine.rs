@@ -148,7 +148,7 @@ const fn toggle_flash(on: bool, t: u32, colour: Rgb) -> Option<Rgb> {
 /// typing blue, steno green, raw white) and not the game mode pink: against the gaming red it differs by its green,
 /// against typing blue and steno green by its red, against raw white by having no blue.
 pub const HINT_WASD: Rgb = Rgb::new(255, 200, 0);
-/// The WASD toggle key (Fn+G) while Fn is held and analog WASD is off: the game key's dim white.
+/// The WASD mode key (Fn+G) while Fn is held and analog WASD is off: the game key's dim white.
 pub const HINT_WASD_OFF: Rgb = HINT_GAME_OFF;
 /// The analog WASD indicator ([`Inputs::wasd_keys`] while [`Inputs::wasd_mode`]): the four keys steady gold on every
 /// layer, profile and look, at the level of the Caps Lock and game mode indicators.
@@ -213,7 +213,8 @@ pub struct Hints {
     pub f12: Mask,
     /// The game mode key: [`HINT_GAME`] (game mode on) or [`HINT_GAME_OFF`].
     pub game: Mask,
-    /// The analog WASD toggle (Fn+G): [`HINT_WASD`] (analog WASD on in the active slot) or [`HINT_WASD_OFF`].
+    /// The WASD mode key (Fn+G: off, analog, Rocket League): [`HINT_WASD`] (analog WASD on in the active slot),
+    /// [`HINT_ROCKET`] in Rocket League mode, or [`HINT_WASD_OFF`].
     pub wasd: Mask,
     /// Analog knob keys: [`HINT_KNOB`].
     pub knob: Mask,
@@ -758,7 +759,7 @@ impl Engine {
         if game_flash.is_none() {
             self.game_since = None;
         }
-        // analog WASD toggled in this slot (Fn+G, `wasd toggle` or `set`, a profile load): its keys confirm it
+        // the WASD mode changed in this slot (Fn+G's step, `wasd toggle` or `set`, the host's WASD): its keys confirm it
         // (gold on, Rocket on, off: from Rocket to plain analog the gold pulses, from analog to Rocket the purple)
         let show = WasdShow::of(inp);
         match self.wasd_prev {

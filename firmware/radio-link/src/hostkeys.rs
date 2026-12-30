@@ -77,14 +77,6 @@ impl HostKeys {
             && self.digits == [false; SLOTS]
     }
 
-    /// The Fn+Enter press going on was part of another chord (the Rocket League chord, `steno_common::rocket`): its
-    /// release selects nothing.
-    pub const fn consume_ble(&mut self) {
-        if self.ble_down {
-            self.ble_used = true;
-        }
-    }
-
     /// Whether this scan's digit presses count (a chord key is held, Fn is, and no passkey is being typed).
     const fn digits_live(&self, s: Snapshot) -> bool {
         s.fn_held

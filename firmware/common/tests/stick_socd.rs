@@ -410,11 +410,12 @@ fn a_new_rule_starts_the_axes_afresh_and_a_switch_of_mode_too() {
     s.scan(&[]);
     assert_eq!(s.x(), 32767);
     assert_eq!(s.e.slot(0).unwrap().extras.stick, StickSocd::Depth);
-    // digital: neutral pad; analog again: the keys held count afresh
-    s.e.toggle_wasd();
+    // Fn+G twice (Rocket League, then digital): neutral pad; once more, analog again: the keys held count afresh
+    s.e.cycle_wasd();
+    s.e.cycle_wasd();
     s.scan(&[]);
     assert!(s.e.gamepad().is_neutral());
-    s.e.toggle_wasd();
+    s.e.cycle_wasd();
     s.scan(&[]);
     assert_eq!(s.x(), 32767);
     assert!(s.e.set_stick_socd(9, StickSocd::Last).is_err());

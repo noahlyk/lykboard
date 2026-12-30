@@ -3405,6 +3405,64 @@ fn leaving_rocket_flashes_a_and_d_white_once_and_plain_analog_pulses_gold() {
     assert!(is_gold(run[0].1) && is_gold(run[0].2));
 }
 
+/// Fn+G pressed three times with Fn held, as the owner does it: each press shows its new state at once (the flash of
+/// that step and G's colour for it): analog, the four keys pulse gold and G is gold; Rocket League, A and D pulse
+/// purple and G is purple; off, A and D one white flash and G dim white.
+#[test]
+fn three_fn_g_presses_with_fn_held_show_each_step_at_once() {
+    let white = |c: steno_leds::color::Rgb16| c.r > 0 && c.r == c.g && c.g == c.b;
+    let set = |r: &mut Rig, s: [bool; 2]| {
+        r.wasd_mode = s[0];
+        r.wasd_rocket = s[1];
+        r.wasd_keys = if s[1] { ROCKET_MASK } else { WASD_MASK };
+    };
+    let [mut r, ..] = rocket_rigs(Mode::Reactive, 0, 160);
+    r.layer = Layer::Fn;
+    r.layer_keys = bit(WASD_TOGGLE_LED) | WASD_MASK;
+    r.hints.wasd = bit(WASD_TOGGLE_LED);
+    let f = settle16(&mut r, 80);
+    assert!(white(f.0[WASD_TOGGLE_LED]), "off: G dim white");
+    // the A/D (or W) LED and G over 400 ms after a step, 16 ms frames
+    let run =
+        |r: &mut Rig, led: usize| -> Vec<(steno_leds::color::Rgb16, steno_leds::color::Rgb16)> {
+            (0..25)
+                .map(|_| {
+                    let f = r.frame16();
+                    (f.0[led], f.0[WASD_TOGGLE_LED])
+                })
+                .collect()
+        };
+    let edges = |lit: &[bool]| lit.windows(2).filter(|w| w[0] != w[1]).count();
+    // 1: analog, the four keys pulse gold twice, G gold from the first frame
+    set(&mut r, [true, false]);
+    let a = run(&mut r, WASD_LEDS[0]);
+    assert!(is_gold(a[0].0) && is_gold(a[0].1), "{:?}", a[0]);
+    let lit: Vec<bool> = a.iter().map(|&(c, _)| is_gold(c)).collect();
+    assert_eq!(edges(&lit), 4, "two gold pulses then steady: {lit:?}");
+    assert!(a.iter().all(|&(_, g)| is_gold(g)), "G gold throughout");
+    // 2: Rocket League, A and D pulse purple twice, G purple from the first frame; W and S neither
+    set(&mut r, [true, true]);
+    let p = run(&mut r, AD_LEDS[0]);
+    assert!(is_purple(p[0].0) && is_purple(p[0].1), "{:?}", p[0]);
+    let lit: Vec<bool> = p.iter().map(|&(c, _)| is_purple(c)).collect();
+    assert_eq!(edges(&lit), 4, "two purple pulses then steady: {lit:?}");
+    assert!(p.iter().all(|&(_, g)| is_purple(g)), "G purple throughout");
+    let f = r.frame16();
+    for l in WS_LEDS {
+        assert!(!is_gold(f.0[l]) && !is_purple(f.0[l]), "W/S LED {l}");
+    }
+    // 3: off, A and D one white flash, G dim white from the first frame
+    set(&mut r, [false, false]);
+    let o = run(&mut r, AD_LEDS[0]);
+    assert!(white(o[0].0) && white(o[0].1), "{:?}", o[0]);
+    let lit: Vec<bool> = o.iter().map(|&(c, _)| white(c)).collect();
+    assert!(edges(&lit) <= 1, "one flash: {lit:?}");
+    assert!(
+        o.iter().all(|&(_, g)| white(g) && !is_gold(g)),
+        "G dim white throughout"
+    );
+}
+
 #[test]
 fn rocket_timings_and_no_flash_on_a_profile_switch_or_at_power_up() {
     assert_eq!(rocket_flash(true, 0), Some(HINT_ROCKET));

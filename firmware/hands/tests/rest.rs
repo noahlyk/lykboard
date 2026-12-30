@@ -336,7 +336,7 @@ impl Side {
             }
             if self.kb.take_toggle() {
                 happened = true;
-                self.svc.engine.toggle_wasd();
+                self.svc.engine.cycle_wasd();
             }
             let gesture_keys = (physical[steno_common::dry::ESC_KEY], self.kb.fn_held());
             let calm = !happened
@@ -745,7 +745,7 @@ fn run_seen(plan: Plan) -> (u32, u32, Seen) {
                     let _ = s.svc.engine.set_socd(slot, 0, pair);
                 }),
                 12 => both(&mut a, &mut b, &|s| {
-                    s.svc.engine.toggle_wasd();
+                    s.svc.engine.cycle_wasd();
                 }),
                 13 => {
                     a.hold = !a.hold;
