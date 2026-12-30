@@ -210,8 +210,8 @@ die of the command just sent.
   pushes. `brain recover` erases the overlay (its merged image pads the gap with 0xFF), not the dictionary.
 - Solver offload: with keymux there and agreed (`In::Host`), a miss the solver read is held up to 30 ms for keymux's
   reading (`In::OffloadAnswer`); keymux's wins when it comes in time.
-- Slow solver strokes (no keymux to ask): a stroke's first reading has keymux's 30 ms (`SOLVER_BUDGET_US`). One
-  that runs out is taken back untyped and read on in slices of 25 ms (`SOLVER_SLICE_US`) between the link's
+- Slow solver strokes (no keymux to ask): a stroke's first go has 15 ms (`SOLVER_BUDGET_US`; it was keymux's 30).
+  One that runs out is taken back untyped and read on in slices of 15 ms (`SOLVER_SLICE_US`) between the link's
   transfers (`Session::work` in the transfer wait), the solver going on where the slice before stopped, up to 4 s in
   all (`SOLVER_SLOW_BUDGET_US`; only then is a reading typed cut short, the keys read back as sounds: `STWI` came out
   "stwih" for *city*, 2026-12-28). Every frame meanwhile carries `flags::BUSY`; the brain's loop is never away from
@@ -224,7 +224,20 @@ die of the command just sent.
   transfer, how long the F723 takes to clock a frame the line asked for) and the memory (how many of the solver's
   lists lie in internal RAM, the heap's kind and what the start left free). Two pages of
   `steno_protocol::dict::Detail`, asked with a dictionary overlay status request whose byte 6 is the page: relayed
-  whole, no F723 update needed. `firmware/docs/solver-bench.md` has the model they are read against.
+  whole, no F723 update needed. `firmware/docs/solver-bench.md` has the model they are read against. Two more
+  pages since round three: every go at every stroke and what the longest was made of (the solver's readings, the key
+  groups the outline commands ask for, copies of the history, the rest), what held the loop by cause (a stroke's
+  frame, work between transfers, the overlay's flash, an update, anything else), and why the brain last started.
+- A panic: the handler in `main.rs` says it on the UART, keeps its message, place and two return addresses in the
+  RTC's fast RAM (`steno_brain_core::crash`, 128 bytes a software reset leaves alone) and restarts at once; the next
+  start logs it and the status shows it with the chip's reset reason. Three panics right after a start and it stays
+  down. The F723's reset line and a power-up clear the record: "no panic kept" with reason 0x01 means one of those.
+- The heap's PSRAM is 2.3 MB for everything that is not the solver's home lists: the remembered readings are kept
+  within 640 KB (`MEMO_BYTES`), the lists a heavy stroke made grow within 768 KB from one run to the next
+  (`KEPT_BYTES`); an allocation that finds no room is a panic. The link's page has the PSRAM free at the last look
+  (one every five minutes: the look walks the heap) and the least at any.
+- The overlay's spare bank is erased ahead of the next compaction, a sector every 500 ms when no stroke is owed
+  (`Session::tidy`): a sector's erase is some 50 ms in which nothing serves the link, seven on end were 195 ms.
 - Memory: the heap is TLSF (`.cargo/config.toml`) over 72 KB of internal RAM the bootloader gave back
   (`dram2_seg`), 160 KB beside the program's data, then the PSRAM. The solver's lists (`Solver::scratch`, 222 KB) are
   made first and so lie in the internal RAM; the boot log and the status say how many do.

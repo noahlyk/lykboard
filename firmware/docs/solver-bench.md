@@ -300,6 +300,138 @@ average, for the stroke and for the reading ahead. Built, not run on the board.
   chord is held (tens of ms) on top of the 30: the largest gain in sight for the board alone, and a change to what
   the keyboard chip tells the brain. Not done.
 
+## Round three: what was around the solver, what held the loop, and the floor (2026-12-30)
+
+**The chip, measured** (`lykboard-calib brain status`, brain `243eb9d`, 2.5 h of the owner's typing): 35 solver
+strokes, half within 6 ms, 95 % within 500 ms, the longest 701 ms; 66.2 ms from first go to answer = 22.3 ms in the
+solver + **43.5 ms around it** + 0.2 ms between goes; the longest single go **459 ms**, which was also the longest the
+loop was held up; 6 strokes read in more than one go; 673 strokes read ahead, 670 of them to the end before they came.
+Then the brain restarted by itself (05:36 UTC, nobody flashed it), and 8 strokes later: the longest go 92 ms, the loop
+held up 195 ms.
+
+Read together: a stroke that is read ahead to the end (670 of 673) costs nothing when it comes, so the six slow
+strokes were ones that are **not read ahead**, and those are the strokes struck with a mode on (`Brain::read_ahead`
+reads only where a stroke given up leaves no trace: no outline or wrap mode, no window of the board's own). The time
+around the solver, the 459 ms go, the 195 ms and, most likely, the restart each have a cause in what those strokes do.
+
+`brain-bench --mix N` is the model of it: N strokes of every kind on one history, as a session is (dictionary entries of
+any length, entries that are commands or macros, undo, joined strokes after words, fresh random strokes, numbers; the
+outline and wrap modes and the board's lookup and add windows among the commands unless `--no-modes`). The stream of
+`--step` is the solver's runs alone, with a dictionary word between, and never has a mode on: it showed 1.2 ms around
+the solver where the board showed 43.5.
+
+**What it found, and what was done** (each held to the typing of the pass with no deadline, stroke for stroke):
+
+| What | Evidence | Now |
+|---|---|---|
+| **The key groups of a reading** (`Reader::groups`: `{:outline:last}`, the outline modes after every stroke): the run read again from its first stroke with every reading traced, in working memory made new for the call (all of it in the PSRAM), with no budget and outside the solver's stopwatch | `--mix 3000` before: the longest go 451 ms = 32 ms the solver's readings + **413 ms key groups** (the board's 459 ms in kind); 8.8 s of key groups for 57 questions on this machine's time x60 | On what is left of the go's budget, and gone on with by the next go where it stopped (`Model::groups_in`; a traced walk cut short is kept like any other); one working memory kept for it, the run a stroke longer goes on from the run before; timed. `{:outline:last}` in no mode, which has nothing to put back, waits as a command and is run again (`engine::cut_at`, `Engine::resume`) |
+| **A stroke in the board's own add or lookup window** was struck with no second go: its reading was typed cut short after the first budget, the keys read back as sounds (the `STWI` / "stwih" fault of 12-28, still there inside the window) | `--mix 20000`: 3,222 strokes typed differently from the pass with no deadline; `steno-diff` stops a sequence where a window opens, so it never saw it | Read on in slices like any stroke (`Brain::prompt_stroke` gives the stroke back when the solver runs out; the window is as it was). 0 of 20,003 differ |
+| **The lookup window's search** read the whole packed dictionary (9.6 MB of flash, 318,019 entries) in one call | 480 ms in the model, one go | A piece a go (`PackedDict::scan`, 512 entries between looks at the clock): 32 goes, 17 ms the longest |
+| **A copy of the whole history every go** while a mode is on or a stroke is a held repeat (made, put back, dropped) | `--mix 6000`: 35,000 copies, 6 ms the longest in the model | Not changed (a go that gives up needs it); counted and timed in the status now |
+| **The overlay's compaction** erased its other bank when it came: seven sectors on end, some 50 ms each, with nothing serving the link | 195 ms held up after the restart, when keymux brought its entries; the longest go was 92 ms | The bank that is not live is erased ahead, a sector every 500 ms between transfers when no stroke is owed, the old header's sector first (`Overlay::tidy`); a compaction then only writes |
+| **A go was its budget and up to three stretches** with no look at the clock: the stroke's readings listed before the first look (the budget started at that look), a step of the beam, and after the walk the settling, the endings and the text | Model, backups every 6,000th: start to first look 13.8 ms at most, between two looks 21.5, last look to end 27.2; the longest go 50 ms on budgets of 30 and 25 | The budget runs from the go's first question; one look more when a stroke is read (the text is the next call's); budgets 15 ms. Start to first 1.0 ms, between two 27.1, last to end 9.9; the longest go 38 ms |
+| **Every reading of a stroke was listed** before all but the forty cheapest were thrown away: a list on the heap each | A dictionary stroke of 13 keys: 875,540 heap calls, 113 MB asked for, lists of 2.2 MB, 133 ms of this machine (8 s of the chip) | Costs first, a reading made only when it is among the first forty so far (`Model::readings_near`; `solver-bench --slices`: 0 of 3,174 strokes differ from all of them listed, 400 of them strokes of 11 to 20 keys). That stroke: 13 ms of this machine |
+| **The heap's PSRAM (2.3 MB for everything) only filled**: remembered readings were bounded by count (4,096 runs: 1.4 MB at 2,177 runs here, 2.6 MB at the cap by that measure), the five lists a heavy stroke grows and the wide slot table each stayed the largest they had ever been (655 KB for a list of 32,768 positions) | The model's heap: 345,828 allocations found no room on the backups' stream. On the chip the first of those is a panic | Remembered readings within 640 KB (`MEMO_BYTES`), the lists kept within 768 KB from one run to the next (`KEPT_BYTES`, the largest halved first). 675 allocations still find no room in the model, 140 with its heap given the room the chip has (`--psram-kb 3241`: the model's start is 680 KB fuller than the chip's, its list heads are 64-bit): a heavy run's own lists (655 KB in one, 786 KB in the mixed stream) on top of what is kept. Not bounded: see below |
+| **A panic left nothing behind**: the brain sat silent until the F723 reset it ten seconds later, and that reset clears what a start could have read | The restart at 05:36 cannot be told from here: a panic (an allocation with no room is the candidate above), a hang, or the F723's own reset | The panic handler keeps the message, the place and two return addresses in the RTC's RAM and restarts at once (after three panics right at a start it stays down, as before); the status says why the brain last started and what its last panic was |
+
+**The numbers** (model as in round two: `--heap tlsf --internal 72,160 --read-ns 520`; times ms):
+
+| Stream | Build | Stroke to answer mean / p50 / p95 / p99 / max | Longest go | Typing |
+|---|---|---|---|---|
+| backups every 6,000th, read ahead 30 ms | `1f61963` | 34.5 / 1.1 / 171.5 / 269.3 / 444 | 51 | digest `8a02db95252b2733` |
+| | this branch | 38.4 / 1.6 / 184.7 / 288.0 / 470 | 38 | the same digest, 0 of 3,856 differ |
+| `--mix 6000` | groups with no budget, one window stroke cut short | | 451 (mix 3000, this machine's clock x60) | 680 of 3,000 differ |
+| | this branch (`--psram-kb 3241`) | 216 / 108 / 769 / 1,312 / 5,977 | 46 | digest `53820620f0afe2e9`, 0 of 6,000 differ |
+
+The backups' stream is **slower by 11 % in the model**, and that is the price of two of the rows above: 1.6 ms a
+stroke for budgets of 15 ms instead of 30 and 25 (more goes, each going through the translator again), 2.3 ms for
+the memory given back (a list that was halved is doubled again by the next heavy stroke, a run forgotten is read
+again, and the model charges a new block every line of its length, used or not: an upper bound). Both are one
+constant each (`SOLVER_BUDGET_US` and `SOLVER_SLICE_US`; `KEPT_BYTES` and `MEMO_BYTES`): the loop back within 50 ms
+and no panic for want of room were put before the tenth, and the owner can put them back. This machine's
+instructions per solver stroke are what they were (6.87 M); the heaviest stroke of the mixed stream went from 133
+to 13 ms of this machine.
+
+**What one flash shows** (`lykboard-calib brain status`, two more pages, no F723 update; the tool has to be this
+branch's to print them):
+
+- `engine, every go at every stroke`: the longest go and what it was made of (the solver's readings, key groups,
+  copies of the history, the rest), the most one go spent on that rest; key groups asked, cut short, their time;
+  copies and their time; strokes struck with a mode on; the search's goes; the longest go at a stroke read ahead.
+  The first fix holds when the longest go is under 50 ms with "key groups" a part of it and never the whole.
+- `the loop held up, at most`: by a frame with a stroke, by work between transfers, by the dictionary overlay (and
+  its longest single flash write or erase), by an update, by anything else; how many hold-ups reached 50 ms and
+  which cause had the longest. The overlay's line is one sector's erase now, not seven.
+- `the brain's last start`: the reset reason (power-on or the F723's line; software: a panic's restart or an
+  update's; a watchdog; a brown-out) and the last panic's text and place. A restart with "no panic kept" and reason
+  0x01 is the F723's doing or the supply's.
+- In the link's page: the PSRAM free at the last look and the least at any look (one look every five minutes: it
+  walks the heap).
+
+**Still open:**
+
+- **A beam step cannot be cut**: 27 ms at most in the model, about a third more on the chip. A go is its budget and
+  one step, so the worst go is near 50 ms on the chip, not safely under it. Only the solver on the second core
+  takes the link out of its reach.
+- **The heap can still run out**: the pieces of one heavy run are one list that doubles (786 KB asked for in the
+  mixed stream), its beams another megabyte. Nothing in the solver takes "no room" for an answer; it is a panic,
+  now said in the status. More room is the lexicon's copy in RAM (5.6 of the 8 MB), which is speed: the owner's call.
+- A stroke in an outline mode is still read with a copy of the history a go and its key groups traced: sliced, not
+  fast. Nothing reads such a stroke ahead.
+
+### The floor: what beam 512 costs on this chip
+
+Counted on this machine (`perf stat -e instructions:u,cycles:u` of `brain-bench --host-only --step 6000`, less the same
+with `--limit 0`, two passes, 2,185 solver strokes, 53,205 beam steps) and measured on the chip (status pages):
+
+| | |
+|---|---|
+| Instructions a solver stroke (this machine's) | 6.87 M, 282,000 a beam step |
+| Beam steps a solver stroke | 24 mean, 111 at the 95th percentile (the backups); 6 to 11 in the owner's typing |
+| The chip, a beam step | 3.2 ms (22:54 reading, 11 steps a stroke) to 3.7 ms (this one, 6 steps): 770,000 to 890,000 cycles at 240 MHz, **2.7 to 3.1 cycles for each of this machine's instructions** (the LX7 needs more instructions for the same work, has no branch prediction to speak of, and two cycles a load) |
+| Memory a step | about 100 cache lines from the PSRAM (1.14 us) and 30 from flash (2.33 us): 0.19 ms, **5 % of a step** |
+| So a stroke, cold | 24 steps x 3.4 ms = 82 ms mean, 111 x 3.4 = 380 ms at the 95th percentile, as the model and the board both say |
+
+What a step must do whatever the code (round two's count): 366 positions stepped, about 3,100 child words read and
+tested, 1,100 offers to the slot table, 808 positions built, the best 512 selected. At the least the LX7 can do
+them in (a load and a test 12 cycles a child, a probe 30, a position written 25, a selection of three passes of 10)
+some 37,000 + 33,000 + 20,000 + 24,000 + 11,000 = **125,000 to 150,000 cycles, 0.5 to 0.6 ms a step**, and the
+memory's 0.19 ms does not shrink with the code. So:
+
+| | A step | A stroke of 24 steps | Of 111 (95th percentile) |
+|---|---|---|---|
+| Now | 3.2 to 3.7 ms | 77 to 89 ms | 355 to 410 ms |
+| The floor for this beam on one core (hand-made inner loops, nothing else changed) | 0.7 to 0.8 ms | 17 to 19 ms | 78 to 89 ms |
+| The same on both cores (the calls of a walk that wait side by side), at best | | 10 to 12 ms | 45 to 55 ms |
+
+**A cold stroke at the 95th percentile of lyk's backups cannot be read in 40 ms at beam 512 on this chip**, not at the
+floor and not on both cores; it can at the owner's 6 to 11 steps a stroke (4 to 9 ms at the floor, 20 to 40 ms now).
+The factor between now and the floor is four to five, and round two's quarter fewer instructions was the cheap part
+of it. What reaches the target is not reading the stroke when it comes:
+
+- **Reading ahead hides it already**: 670 of 673 strokes were read to their end before they came (99.6 %; 158 of 159
+  after the restart). The strokes that showed were the ones nothing read ahead (a mode on).
+- **Reading ahead from the chord's last key down** instead of its first key up (the owner's call: it changes what the
+  keyboard chip tells the brain, and a chord that grows costs a go). The model, backups every 6,000th, with the time
+  a chord is held added to the 30 ms its keys take to come up:
+
+  | Read ahead for (`--ahead`, with `--psram-kb 3241`) | Stroke to answer mean / p50 / p90 / p95 / p99 | Read to the end before they came |
+  |---|---|---|
+  | 30 ms (now) | 39.7 / 1.6 / 141 / 198 / 300 | 2,527 of 3,856 |
+  | 80 ms (held 50 ms) | 22.3 / 0.4 / 93 / 157 / 254 | 3,296 |
+  | 130 ms (held 100 ms) | 13.0 / 0.4 / 42 / 103 / 198 | 3,540 |
+
+- **The readings of the words people strike, made on the PC and kept in the image**: what the board remembers of a
+  run (its contenders, `Scratch::remember_readings`) is exactly what answers it again in a tenth of a millisecond,
+  with the ranking by the word before still done on the board, so the answer is the same by construction. Made
+  when the lexicon is packed, for the commonest words' outlines and every run they begin (3.5 strokes a word), a
+  table of 150,000 runs is some 45 MB at 300 bytes a run: the lexicon's partition has 52 MB free. A run in the table
+  is a hash probe and two flash lines instead of 20 to 400 ms: the only change in sight that is a factor of a
+  hundred, and only for the runs in it (a slipped key is not). Not built: a pack step, a section of the image and
+  its lookup, about a day with the checks.
+- Not worth more: the PSRAM at 80 MHz (half of 5 %); the remembered readings kept across a restart (they are back
+  after a few minutes of typing).
+
 ## Flash and address space
 
 | Image | Size |
