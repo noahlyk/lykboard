@@ -22,6 +22,10 @@
 //!   - `metas`: each meta or macro entry in turn, `COUNT` sequences, between words, `*` and other metas.
 //!   - `solver`: lyk's backups (`RUNS=out/lyk/02-lyk-backups.json`, every `STEP`th, default 97), each run after a
 //!     word or alone; `SCHWA=1` adds the vowel key to each run's first stroke.
+//!   - `firstup`: `COUNT` timelines of keys going down and up at their own times (taps, a held base with keys tapped
+//!     and rolled, an exempt key up first, double taps held, random keys), on keymux's whole engine and on the board
+//!     with time: the strokes sent, when, and what the host got (`src/firstup.rs`; `LATE_MS`, `ONLY`, `SHOW=1`,
+//!     `TRACE=N`).
 //! - `BOARD=1` (any mode): the brain's side runs as the board runs it, not straight into its translator: each stroke
 //!   is struck on the board's keys (lyk's map, `steno_hands::capture`: the bits the keyboard chip sends), goes to
 //!   `Brain::stroke` and comes back as the link's frames, and the solver has the brain's own budgets
@@ -60,6 +64,8 @@
 /// The whole keyboard with time and a host (`TYPED=1`): the same simulation `brain-core`'s `tests/typed.rs` runs.
 #[path = "../../../brain-core/tests/sim/mod.rs"]
 mod sim;
+
+mod firstup;
 
 use keymux::steno::answer::EngineSetup;
 use keymux::steno::translate::{OutputOp as KOp, StenoOutput, Translator as KTranslator};
@@ -441,6 +447,34 @@ fn usage_of(evdev: u16) -> Option<u8> {
         .map(|u| u as u8)
 }
 
+/// The brain as `TYPED=1` builds it: its solver on the sim's clock with the brain's budgets.
+fn typed_brain(dict: &'static [u8], lexicon: &'static [u8]) -> Brain<'static> {
+    let model = steno_solver::Model::open_whole(lexicon, false).expect("the lexicon opens");
+    let mut solver = Solver::new(Some(model));
+    solver.clock = Some((sim::brain_us as fn() -> u64, SOLVER_BUDGET_US));
+    if std::env::var("NO_SLOW").is_err() {
+        solver.slow_budget = Some(SOLVER_SLICE_US);
+    }
+    if std::env::var("NO_MEMO").is_ok() {
+        solver.forget_readings();
+    }
+    Brain::new(
+        PackedDict::open(dict, false).expect("the dictionary opens"),
+        solver,
+    )
+}
+
+const fn typed_identity() -> steno_brain_core::session::Identity<'static> {
+    steno_brain_core::session::Identity {
+        caps: steno_brain_core::caps(true, true),
+        slot: 0,
+        blob_id: 0,
+        dict_version: 1,
+        fw: "sim",
+        have_dict: true,
+    }
+}
+
 fn percentile(sorted: &[u64], p: f64) -> u64 {
     if sorted.is_empty() {
         return 0;
@@ -492,20 +526,7 @@ impl Diff<'_> {
             brain.restart();
             brain
         } else {
-            let model =
-                steno_solver::Model::open_whole(typed.lexicon, false).expect("the lexicon opens");
-            let mut solver = Solver::new(Some(model));
-            solver.clock = Some((sim::brain_us as fn() -> u64, SOLVER_BUDGET_US));
-            if std::env::var("NO_SLOW").is_err() {
-                solver.slow_budget = Some(SOLVER_SLICE_US);
-            }
-            if std::env::var("NO_MEMO").is_ok() {
-                solver.forget_readings();
-            }
-            Brain::new(
-                PackedDict::open(typed.dict, false).expect("the dictionary opens"),
-                solver,
-            )
+            typed_brain(typed.dict, typed.lexicon)
         };
         // `WARM1=1`: every stroke of the sequence asked alone first (its readings remembered), as a table of
         // single-stroke runs made on the host would give them: what that table would be worth
@@ -516,15 +537,12 @@ impl Diff<'_> {
                 let _ = reader.read(&[s], "", None);
             }
         }
-        let id = steno_brain_core::session::Identity {
-            caps: steno_brain_core::caps(true, true),
-            slot: 0,
-            blob_id: 0,
-            dict_version: 1,
-            fw: "sim",
-            have_dict: true,
-        };
-        let mut board = sim::Sim::new(brain, id, typed.timing, sim::Inject::default());
+        let mut board = sim::Sim::new(
+            brain,
+            typed_identity(),
+            typed.timing,
+            sim::Inject::default(),
+        );
         board.strike(&struck, typed.strike);
         let settled = board.settle(60_000_000);
         let faults = board.check();
@@ -768,7 +786,7 @@ fn leak<T>(t: T) -> &'static T {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 4 {
-        eprintln!("steno-diff CONFIG_DIR LEXICON dict|stream|metas|solver [COUNT] [SEED]");
+        eprintln!("steno-diff CONFIG_DIR LEXICON dict|stream|metas|solver|firstup [COUNT] [SEED]");
         std::process::exit(2);
     }
     let cfg = PathBuf::from(&args[1]);
@@ -988,6 +1006,26 @@ fn main() {
                 diff.run(&seq);
             }
             diff.report("metas");
+        }
+        "firstup" => {
+            let late_ms = std::env::var("LATE_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(25);
+            let mut run = firstup::Run::new(
+                &setup,
+                &cfg,
+                diff.fresh.clone(),
+                &entries,
+                image.bytes(),
+                lexicon.bytes(),
+                seed,
+                late_ms,
+            );
+            for _ in 0..count {
+                run.one();
+            }
+            run.report();
         }
         "solver" => {
             let path = std::env::var("RUNS").expect("RUNS=lyk's out/lyk/02-lyk-backups.json");
