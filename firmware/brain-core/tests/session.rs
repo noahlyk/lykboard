@@ -284,10 +284,15 @@ fn a_failed_chunk_a_hello_an_abort_and_a_silent_link_each_end_the_job() {
     assert!(r.session.updater.busy());
     r.send(&Message::Hello { caps: 0, fw: b"f" });
     assert!(!r.session.updater.busy());
-    // An abort for another partition than the job's
+    // An abort for another partition than the job's is not this job's end (another tool tidying up after its own
+    // update, 2026-12-30: it ended the one in progress); its own partition's is
     let mut r = Rig::new();
     r.begin(Part::Lexicon, 100);
     r.send(&Message::PartAbort { part: Part::Dict });
+    assert!(r.session.updater.busy());
+    r.send(&Message::PartAbort {
+        part: Part::Lexicon,
+    });
     assert!(!r.session.updater.busy());
     // The F723 gone: nothing heard for LINK_SILENT_MS
     let mut r = Rig::new();

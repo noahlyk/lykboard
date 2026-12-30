@@ -2468,6 +2468,24 @@ fn progress(what: &str, total: usize) -> impl FnMut(usize) {
 
 fn run_brain(b: &Board, cmd: brain::Cmd) -> Result<(), String> {
     use steno_protocol::link::Part;
+    // One tool writes the brain at a time: a second one waits here for the first to end
+    let writes = matches!(
+        cmd,
+        brain::Cmd::Flash { .. }
+            | brain::Cmd::DictPush { .. }
+            | brain::Cmd::LexiconPush { .. }
+            | brain::Cmd::Recover { .. }
+    );
+    let _lock = writes
+        .then(|| {
+            brain::update_lock(&brain::update_lock_path(), &mut || {
+                eprintln!(
+                    "another lykboard-calib is writing the brain (flash, dict push, lexicon push or recover): \
+                     waiting for it to end"
+                );
+            })
+        })
+        .flatten();
     match cmd {
         brain::Cmd::Status => print!("{}", brain::status_text(b)?),
         brain::Cmd::Unicode { mode } => println!("unicode: {}", brain::unicode_mode(b, mode)?),

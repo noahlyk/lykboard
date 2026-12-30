@@ -409,7 +409,9 @@ impl Session {
             },
             In::PartAbort { seq, part } => {
                 let code = self.updater.abort(part);
-                self.commit_seq = None;
+                if !self.updater.busy() {
+                    self.commit_seq = None;
+                }
                 self.link.send(Out::Ack { of_seq: seq, code });
             }
             In::RaceAnswer {

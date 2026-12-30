@@ -37,6 +37,11 @@ pub const FLASH_QUIET_MS: u32 = 10_000;
 /// stalls) fit with room. Time this
 /// side could not clock the brain (`steno_hands::link::STALL_MS`) does not count ([`TagTeam::on_event`]).
 pub const STEP_MS: u32 = 10_000;
+/// An update belongs to the program that began it for this long after its last step: another begin is told to wait
+/// (`BUSY`). A tool sends its next step within milliseconds; one that is gone gives way after this.
+pub const UPDATE_OWNED_MS: u32 = 5_000;
+/// An update nobody has driven for this long (no step waiting for the brain, none asked) is dropped on both chips.
+pub const UPDATE_IDLE_MS: u32 = 30_000;
 /// A commit: the brain reads the whole partition back for its CRC (the lexicon: 37.7 MB) before it answers.
 pub const COMMIT_MS: u32 = 60_000;
 /// After a commit the brain restarts: how long to wait for it to come back (its new version is the answer).
@@ -146,6 +151,9 @@ struct Update {
     gather: [u8; MAX_CHUNK],
     gathered: usize,
     waiting: Option<(Wait, u32)>,
+    /// When the host last sent a step of it: whose it still is ([`UPDATE_OWNED_MS`]), whether anybody drives it
+    /// ([`UPDATE_IDLE_MS`])
+    asked: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -199,6 +207,12 @@ pub struct TagTeam {
     pub settings: steno_protocol::dict::Fingerprint,
     /// A shutdown waits for the brain's flash work in flight: no new work is taken ([`TagTeam::set_closing`])
     closing: bool,
+    /// An update that ended with no step in flight to say so (the brain restarted under it, nobody drove it): its
+    /// partition and the status its tool's next chunk or commit is answered with, instead of "out of order"
+    lost: Option<(Part, u8)>,
+    /// A commit went through and the brain restarts into what it checked (since when): a begin waits for it to be
+    /// back ([`RECONNECT_MS`] at most) instead of dying with the old session
+    restarting: Option<u32>,
     /// The last brain update or ROM loader request ([`TagTeam::flashing`])
     flash_asked: Option<u32>,
     /// The PC's levels keymux sent last ([`cmd::HOST_LEVELS`]) and when, until the LEDs take them
@@ -269,6 +283,8 @@ impl TagTeam {
                 stored: false,
             },
             closing: false,
+            lost: None,
+            restarting: None,
             flash_asked: None,
             host_levels: None,
             capture: tt::capture::OFF,
@@ -840,6 +856,17 @@ impl TagTeam {
                 .encode(),
             )
         };
+        // A commit just went through: the brain restarts into what it checked. A begin waits for it to be back
+        // (`BUSY`: asked again), instead of finding no brain or dying with the old session
+        if req.op == UpdateOp::Begin
+            && self.fitted
+            && !self.rom
+            && self
+                .restarting
+                .is_some_and(|t| elapsed(now_ms, t) < RECONNECT_MS)
+        {
+            return answer(status::BUSY, 0);
+        }
         if !self.fitted || !link.alive(now_ms) || self.rom {
             return answer(status::NO_BRAIN, 0);
         }
@@ -848,8 +875,22 @@ impl TagTeam {
         {
             return answer(status::BUSY, self.update.map_or(0, |u| u.taken));
         }
+        if let Some(u) = self.update.as_mut()
+            && u.part == req.target
+            && matches!(req.op, UpdateOp::Chunk | UpdateOp::Commit)
+        {
+            u.asked = now_ms;
+        }
         match req.op {
             UpdateOp::Begin => {
+                // One update at a time, and it is its tool's until it ends: another program's begin (a second
+                // tool, the web page) waits while the one running is still driven (the answer's `taken` says how
+                // far that one is). It used to take over, and the two ended each other
+                if let Some(u) = self.update
+                    && elapsed(now_ms, u.asked) < UPDATE_OWNED_MS
+                {
+                    return answer(status::BUSY, u.taken);
+                }
                 if req.data.len() < 8 {
                     return answer(status::BAD_ARGUMENT, 0);
                 }
@@ -875,6 +916,8 @@ impl TagTeam {
                 if let Some(old) = self.update.take() {
                     self.send_abort(link, old.part);
                 }
+                self.lost = None;
+                self.restarting = None;
                 let _ = link.send(Extra::PartBegin {
                     part: req.target,
                     size: req.offset,
@@ -891,12 +934,13 @@ impl TagTeam {
                     gather: [0; MAX_CHUNK],
                     gathered: 0,
                     waiting: Some((Wait::Begin, now_ms)),
+                    asked: now_ms,
                 });
                 None
             }
             UpdateOp::Chunk => {
                 let Some(u) = self.update.as_mut().filter(|u| u.part == req.target) else {
-                    return answer(status::WRONG_PHASE, 0);
+                    return answer(self.gone(req.target), 0);
                 };
                 if req.offset != u.taken || u.taken + req.data.len() as u32 > u.size {
                     return answer(status::WRONG_PHASE, u.taken);
@@ -917,7 +961,7 @@ impl TagTeam {
             }
             UpdateOp::Commit => {
                 let Some(u) = self.update.as_mut().filter(|u| u.part == req.target) else {
-                    return answer(status::WRONG_PHASE, 0);
+                    return answer(self.gone(req.target), 0);
                 };
                 if u.taken != u.size {
                     return answer(status::WRONG_PHASE, u.taken);
@@ -935,11 +979,28 @@ impl TagTeam {
                 None
             }
             UpdateOp::Abort => {
-                // Always passed on: the brain may hold a job this side has already forgotten (a step that failed)
+                // Another partition's update is running: it is not this tool's to end (its own is over already),
+                // and the brain has one job, which an abort passed on would drop
+                if self.update.is_some_and(|u| u.part != req.target) {
+                    return answer(status::OK, 0);
+                }
+                if self.lost.is_some_and(|(part, _)| part == req.target) {
+                    self.lost = None;
+                }
+                // Passed on: the brain may hold a job this side has already forgotten (a step that failed)
                 self.update = None;
                 self.send_abort(link, req.target);
                 answer(status::OK, 0)
             }
+        }
+    }
+
+    /// What a chunk or commit with no update to belong to is answered: why its update ended, when it ended behind
+    /// its tool's back ([`Self::lost`]: the tool starts over), else out of order.
+    fn gone(&self, part: Part) -> u8 {
+        match self.lost {
+            Some((lost, st)) if lost == part => st,
+            _ => status::WRONG_PHASE,
         }
     }
 
@@ -985,6 +1046,7 @@ impl TagTeam {
             } => {
                 // An update's commit makes the brain restart: coming back with what it was given is the answer
                 self.resolve_commit_on_up(slot, blob_id, dict_version);
+                self.restarting = None;
                 // A dictionary request the old session had is not answered any more
                 if let Some((c, id, _)) = self.dict.take() {
                     self.push(steno_protocol::dict::answer(c, status::NO_BRAIN, 0, id));
@@ -1132,10 +1194,11 @@ impl TagTeam {
     }
 
     fn fail_update(&mut self, st: u8) {
-        if let Some(u) = self.update.take()
-            && let Some((w, _)) = u.waiting
-        {
-            self.update_reply(st, ack::OK, u.part, Self::wait_op(w), u.taken);
+        let Some(u) = self.update.take() else { return };
+        match u.waiting {
+            Some((w, _)) => self.update_reply(st, ack::OK, u.part, Self::wait_op(w), u.taken),
+            // No step in flight to answer: its tool's next one is told (it was "out of order", with no reason)
+            None => self.lost = Some((u.part, st)),
         }
     }
 
@@ -1203,7 +1266,11 @@ impl TagTeam {
                 }
                 self.update = Some(u);
             }
-            Wait::Commit => self.update = None,
+            Wait::Commit => {
+                // Checked and live: the brain restarts into it once this ack is out
+                self.update = None;
+                self.restarting = Some(now_ms);
+            }
             Wait::SendCommit | Wait::Reconnect => return,
         }
         self.update_reply(status::OK, code, u.part, op, u.taken);
@@ -1266,6 +1333,21 @@ impl TagTeam {
             && link.send(Extra::PartAbort { part })
         {
             self.abort = None;
+        }
+        if self
+            .restarting
+            .is_some_and(|t| elapsed(now_ms, t) >= RECONNECT_MS)
+        {
+            self.restarting = None;
+        }
+        // Nobody drives it any more (its tool was killed): over on both chips, or the brain stays "updating" with
+        // a half-written partition's solver paused, and the board says an update is in progress, for ever
+        if let Some(u) = self.update
+            && u.waiting.is_none()
+            && elapsed(now_ms, u.asked) >= UPDATE_IDLE_MS
+        {
+            self.fail_update(status::TIMEOUT);
+            self.send_abort(link, u.part);
         }
         if let Some(mut u) = self.update
             && let Some((w, since)) = u.waiting

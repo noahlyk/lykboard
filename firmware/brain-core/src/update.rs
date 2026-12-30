@@ -286,9 +286,12 @@ impl Updater {
         }
     }
 
-    /// Drop the write in progress.
-    pub const fn abort(&mut self, _part: Part) -> u8 {
-        self.job = None;
+    /// Drop the write of `part` in progress. Another partition's is not this abort's to end (a tool tidying up
+    /// after its own failed update while another's runs).
+    pub fn abort(&mut self, part: Part) -> u8 {
+        if self.job.is_some_and(|j| j.part == part) {
+            self.job = None;
+        }
         ack::OK
     }
 }

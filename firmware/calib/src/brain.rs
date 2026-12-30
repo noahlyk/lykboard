@@ -443,7 +443,7 @@ pub fn push(
     let mut tries = 0;
     loop {
         tries += 1;
-        match push_once(w, part, bytes, version, progress) {
+        match push_once(w, part, bytes, version, tries > 1, progress) {
             Ok(()) => return Ok(()),
             Err((e, true)) if tries < PUSH_TRIES => {
                 eprintln!("{e}; starting over (try {} of {PUSH_TRIES})", tries + 1);
@@ -459,6 +459,7 @@ fn push_once(
     part: Part,
     bytes: &[u8],
     version: u32,
+    again: bool,
     progress: &mut dyn FnMut(usize),
 ) -> Result<(), (String, bool)> {
     let size = u32::try_from(bytes.len()).map_err(|_| ("image too big".to_string(), false))?;
@@ -488,7 +489,8 @@ fn push_once(
                     && (op != UpdateOp::Chunk || r.status != status::OK || r.taken == end)
             })
         };
-        let deadline = Instant::now() + timeout;
+        let mut deadline = Instant::now() + timeout;
+        let mut waits_for_other = false;
         loop {
             // No answer at all (the board stalled past the tool's wait): the try is over, another may go through
             let a = w
@@ -497,7 +499,32 @@ fn push_once(
             let r = UpdateReply::decode(&a).map_err(|e| (format!("bad answer: {e:?}"), false))?;
             match r.status {
                 status::OK => return Ok(r),
+                // Another program's update is running on the board (the board's `taken` is how far it is): this
+                // one waits for it to end, as long as a lexicon takes. A tool that is gone gives way in seconds
+                status::BUSY if op == UpdateOp::Begin && r.taken > 0 && !waits_for_other => {
+                    waits_for_other = true;
+                    deadline = Instant::now() + OTHER_UPDATE_WAIT;
+                    eprintln!(
+                        "the board is taking another update ({} KB of it so far): waiting for that one to end",
+                        r.taken >> 10
+                    );
+                }
                 status::BUSY if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                status::BUSY if waits_for_other => {
+                    return Err((
+                        format!(
+                            "{op:?}: another update is still running on the board after {} minutes ({} KB of \
+                             it taken); nothing was written",
+                            OTHER_UPDATE_WAIT.as_secs() / 60,
+                            r.taken >> 10
+                        ),
+                        false,
+                    ));
+                }
+                // Starting over after the brain went away under the push (it restarted): until it is back
+                status::NO_BRAIN if op == UpdateOp::Begin && again && Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(1));
                 }
                 status::BRAIN => {
@@ -548,8 +575,46 @@ fn push_once(
     Ok(())
 }
 
+/// One lykboard-calib writes the brain at a time: held (a lock on a file in the temp folder) by `brain flash`,
+/// `dict push`, `lexicon push` and `brain recover` while they run, so a second one started meanwhile (another
+/// terminal, an agent) waits its turn instead of the two fighting over the board's one update. The board refuses a
+/// second update itself too ([`steno_hands::tagteam::UPDATE_OWNED_MS`]); this is for tools on one computer, and for a
+/// board whose firmware does not yet.
+pub struct UpdateLock(#[allow(dead_code)] std::fs::File);
+
+/// Where [`UpdateLock`]'s file is.
+pub fn update_lock_path() -> std::path::PathBuf {
+    std::env::temp_dir().join("lykboard-calib-update.lock")
+}
+
+/// Take the update lock at `path`, waiting for the tool that holds it (`waiting` is called once, before the wait).
+/// `None` when the file cannot be opened or locked: the update goes on without (the board's own refusal remains).
+pub fn update_lock(path: &std::path::Path, waiting: &mut dyn FnMut()) -> Option<UpdateLock> {
+    use std::fs::{OpenOptions, TryLockError};
+    // Another user's file (sudo) may only open for reading: a lock needs no more
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .or_else(|_| OpenOptions::new().read(true).open(path))
+        .ok()?;
+    match file.try_lock() {
+        Ok(()) => Some(UpdateLock(file)),
+        Err(TryLockError::WouldBlock) => {
+            waiting();
+            file.lock().ok()?;
+            Some(UpdateLock(file))
+        }
+        Err(TryLockError::Error(_)) => None,
+    }
+}
+
 /// How long the tool waits for the answer to a begin or a chunk: past the board's own wait for the brain.
 const STEP_WAIT: Duration = Duration::from_secs(20);
+/// How long a begin waits for another program's update to end (a 37.7 MB dictionary at 45 KB/s is 14 minutes).
+const OTHER_UPDATE_WAIT: Duration = Duration::from_secs(20 * 60);
 
 /// Where the partition table sits in a merged image, and the size of one entry.
 const PARTITION_TABLE: (usize, usize) = (0x8000, 32);
@@ -1676,6 +1741,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!((a.status, a.taken), (status::WRONG_PHASE, 0));
+        // The tool gives its update up (the board keeps it for its tool until then: another begin would wait)
+        let give_up = BrainUpdate {
+            target: Part::Dict,
+            op: UpdateOp::Abort,
+            offset: 0,
+            data: &[],
+        };
+        sim.exchange(&give_up.encode().unwrap(), Duration::from_secs(5))
+            .unwrap();
         // A CRC that does not match: the brain says so at commit, nothing goes live
         let mut wrong = data.clone();
         let crc = steno_protocol::crc::crc32(&data);
@@ -2375,5 +2449,175 @@ mod tests {
         sim.flash.borrow_mut().lexicon_writable = false;
         let e = push(&sim, Part::Lexicon, &[1; 100], 1, &mut |_| {}).unwrap_err();
         assert!(e.contains("not supported"), "{e}");
+    }
+
+    #[test]
+    fn a_second_tool_waits_for_the_first_ones_update_lock() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let path = std::env::temp_dir().join(format!(
+            "lykboard-calib-update-test-{}.lock",
+            std::process::id()
+        ));
+        let first = update_lock(&path, &mut || panic!("nobody holds it yet")).unwrap();
+        let released = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            let second = s.spawn(|| {
+                let mut waited = false;
+                let lock = update_lock(&path, &mut || waited = true);
+                // Only once the first let go
+                assert!(lock.is_some() && waited);
+                assert!(released.load(Ordering::SeqCst));
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            released.store(true, Ordering::SeqCst);
+            drop(first);
+            second.join().unwrap();
+        });
+        // Free again: taken at once
+        assert!(update_lock(&path, &mut || panic!("still held")).is_some());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// One step of another program's update on the same vendor interface (a second lykboard-calib, the web page):
+    /// the board's answer to it.
+    fn rival(sim: &Sim, target: Part, op: UpdateOp, offset: u32, data: &[u8]) -> UpdateReply {
+        let report = BrainUpdate {
+            target,
+            op,
+            offset,
+            data,
+        }
+        .encode()
+        .unwrap();
+        let a = sim.exchange(&report, Duration::from_secs(2)).unwrap();
+        UpdateReply::decode(&a).unwrap()
+    }
+
+    /// Two tools updated the brain at once on the board (2026-12-30: a lexicon push and a brain flash): each one's
+    /// begin dropped the other's update and each one's abort after its failure dropped it again ("Chunk at 168: out
+    /// of order (the board took 0 bytes)"), and the lexicon, erased in place by then, was gone. The update that runs
+    /// is the board's only one until it ends: another begin is told to wait, another target's abort ends nothing.
+    #[test]
+    fn another_programs_update_does_not_end_the_one_in_progress() {
+        for aborts_only in [false, true] {
+            let sim = Sim::new(true, 0);
+            sim.run_until_up();
+            sim.others.set(true);
+            sim.settle(1500);
+            let img = image(300_000, 9);
+            let (mut came, mut begin) = (false, None);
+            push(&sim, Part::Image, &img, 2, &mut |at| {
+                if at >= 100_000 && !came {
+                    came = true;
+                    if !aborts_only {
+                        begin = Some(rival(&sim, Part::Lexicon, UpdateOp::Begin, 5000, &[0; 8]));
+                    }
+                    // Its tool gives up and tidies up after itself
+                    rival(&sim, Part::Lexicon, UpdateOp::Abort, 0, &[]);
+                }
+            })
+            .unwrap_or_else(|e| {
+                panic!("the push in progress failed (aborts only: {aborts_only}): {e}")
+            });
+            assert!(came);
+            if let Some(r) = begin {
+                assert_eq!(r.status, status::BUSY, "the second begin is told to wait");
+                assert!(r.taken >= 100_000, "... and how far the running update is");
+            }
+            let flash = sim.flash.borrow();
+            assert_eq!(flash.live[Part::Image as usize], Some(2));
+            assert_eq!(&flash.parts[Part::Image as usize][..img.len()], &img[..]);
+            assert_eq!(flash.live[Part::Lexicon as usize], None);
+        }
+    }
+
+    /// The brain restarts under a push (another update's commit, a panic): the board says so (not "out of order"),
+    /// and the push starts over once the brain is back, by itself.
+    #[test]
+    fn a_push_whose_brain_restarted_under_it_starts_over_and_completes() {
+        // The tool's next step comes at once, or only when the brain is long back up
+        for pause in [0, 2500] {
+            let sim = Sim::new(true, 0);
+            sim.run_until_up();
+            sim.others.set(true);
+            let data = image(120_000, 5);
+            let mut restarted = false;
+            push(&sim, Part::Dict, &data, 42, &mut |at| {
+                if at >= 60_000 && !restarted {
+                    restarted = true;
+                    sim.reboot(*sim.now.borrow());
+                    sim.settle(pause);
+                }
+            })
+            .unwrap_or_else(|e| panic!("pause {pause}: {e}"));
+            assert!(restarted);
+            let flash = sim.flash.borrow();
+            assert_eq!(flash.live[Part::Dict as usize], Some(42));
+            assert_eq!(&flash.parts[Part::Dict as usize][..data.len()], &data[..]);
+        }
+    }
+
+    /// A push started the moment another one's commit is answered: the brain is about to restart into what was
+    /// written. The begin waits for it to be back instead of dying with the old session.
+    #[test]
+    fn a_push_right_after_another_waits_for_the_brain_to_be_back() {
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        sim.others.set(true);
+        let (dict, img) = (image(30_000, 4), image(90_000, 6));
+        push(&sim, Part::Dict, &dict, 42, &mut |_| {}).unwrap();
+        push(&sim, Part::Image, &img, 2, &mut |_| {}).unwrap();
+        let flash = sim.flash.borrow();
+        assert_eq!(flash.live[Part::Dict as usize], Some(42));
+        assert_eq!(flash.live[Part::Image as usize], Some(2));
+        assert_eq!(&flash.parts[Part::Image as usize][..img.len()], &img[..]);
+    }
+
+    /// A tool killed half way leaves its update on the board. Nothing else may begin while it may still be driven
+    /// ([`steno_hands::tagteam::UPDATE_OWNED_MS`] since its last step); after that the next begin takes over, and one
+    /// nobody drives for [`steno_hands::tagteam::UPDATE_IDLE_MS`] is dropped on both chips (the status said
+    /// "update in progress" for ever).
+    #[test]
+    fn an_update_nobody_drives_any_more_gives_way_and_is_dropped() {
+        use steno_hands::tagteam::{UPDATE_IDLE_MS, UPDATE_OWNED_MS};
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        let begun = rival(&sim, Part::Dict, UpdateOp::Begin, 10_000, &[0; 8]);
+        assert_eq!(begun.status, status::OK);
+        assert_eq!(
+            rival(&sim, Part::Dict, UpdateOp::Chunk, 0, &[7; 56]).status,
+            status::OK
+        );
+        // Its tool is gone. At once, another's begin waits
+        assert_eq!(
+            rival(&sim, Part::Image, UpdateOp::Begin, 5000, &[0; 8]).status,
+            status::BUSY
+        );
+        sim.settle(UPDATE_OWNED_MS + 10);
+        let img = image(60_000, 6);
+        push(&sim, Part::Image, &img, 2, &mut |_| {}).unwrap();
+        assert_eq!(sim.flash.borrow().live[Part::Image as usize], Some(2));
+
+        // Nobody else comes: the board and the brain drop it by themselves
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        assert_eq!(
+            rival(&sim, Part::Dict, UpdateOp::Begin, 10_000, &[0; 8]).status,
+            status::OK
+        );
+        sim.settle(300);
+        assert!(sim.tt.borrow().busy() && sim.session.borrow().updater.busy());
+        sim.settle(UPDATE_IDLE_MS + 500);
+        assert!(
+            !sim.tt.borrow().busy(),
+            "the board still says update in progress"
+        );
+        assert!(
+            !sim.session.borrow().updater.busy(),
+            "the brain still says Updating"
+        );
+        // The tool, had it only slept: told its update is over, not "out of order"
+        let late = rival(&sim, Part::Dict, UpdateOp::Chunk, 0, &[7; 56]);
+        assert_eq!(late.status, status::TIMEOUT);
     }
 }
