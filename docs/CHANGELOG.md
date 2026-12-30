@@ -2,6 +2,14 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits, from `private/purchased.md` and from re-running the checks on the dates named; current status and open items are in `STATUS.md`. The keyboard PCB and the FR4 plate are ordered and shipped (12-13, 12-16); nothing has been assembled and no firmware has run on a board. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-30 (analog WASD shows on the keys)
+
+- **Why:** the owner could not tell analog WASD was on (on the Fn layer G was a plain blue key, nothing showed the mode); it was on in typing and off in gaming.
+- **Now:** while analog WASD is on in the active profile its four keys are steady gold `ffc800` at the Caps indicator's level over every look (the game mode indicator's mechanism, `steno_leds::engine::WASD_ON`); held Fn, G is bright gold on and dim white off; a toggle in the same profile flashes the four keys (on two gold pulses, 360 ms; off one white flash, 240 ms). A profile switch shows the new profile's state at once, without a flash. Calibration, alerts and tests still cover it; LEDs off, low power and an unconfigured USB show nothing; under the 120 mA cap (`the_brightest_frames_at_the_top_stay_under_the_cap` case 8).
+- **Gold** because no profile background (gaming red-orange, typing blue, steno green, raw white) and not the game pink; the nav layer's yellow is the only colour it is near, only while nav is held.
+- **Also:** `lykboard-calib heartbeat` prints the active profile's analog WASD (`"analog_wasd"` in `--json`); the WebHID page names the profile and says on/off, Fn+G, `profile save`. `docs/USAGE.md` "Analog WASD": per profile, Fn+G is RAM only, `profile save` keeps it.
+- **Tests:** `leds/tests/leds.rs` (every look x slot x brightness on/off, Fn held, the other layers and the rescue light, glow, depth view, knob meter, calibration/alerts/tests over it, both flashes, profile switch without a flash, power-up, low power and LEDs off, the cap), `common/tests/ledsvc.rs` (Fn+G's hint from the keymap, the four keys through the service), `calib` heartbeat. Not flashed.
+
 ## 2026-12-30 (analog WASD: triggers and a per-slot map, "racing" for Rocket League)
 
 - **Why:** in Rocket League with analog WASD the owner could steer but not drive: on a controller the game's throttle is the right trigger and brake / reverse the left one, the left stick's up and down only pitch the car in the air, and the board's pad had no triggers.

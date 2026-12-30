@@ -167,7 +167,7 @@ Keys not listed do what they do without Fn. A key keeps the action it had when i
 | [ ] | Zoom out, in |
 | A S D F | Super, Alt, Ctrl, Shift (plain modifiers) |
 | ; | right Super |
-| G | analog WASD on / off |
+| G | analog WASD on / off for the active profile (G gold while it is on, dim white while off) |
 | H J K L | Left, Down, Up, Right |
 | \ | Lock screen |
 | Z X C V | Mail, Files, Calculator, Task manager |
@@ -331,6 +331,18 @@ each key goes:
 calib wasd set gaming analog --map racing && calib profile save gaming
 calib wasd get gaming            # mode, keys, map: "map racing (W=RT A=LX- S=LT D=LX+)"
 ```
+
+- **Per profile.** Each profile (gaming, typing, steno, raw) has its own setting; it follows the active profile.
+- **Fn+G** flips it for the active profile, in RAM: a replug or power cycle brings back what is saved.
+- **To make it stick**, save that profile: `calib profile save gaming` (or `calib wasd set gaming analog && calib
+  profile save gaming` without switching to it).
+- **How you see it:**
+  - on: W A S D steady gold (`ffc800`) in every look, also held Fn and in the depth view at rest; off: nothing extra.
+  - held Fn: G bright gold when on, dim white when off.
+  - toggled: the four keys pulse gold twice (on) or flash white once (off), under 0.4 s.
+  - `calib heartbeat` says `analog WASD on` / `off` for the active profile (`"analog_wasd"` with `--json`);
+    `calib wasd get <profile>` for any profile; the WebHID page's settings list it for the active profile.
+- The LEDs off, the low-power profile or an unconfigured USB show nothing, as for every indicator.
 
 **Rocket League:** use `racing`. On a controller the game drives with the triggers (RT throttle, LT brake and
 reverse); the left stick's up and down only pitch the car in the air. With `stick`, A and D steer but W and S do
