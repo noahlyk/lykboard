@@ -909,6 +909,7 @@ fn vectors() -> Value {
                     release_point: 300,
                     rapid_trigger: true,
                     rt_auto: false,
+                    tune: false,
                     rt_press: 21,
                     rt_release: 22,
                     top_deadzone: 23,

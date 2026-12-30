@@ -22,7 +22,7 @@
 //! The floor costs nothing per scan: it is applied when the engine compiles a profile (`Engine::set_noise_floor`).
 //! Wired, it is not set and the engine is exactly what it was.
 
-use crate::calib::{Calibration, KeyCalibration};
+use crate::calib::{Calibration, KeyCal, KeyCalibration};
 use crate::keytable::NUM_KEYS;
 use crate::rt::RtConfig;
 use crate::settings::TRAVEL_FULL;
@@ -38,24 +38,57 @@ pub const MAX_DEADZONE: u32 = 150;
 pub const MAX_SENSITIVITY: u32 = 250;
 pub const MAX_ACTUATION: u32 = 600;
 
+/// A calibration's rest and held-down noise in travel units, rounded up (0: not measured).
+pub fn noise_pm(c: &KeyCal) -> (u16, u16) {
+    let span = u32::from(c.span()).max(1);
+    let pm = |lsb: u16| {
+        let n = (u32::from(lsb) * u32::from(TRAVEL_FULL)).div_ceil(span);
+        n.min(u32::from(TRAVEL_FULL)) as u16
+    };
+    (pm(c.noise), pm(c.noise_bottom))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoiseFloor {
     /// Rest noise p2p of each key in travel units (0: unknown or none).
     travel: [u16; NUM_KEYS],
+    /// Held-down noise p2p of each key in travel units (0: not measured).
+    held: [u16; NUM_KEYS],
+    /// These are the noises the keys meet now, so a marked game key may be tuned to them (`gametune`).
+    tuning: bool,
 }
 
 impl NoiseFloor {
     /// From the calibration in use. Keys without a calibration (fallback, disabled) have no floor.
     pub fn from_calibration(cal: &Calibration) -> Self {
         let mut travel = [0u16; NUM_KEYS];
-        for (t, k) in travel.iter_mut().zip(cal.keys.iter()) {
+        let mut held = [0u16; NUM_KEYS];
+        for (i, k) in cal.keys.iter().enumerate() {
             if let KeyCalibration::Calibrated(c) = k {
-                let span = u32::from(c.span()).max(1);
-                let n = (u32::from(c.noise) * u32::from(TRAVEL_FULL)).div_ceil(span);
-                *t = n.min(u32::from(TRAVEL_FULL)) as u16;
+                (travel[i], held[i]) = noise_pm(c);
             }
         }
-        Self { travel }
+        Self {
+            travel,
+            held,
+            tuning: true,
+        }
+    }
+
+    /// `on` false: no key is tuned from these figures (the radio runs and they were measured without it).
+    #[must_use]
+    pub const fn with_tuning(mut self, on: bool) -> Self {
+        self.tuning = on;
+        self
+    }
+
+    /// `cfg` (this key's configuration in force) tuned to its noise, when these figures allow it.
+    pub fn tuned(&self, key: usize, cfg: RtConfig) -> RtConfig {
+        if !self.tuning {
+            return cfg;
+        }
+        let held = self.held.get(key).copied().unwrap_or(0);
+        crate::gametune::tune(self.travel_noise(key), held, &cfg).0
     }
 
     /// The rest noise of a key in travel units.
@@ -71,7 +104,12 @@ impl NoiseFloor {
 
     /// `cfg` with this key's thresholds raised to its floor. A key with no noise gets `cfg` back unchanged.
     pub fn apply(&self, key: usize, cfg: RtConfig) -> RtConfig {
-        let n = u32::from(self.travel_noise(key));
+        Self::raise(self.travel_noise(key), cfg)
+    }
+
+    /// `apply` for a key with rest noise `noise` (travel units).
+    pub fn raise(noise: u16, cfg: RtConfig) -> RtConfig {
+        let n = u32::from(noise);
         if n == 0 {
             return cfg;
         }

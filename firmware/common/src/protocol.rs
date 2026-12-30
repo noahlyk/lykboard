@@ -718,7 +718,7 @@ impl Request {
             cmd::SET_KEY_PARAMS => {
                 let s = slot()?;
                 let mask = at(2)?;
-                if mask == 0 || mask & !field::ALL != 0 {
+                if mask & (field::ALL | field::TUNE) == 0 {
                     return Err(Status::BadArgument);
                 }
                 let params = b

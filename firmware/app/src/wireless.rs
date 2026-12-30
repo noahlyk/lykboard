@@ -807,7 +807,7 @@ impl Rig {
         let wireless = plan.source != Source::Wired;
         if wireless != self.floor_on || CAL_CHANGED.swap(false, Ordering::Relaxed) {
             self.floor_on = wireless;
-            recompile_floor(shared);
+            recompile_floor(shared, wireless);
         }
         shared
             .profiles
@@ -878,11 +878,11 @@ impl Rig {
 /// changed, so in flash and not in the ITCM with the pass that asks.
 #[cold]
 #[inline(never)]
-fn recompile_floor(shared: &mut super::Shared) {
-    shared
-        .profiles
-        .engine
-        .set_noise_floor(Some(NoiseFloor::from_calibration(&shared.cal)));
+fn recompile_floor(shared: &mut super::Shared, wireless: bool) {
+    // game keys are tuned to noise measured as they run: with the radio only if the calibration had it
+    let floor =
+        NoiseFloor::from_calibration(&shared.cal).with_tuning(!wireless || shared.cal.radio);
+    shared.profiles.engine.set_noise_floor(Some(floor));
 }
 
 // ---------------------------------------------------------------------------------------------------------------

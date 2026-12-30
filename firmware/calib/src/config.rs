@@ -543,6 +543,7 @@ fn parse_slot(name: &str, n: &Node, notes: &mut Vec<String>) -> Result<SlotCfg, 
                         release_point: g[1].as_depth("release_point", 0, 1000)? as u16,
                         rapid_trigger: rt_mode_of(g[2])? != RtMode::Off,
                         rt_auto: rt_mode_of(g[2])? == RtMode::Auto,
+                        tune: false, // not in the file: the board's mark stays (`field::ALL` leaves it alone)
                         rt_press: g[3].as_depth("rt_press", 0, 1000)? as u16,
                         rt_release: g[4].as_depth("rt_release", 0, 1000)? as u16,
                         top_deadzone: g[5].as_depth("top_deadzone", 0, 1000)? as u16,
@@ -886,7 +887,7 @@ fn c(s: &mut String, ind: usize, text: &str) {
 fn key_line(id: &str, k: &KeyParams) -> String {
     let mm = |pm: u16| crate::profiles::mm_text(pm);
     format!(
-        "{id}: (actuation: {}, release_point: {}, rapid_trigger: {}, rt_press: {}, rt_release: {}, top_deadzone: {}, bottom_deadzone: {}), // mm: {} {} {} {} {} {}",
+        "{id}: (actuation: {}, release_point: {}, rapid_trigger: {}, rt_press: {}, rt_release: {}, top_deadzone: {}, bottom_deadzone: {}), // mm: {} {} {} {} {} {}{}",
         k.actuation,
         k.release_point,
         k.mode().name(),
@@ -899,7 +900,12 @@ fn key_line(id: &str, k: &KeyParams) -> String {
         mm(k.rt_press),
         mm(k.rt_release),
         mm(k.top_deadzone),
-        mm(k.bottom_deadzone)
+        mm(k.bottom_deadzone),
+        if k.tune {
+            "; gametune is on for this key: it may run lower (`lykboard-calib gametune`)"
+        } else {
+            ""
+        }
     )
 }
 
@@ -1575,7 +1581,11 @@ fn plan_slot<L: ConfigLink>(
             }
         }
         for (i, k) in &sc.keys {
-            if have[*i] != *k {
+            let same = KeyParams {
+                tune: k.tune,
+                ..have[*i]
+            } == *k;
+            if !same {
                 p.lines.push(format!(
                     "keys {name} {}: {}",
                     KEY_IDS[*i],

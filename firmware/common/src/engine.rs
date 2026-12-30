@@ -45,7 +45,7 @@ use crate::keytable::NUM_KEYS;
 use crate::noisefloor::NoiseFloor;
 use crate::profile::{
     GAMING_SLOT, KeyParams, NUM_SLOTS, Profile, ProfileError, ProfileSet, RtMode, STENO_SLOT,
-    TYPING_SLOT,
+    TYPING_SLOT, field,
 };
 use crate::rt::{KeyState, RtConfig, Scaler};
 use crate::socd::{MAX_SOCD_PAIRS, PairState, SocdPair};
@@ -489,6 +489,12 @@ impl Engine {
         target: KeyTarget<'_>,
         params: &KeyParams,
     ) -> Result<usize, ProfileError> {
+        if mask & field::TUNE != 0 && params.tune && n != GAMING_SLOT {
+            return Err(ProfileError::BadParams(
+                0,
+                "only the gaming slot's keys are tuned",
+            ));
+        }
         let slot = self.slots.get_mut(n).ok_or(ProfileError::BadSlot)?;
         let changed = match target {
             KeyTarget::One(k) => slot.set_keys(&[k], mask, params)?,
@@ -592,7 +598,11 @@ impl Engine {
             }
             let want = self.rt_wanted(i);
             if self.cfg[i].rapid_trigger != want {
-                if self.rt[i].idle() {
+                if self.tuned(i) {
+                    // its thresholds change with it: at rest only (`apply_held_over`, next)
+                    self.held_over[i] = true;
+                    self.any_held_over = true;
+                } else if self.rt[i].idle() {
                     self.cfg[i].rapid_trigger = want;
                     changed = true;
                 } else {
@@ -611,7 +621,17 @@ impl Engine {
         let k = self.slots[self.keys_slot()].keys[i].to_rt();
         let mut c = self.noise.as_ref().map_or(k, |floor| floor.apply(i, k));
         c.rapid_trigger = self.rt_wanted(i);
+        if self.tuned(i)
+            && let Some(floor) = &self.noise
+        {
+            c = floor.tuned(i, c);
+        }
         c
+    }
+
+    /// Key `i` is marked for tuning to its own noise (`gametune`), in the slot whose parameters run.
+    const fn tuned(&self, i: usize) -> bool {
+        self.keys_slot() == GAMING_SLOT && self.slots[GAMING_SLOT].keys[i].tune
     }
 
     /// Whether key `i` still runs on the thresholds of the slot it went down in (see the module).
@@ -660,8 +680,9 @@ impl Engine {
             let changed = new != self.cfg[i];
             // A key that is down when the slot changes stays on what it went down with, until it is up; so does a key
             // not at rest when the typed-text parameters come or go (`set_text_keys`: typing's shallower actuation
-            // must not press a key that is on its way up from a stroke)
-            let resting = !self.text_changed
+            // must not press a key that is on its way up from a stroke), and a key tuned to its noise: a finger
+            // may rest on it past its new actuation point
+            let resting = !(self.text_changed || self.tuned(i))
                 || reseed.is_none_or(|(depths, _)| {
                     self.rt[i].idle() && Scaler::new(&new).apply(depths[i]) <= new.reset_point()
                 });

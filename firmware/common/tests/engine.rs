@@ -750,10 +750,16 @@ fn skipping_keys_whose_depth_stood_still_changes_nothing() {
                         let p = KeyParams {
                             rapid_trigger: n & 1 == 0,
                             rt_auto: n & 2 == 0,
+                            tune: slot == GAMING_SLOT && n & 4 == 0,
                             ..KeyParams::gaming()
                         };
-                        e.set_key_params(slot, field::RAPID_TRIGGER, KeyTarget::All, &p)
-                            .unwrap();
+                        e.set_key_params(
+                            slot,
+                            field::RAPID_TRIGGER | field::TUNE,
+                            KeyTarget::All,
+                            &p,
+                        )
+                        .unwrap();
                     }
                 }
             }

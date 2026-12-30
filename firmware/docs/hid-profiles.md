@@ -59,7 +59,7 @@ not measured, so there are no millimetres.
 | 6 | 2 | `rt_release` | rapid trigger release sensitivity (1..1000) |
 | 8 | 2 | `top_deadzone` | readings at or below read as 0 |
 | 10 | 2 | `bottom_deadzone` | readings at or above `1000 - bottom_deadzone` read as 1000 |
-| 12 | 1 | flags | bit 0 = rapid trigger on; bit 1 = **auto** (see below); bits 2-7 reserved, must be 0 |
+| 12 | 1 | flags | bit 0 = rapid trigger on; bit 1 = **auto** (see below); bit 2 = **tuned to its noise** (`gametune`, gaming slot only, see below); bits 3-7 reserved, must be 0 |
 
 **Rapid trigger mode (flags bits 0-1).** `0b00` off, `0b01` on (forced, what every earlier firmware and host wrote for
 "on"), `0b10` or `0b11` auto. The firmware writes auto as `0b11`, so a reader that only knows bit 0 still sees
@@ -135,7 +135,7 @@ An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
 - **GetProfile** returns up to 4 keys per report (`first .. first + count`); read all 76 keys with `first` = 0, 4, 8, ...
   (`count` is 4 except for the last report).
 - **SetKeyParams field mask**: bit 0 `actuation`, 1 `release_point`, 2 rapid trigger flag, 3 `rt_press`, 4
-  `rt_release`, 5 `top_deadzone`, 6 `bottom_deadzone`, bit 7 reserved (must be 0). Only the masked fields are taken from
+  `rt_release`, 5 `top_deadzone`, 6 `bottom_deadzone`, 7 the tuned flag (flags bit 2; a firmware from before it answers `BadArgument`; another slot than gaming: `BadParams`). A write of all the numbers (mask 0x7F) leaves that flag as it is. Only the masked fields are taken from
   the request; the others keep their value per key. The result is validated per key and the whole command is applied
   or refused, never half.
 - **Key bitmap**: bit k of byte `16 + k/8` (bit `k%8`) selects key k. One key, a list and all keys are all bitmaps

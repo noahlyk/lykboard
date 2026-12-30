@@ -49,6 +49,7 @@ pub mod flash_layout;
 pub mod fnlight;
 pub mod frontend;
 pub mod gamepad;
+pub mod gametune;
 pub mod health;
 pub mod hid;
 pub mod keymap;

@@ -36,6 +36,7 @@ fn board_with_different_profiles() -> Board {
                 release_point: 700,
                 rapid_trigger: false,
                 rt_auto: false,
+                tune: false,
                 rt_press: 60,
                 rt_release: 60,
                 top_deadzone: 40,

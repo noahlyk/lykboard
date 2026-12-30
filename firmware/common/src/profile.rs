@@ -103,14 +103,18 @@ pub mod field {
     pub const RT_RELEASE: u8 = 1 << 4;
     pub const TOP_DEADZONE: u8 = 1 << 5;
     pub const BOTTOM_DEADZONE: u8 = 1 << 6;
-    /// Every field.
+    /// Every value. `TUNE` is not one: writing a key's numbers leaves its mark alone.
     pub const ALL: u8 = 0x7F;
+    /// `KeyParams::tune`.
+    pub const TUNE: u8 = 1 << 7;
 }
 
 const FLAG_RAPID_TRIGGER: u8 = 1 << 0;
 /// Rapid trigger follows the key's binding (`rtauto`). Always stored together with `FLAG_RAPID_TRIGGER` by this
 /// firmware; a stored page or request with only this bit is read the same.
 const FLAG_RT_AUTO: u8 = 1 << 1;
+/// `KeyParams::tune`. A firmware from before it refuses a page holding one, so it is only set on request.
+const FLAG_TUNE: u8 = 1 << 2;
 
 /// Rapid trigger mode of one key, as the host sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,6 +162,9 @@ pub struct KeyParams {
     pub rapid_trigger: bool,
     /// Auto mode: the engine enables rapid trigger per key from the key's binding (`rtauto`).
     pub rt_auto: bool,
+    /// Gaming slot only: the key runs on thresholds worked out from its own noise (`gametune`) where those are lower.
+    /// The numbers here stay as they are.
+    pub tune: bool,
     pub rt_press: u16,
     pub rt_release: u16,
     pub top_deadzone: u16,
@@ -189,6 +196,7 @@ impl KeyParams {
             release_point: rt.actuation - rt.release_hysteresis,
             rapid_trigger: rt.rapid_trigger,
             rt_auto: false,
+            tune: false,
             rt_press: rt.rt_press_sensitivity,
             rt_release: rt.rt_release_sensitivity,
             top_deadzone: rt.top_deadzone,
@@ -249,6 +257,9 @@ impl KeyParams {
         if mask & field::BOTTOM_DEADZONE != 0 {
             k.bottom_deadzone = from.bottom_deadzone;
         }
+        if mask & field::TUNE != 0 {
+            k.tune = from.tune;
+        }
         k
     }
 
@@ -261,7 +272,8 @@ impl KeyParams {
         b[8..10].copy_from_slice(&self.top_deadzone.to_le_bytes());
         b[10..12].copy_from_slice(&self.bottom_deadzone.to_le_bytes());
         b[12] = (u8::from(self.rapid_trigger || self.rt_auto) * FLAG_RAPID_TRIGGER)
-            | (u8::from(self.rt_auto) * FLAG_RT_AUTO);
+            | (u8::from(self.rt_auto) * FLAG_RT_AUTO)
+            | (u8::from(self.tune) * FLAG_TUNE);
         b
     }
 
@@ -270,7 +282,7 @@ impl KeyParams {
         let b = b.get(..KEY_PARAMS_LEN)?;
         let u16_at = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]);
         let flags = b[12];
-        if flags & !(FLAG_RAPID_TRIGGER | FLAG_RT_AUTO) != 0 {
+        if flags & !(FLAG_RAPID_TRIGGER | FLAG_RT_AUTO | FLAG_TUNE) != 0 {
             return None;
         }
         Some(Self {
@@ -282,6 +294,7 @@ impl KeyParams {
             bottom_deadzone: u16_at(10),
             rapid_trigger: flags & (FLAG_RAPID_TRIGGER | FLAG_RT_AUTO) != 0,
             rt_auto: flags & FLAG_RT_AUTO != 0,
+            tune: flags & FLAG_TUNE != 0,
         })
     }
 
@@ -293,6 +306,7 @@ impl KeyParams {
             release_point: 80,
             rapid_trigger: true,
             rt_auto: true,
+            tune: false,
             rt_press: 40,
             rt_release: 40,
             top_deadzone: 30,
@@ -313,6 +327,7 @@ impl KeyParams {
             release_point: 850,
             rapid_trigger: false,
             rt_auto: false,
+            tune: false,
             rt_press: 60,
             rt_release: 60,
             top_deadzone: 40,
@@ -330,6 +345,7 @@ impl KeyParams {
             release_point: 450,
             rapid_trigger: true,
             rt_auto: true,
+            tune: false,
             rt_press: 100,
             rt_release: 100,
             top_deadzone: 40,

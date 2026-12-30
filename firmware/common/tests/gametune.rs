@@ -1,0 +1,275 @@
+//! Game keys tuned to their own noise (`gametune`): what the thresholds are, when the present ones stay, that the mark
+//! is the gaming slot's alone and survives the page, and that changing it never presses a key. Long runs on simulated
+//! noise: `common/examples/gametune_sim.rs`.
+
+// Same pedantic opt-outs as common/src/lib.rs.
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::float_cmp,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::map_unwrap_or,
+    clippy::match_same_arms,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::needless_pass_by_value,
+    clippy::redundant_closure_for_method_calls,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unused_self,
+    clippy::suboptimal_flops,
+    clippy::missing_const_for_fn
+)]
+
+#[path = "util/gauss.rs"]
+mod gauss;
+
+use steno_common::calib::{CalPage, Calibration, KeyCal};
+use steno_common::engine::{Engine, KeyTarget};
+use steno_common::frontend::Frontend;
+use steno_common::gametune::{
+    ACT_FLOOR, HYST_MULT, MAX_REST_NOISE, STEP_MULT, Verdict, magnet_mm100, tune, unscaled,
+    unscaled_step,
+};
+use steno_common::keytable::NUM_KEYS;
+use steno_common::noisefloor::NoiseFloor;
+use steno_common::profile::{GAMING_SLOT, KeyParams, ProfileSet, TYPING_SLOT, field};
+use steno_common::rt::RtConfig;
+
+const K: usize = 20;
+const MARKED: KeyParams = KeyParams {
+    tune: true,
+    ..KeyParams::gaming()
+};
+
+fn calibration(noise: u16, held: u16) -> Calibration {
+    Calibration::from_page(&CalPage {
+        keys: [KeyCal {
+            rest: 2100,
+            bottom: 600,
+            noise,
+            noise_bottom: held,
+        }; NUM_KEYS],
+        radio: false,
+    })
+}
+
+fn gaming(noise: u16, held: u16) -> Engine {
+    let mut set = ProfileSet::defaults();
+    set.boot_slot = GAMING_SLOT as u8;
+    let mut e = Engine::new(set);
+    e.set_noise_floor(Some(NoiseFloor::from_calibration(&calibration(
+        noise, held,
+    ))));
+    e.process(&[0; NUM_KEYS]);
+    e
+}
+
+fn mark(e: &mut Engine, on: bool) {
+    let p = KeyParams { tune: on, ..MARKED };
+    e.set_key_params(GAMING_SLOT, field::TUNE, KeyTarget::All, &p)
+        .unwrap();
+}
+
+fn at(depth: u16) -> [u16; NUM_KEYS] {
+    let mut d = [0; NUM_KEYS];
+    d[K] = depth;
+    d
+}
+
+fn present(noise: u16) -> RtConfig {
+    NoiseFloor::raise(noise, KeyParams::gaming().to_rt())
+}
+
+#[test]
+fn only_ever_lower_and_never_inside_the_noise() {
+    for rest in 0..=80u16 {
+        for held in 0..=80u16 {
+            let p = present(rest);
+            let (c, verdict) = tune(rest, held, &p);
+            assert_eq!(verdict == Verdict::Lowered, c.actuation < p.actuation);
+            assert!(c.actuation <= p.actuation);
+            assert!(c.rt_press_sensitivity <= p.rt_press_sensitivity);
+            assert!(c.rt_release_sensitivity <= p.rt_release_sensitivity);
+            assert_eq!(
+                (c.top_deadzone, c.bottom_deadzone),
+                (p.top_deadzone, p.bottom_deadzone)
+            );
+            if rest == 0 || rest > MAX_REST_NOISE {
+                assert_eq!(c, p);
+                continue;
+            }
+            if verdict == Verdict::Lowered {
+                let act = u32::from(unscaled(&c, c.actuation));
+                assert!(act >= ACT_FLOOR && act > 3 * u32::from(rest));
+                let zone_end = c.actuation - c.release_hysteresis;
+                assert!(zone_end >= 1, "a key that is up leaves the zone");
+                let hyst = u32::from(unscaled_step(&c, c.release_hysteresis));
+                assert!(hyst >= HYST_MULT * u32::from(rest));
+            }
+            if held == 0 {
+                assert_eq!(c.rt_release_sensitivity, p.rt_release_sensitivity);
+            } else if c.rt_release_sensitivity < p.rt_release_sensitivity {
+                let step = u32::from(unscaled_step(&c, c.rt_release_sensitivity));
+                assert!(step >= STEP_MULT * u32::from(rest.max(held)));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_numbers_for_a_key_like_the_boards() {
+    // 20 LSB of 1,500: 14 thousandths
+    let p = present(14);
+    let (c, _) = tune(14, 17, &p);
+    assert_eq!(unscaled(&p, p.actuation), 143, "0.50 mm");
+    assert_eq!(unscaled(&c, c.actuation), 63, "0.22 mm");
+    assert_eq!(c.rt_release_sensitivity, p.rt_release_sensitivity);
+    // a quiet key gets shorter steps too, once its held-down noise is known
+    let (quiet, _) = tune(4, 5, &present(4));
+    assert!(quiet.rt_release_sensitivity < present(4).rt_release_sensitivity);
+}
+
+#[test]
+fn a_key_without_rapid_trigger_keeps_its_thresholds() {
+    let p = RtConfig {
+        rapid_trigger: false,
+        ..present(14)
+    };
+    assert_eq!(tune(14, 17, &p), (p, Verdict::NoRapidTrigger));
+}
+
+#[test]
+fn off_by_default_and_back_to_exactly_the_present_values() {
+    let mut e = gaming(20, 25);
+    let before = *e.running_config(K).unwrap();
+    assert_eq!(before.actuation, 120);
+    mark(&mut e, true);
+    e.process(&at(0));
+    assert!(e.running_config(K).unwrap().actuation < 60);
+    assert_eq!(e.slot(GAMING_SLOT).unwrap().keys[K].actuation, 120);
+    mark(&mut e, false);
+    e.process(&at(0));
+    assert_eq!(*e.running_config(K).unwrap(), before);
+}
+
+#[test]
+fn the_other_slots_are_not_tuned() {
+    let mut e = gaming(20, 25);
+    let refused = e.set_key_params(TYPING_SLOT, field::TUNE, KeyTarget::All, &MARKED);
+    assert!(refused.is_err());
+    mark(&mut e, true);
+    e.activate(TYPING_SLOT).unwrap();
+    e.process(&at(0));
+    assert_eq!(e.running_config(K).unwrap().actuation, 400);
+}
+
+#[test]
+fn an_unmeasured_noise_or_the_radio_keeps_the_present_values() {
+    for (noise, tuning) in [(0, true), (20, false)] {
+        let mut e = gaming(noise, 0);
+        let before = *e.running_config(K).unwrap();
+        let floor = NoiseFloor::from_calibration(&calibration(noise, 0)).with_tuning(tuning);
+        e.set_noise_floor(Some(floor));
+        mark(&mut e, true);
+        e.process(&at(0));
+        assert_eq!(*e.running_config(K).unwrap(), before);
+    }
+}
+
+/// A finger rests on the key between the tuned actuation point and the present one while the mark goes on, while the
+/// slot is entered, and while the calibration changes: nothing is typed until the key has been up.
+#[test]
+fn a_change_never_presses_a_key_a_finger_rests_on() {
+    let mut e = gaming(20, 25);
+    let rested = at(100);
+    assert!(!e.process(&rested)[K]);
+    mark(&mut e, true);
+    for _ in 0..10 {
+        assert!(!e.process(&rested)[K], "the mark went on");
+    }
+    e.process(&at(0));
+    assert!(e.process(&rested)[K], "tuned once it has been up");
+    e.process(&at(0));
+
+    e.activate(TYPING_SLOT).unwrap();
+    e.process(&rested);
+    e.activate(GAMING_SLOT).unwrap();
+    for _ in 0..10 {
+        assert!(!e.process(&rested)[K], "the slot was entered");
+    }
+    e.process(&at(0));
+
+    e.set_noise_floor(None);
+    e.process(&at(0));
+    assert!(!e.process(&rested)[K]);
+    e.set_noise_floor(Some(NoiseFloor::from_calibration(&calibration(20, 25))));
+    for _ in 0..10 {
+        assert!(!e.process(&rested)[K], "a calibration was stored");
+    }
+}
+
+/// The key's binding stops and starts wanting rapid trigger (a layer): its thresholds follow, at rest only.
+#[test]
+fn rapid_trigger_auto_takes_the_tuning_with_it() {
+    let mut e = gaming(20, 25);
+    mark(&mut e, true);
+    e.process(&at(0));
+    e.set_rt_allow(&[false; NUM_KEYS]);
+    e.process(&at(0));
+    assert_eq!(e.running_config(K).unwrap().actuation, 120);
+    assert!(!e.rt_active(K));
+    e.process(&at(100));
+    e.set_rt_allow(&[true; NUM_KEYS]);
+    assert!(!e.process(&at(100))[K]);
+    e.process(&at(0));
+    assert!(e.rt_active(K) && e.running_config(K).unwrap().actuation < 60);
+}
+
+#[test]
+fn the_mark_is_stored_and_a_write_of_the_numbers_leaves_it() {
+    let mut set = ProfileSet::defaults();
+    assert!(set.slots.iter().all(|s| s.keys.iter().all(|k| !k.tune)));
+    set.slots[GAMING_SLOT].keys[K].tune = true;
+    assert_eq!(ProfileSet::deserialize(&set.serialize()), Ok(set.clone()));
+    let k = set.slots[GAMING_SLOT].keys[K].merge(field::ALL, &KeyParams::raw());
+    assert_eq!((k.tune, k.actuation), (true, 500));
+}
+
+/// Ten seconds a noise level, hands off: no key of 76 presses, at up to twice the stored noise, filtered or not.
+#[test]
+fn noise_alone_types_nothing() {
+    for (scale, filter) in [(1.0f32, true), (2.0, true), (2.0, false)] {
+        let mut e = gaming(25, 30);
+        mark(&mut e, true);
+        let mut front = Frontend::new(&calibration(25, 30), None);
+        if !filter {
+            front.set_rate(1);
+        }
+        let mut noise = gauss::Gauss::new(3);
+        let sigma = 25.0 / 4.9 * 1.732 * scale;
+        let mut depths = [0; NUM_KEYS];
+        for _ in 0..80_000 {
+            let raw = core::array::from_fn(|_| (2100.0 + noise.next() * sigma).round() as u16);
+            front.process(&raw, &mut depths);
+            assert!(!e.process(&depths).contains(&true), "{scale} {filter}");
+        }
+    }
+}
+
+#[test]
+fn the_field_estimate_spans_the_travel_and_bends_the_right_way() {
+    assert_eq!((magnet_mm100(0), magnet_mm100(1000)), (0, 350));
+    for pm in 1..=1000 {
+        assert!(magnet_mm100(pm) >= magnet_mm100(pm - 1));
+        let linear = u32::from(pm) * 350 / 1000;
+        assert!(u32::from(magnet_mm100(pm)) + 1 >= linear);
+    }
+}
