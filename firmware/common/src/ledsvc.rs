@@ -7,9 +7,7 @@ use crate::keymaps::{Keymap, LAYER_BASE};
 use crate::keytable::NUM_KEYS;
 use crate::keytable::key_index;
 use crate::knob::codes;
-use crate::ledmap::{
-    CAL_KEY, CAPS_KEY, LED_COUNT, LED_POS, RAW_GESTURE_KEY, led_of, mask_by_led, peak_by_led,
-};
+use crate::ledmap::{CAL_KEY, CAPS_KEY, LED_COUNT, LED_POS, RAW_GESTURE_KEY, led_of, peak_by_led};
 use crate::profile::RAW_SLOT;
 use crate::protocol::Status;
 use crate::protocol_led::{LedStatus, Request, TEST_STOP, apply, flag};
@@ -46,56 +44,95 @@ pub fn resolve(map: &Keymap, layers: &[u8], key: usize) -> Action {
 
 /// Layer indicator and modifier keys for the layers that are on.
 pub fn roles(map: &Keymap, layers: &[u8]) -> Roles {
-    let top = layers.last().copied().unwrap_or(LAYER_BASE);
-    let layer = Layer::from_u8(top);
-    let is_mod = |a: Action| match a {
-        Action::Key(u) => keyengine::is_modifier(u),
-        Action::OneShot(_) => true,
-        _ => false,
-    };
-    let own = |k: usize| {
-        let a = resolve(map, layers, k);
-        a != map.layers[LAYER_BASE as usize][k] && a != Action::Transparent && a != Action::NoOp
-    };
-    let mut layer_keys = if layer == Layer::Base {
-        0
-    } else {
-        mask_by_led(own)
-    };
-    let mut hints = Hints::default();
-    let mut led_keys = 0;
-    if layer != Layer::Base {
-        let of = |pick: &dyn Fn(Action) -> bool| {
-            mask_by_led(|k| own(k) && pick(resolve(map, layers, k)))
+    let mut build = RolesBuild::new(layers);
+    while !build.step(map, layers, NUM_KEYS) {}
+    build.roles()
+}
+
+/// [`roles`] a few keys at a time, for the LED task.
+///
+/// It shares its executor with the scan, and the roles of a new layer in one go held it for 0.9 ms on the board
+/// (every key resolved through the layers some twenty times over, once per mask). Here every key is resolved once
+/// and gives its bit to every mask it belongs to.
+///
+/// `map` and `layers` must be the same at every [`Self::step`] of one build; start a new one when they change.
+#[derive(Clone, Copy, Debug)]
+pub struct RolesBuild {
+    roles: Roles,
+    /// The next key to look at; `NUM_KEYS`: all done.
+    next: usize,
+}
+
+impl RolesBuild {
+    pub fn new(layers: &[u8]) -> Self {
+        let top = layers.last().copied().unwrap_or(LAYER_BASE);
+        let layer = Layer::from_u8(top);
+        let mut roles = Roles {
+            layer,
+            ..Roles::default()
         };
-        hints.caps = of(&|a| a == Action::Key(hk::CAPS_LOCK));
-        hints.f12 = of(&|a| a == Action::Key(hk::F12));
-        hints.game = of(&|a| a == Action::GameMode);
-        hints.knob = of(&|a| matches!(a, Action::Knob(_)));
-        led_keys = of(&|a| {
-            matches!(
-                a,
-                Action::Led(_) | Action::Knob(codes::LED_UP | codes::LED_DOWN)
-            )
-        });
-        for (n, m) in hints.profile.iter_mut().enumerate() {
-            *m = of(&|a| matches!(a, Action::Profile(s, _) if s as usize == n));
+        // Fn + Space is the raw profile's gesture, read from the physical keys (`rawgesture`), so no keymap says so
+        if layer == Layer::Fn
+            && let Some(l) = led_of(RAW_GESTURE_KEY)
+        {
+            roles.layer_keys |= bit(l);
+            roles.hints.profile[RAW_SLOT] |= bit(l);
         }
+        Self { roles, next: 0 }
     }
-    // Fn + Space is the raw profile's gesture, read from the physical keys (`rawgesture`), so no keymap says so
-    if layer == Layer::Fn
-        && let Some(l) = led_of(RAW_GESTURE_KEY)
-    {
-        layer_keys |= bit(l);
-        hints.profile[RAW_SLOT] |= bit(l);
+
+    /// The next `keys` keys. True when every key has been looked at.
+    pub fn step(&mut self, map: &Keymap, layers: &[u8], keys: usize) -> bool {
+        let end = self.next.saturating_add(keys).min(NUM_KEYS);
+        let r = &mut self.roles;
+        for k in self.next..end {
+            let Some(l) = led_of(k) else {
+                continue;
+            };
+            let a = resolve(map, layers, k);
+            let is_mod = match a {
+                Action::Key(u) => keyengine::is_modifier(u),
+                Action::OneShot(_) => true,
+                _ => false,
+            };
+            if is_mod {
+                r.mod_keys |= bit(l);
+            }
+            // a key with its own action on the top layer
+            if r.layer == Layer::Base
+                || a == map.layers[LAYER_BASE as usize][k]
+                || a == Action::Transparent
+                || a == Action::NoOp
+            {
+                continue;
+            }
+            r.layer_keys |= bit(l);
+            match a {
+                Action::Key(hk::CAPS_LOCK) => r.hints.caps |= bit(l),
+                Action::Key(hk::F12) => r.hints.f12 |= bit(l),
+                Action::GameMode => r.hints.game |= bit(l),
+                Action::Knob(c) => {
+                    r.hints.knob |= bit(l);
+                    if matches!(c, codes::LED_UP | codes::LED_DOWN) {
+                        r.led_keys |= bit(l);
+                    }
+                }
+                Action::Led(_) => r.led_keys |= bit(l),
+                Action::Profile(s, _) => {
+                    if let Some(m) = r.hints.profile.get_mut(s as usize) {
+                        *m |= bit(l);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.next = end;
+        end == NUM_KEYS
     }
-    let mod_keys = mask_by_led(|k| is_mod(resolve(map, layers, k)));
-    Roles {
-        layer,
-        layer_keys,
-        hints,
-        mod_keys,
-        led_keys,
+
+    /// The roles, once [`Self::step`] has said that every key is in.
+    pub const fn roles(&self) -> Roles {
+        self.roles
     }
 }
 

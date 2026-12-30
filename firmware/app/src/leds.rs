@@ -7,7 +7,9 @@
 //! scan can start at most one slice late. The slices were four of 19 LEDs, "about 10 us (counted, not measured)";
 //! measured on the board (2026-12-29, `lykboard-calib diag`, tasks) every tick had a poll of 50 us or more and the
 //! longest was 914 us, each of them a late scan. Now a slice is 4 LEDs, the tick's reading of the keyboard and its
-//! bookkeeping are slices of their own, and the longest of each kind is on the diag's passes page (`part`).
+//! bookkeeping are slices of their own, and the longest of each kind is on the diag's passes page (`part`). The
+//! reading's 0.9 ms that was left (2026-12-29, round four) was the roles of new layers: now 19 keys a slice
+//! (`roles_slice`, `ledsvc::RolesBuild`), counted under the same part.
 //!
 //! Timeline: a tick every 4 ms on a fixed schedule (16 ms while the LEDs are off) reads the key depths into a peak per
 //! key (a tap shorter than a frame still glows). Every fourth tick renders new content: the effects in four slices
@@ -35,7 +37,7 @@ use steno_common::calib::{KeyCalibration, Phase};
 use steno_common::diag::{DiagLeds, SLOW_SEND_US, SLOW_WAKE_US, StopReason, led_part, sat16};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::ledmap::{LED_COUNT, mask_by_led};
-use steno_common::ledsvc::{KeyboardState, LedService, Roles, roles};
+use steno_common::ledsvc::{KeyboardState, LedService, Roles, RolesBuild};
 use steno_hands::capture::StenoMap;
 use steno_leds::color::{Frame, Frame16};
 use steno_leds::config::{LedConfig, Sync};
@@ -277,7 +279,16 @@ struct RoleCache {
     keymap_gen: u32,
     roles: Roles,
     valid: bool,
+    /// The roles of the layers, slot and keymap above, being worked out a few keys a slice (`roles_slice`); until
+    /// they are, `roles` are those of the layers before.
+    build: Option<RolesBuild>,
+    /// Builds started over because the layers changed under one (bounded: `ROLE_RESTARTS`).
+    restarts: u8,
 }
+
+/// Keys per slice of a roles build (four slices), and how often a build may start over within one tick.
+const ROLE_KEYS: usize = NUM_KEYS.div_ceil(4);
+const ROLE_RESTARTS: u8 = 3;
 
 impl RoleCache {
     const fn new() -> Self {
@@ -300,8 +311,56 @@ impl RoleCache {
                 led_keys: 0,
             },
             valid: false,
+            build: None,
+            restarts: 0,
         }
     }
+
+    /// The layers, slot and keymap the cache was made for are not the keyboard's any more.
+    fn stale(&self, slot: u8, keymap_gen: u32, layers: &[u8]) -> bool {
+        !self.valid
+            || self.slot != slot
+            || self.keymap_gen != keymap_gen
+            || self.layers[..self.len] != *layers
+    }
+
+    /// Starts the roles of these layers.
+    fn begin(&mut self, slot: u8, keymap_gen: u32, layers: &[u8]) {
+        self.len = layers.len().min(self.layers.len());
+        self.layers[..self.len].copy_from_slice(&layers[..self.len]);
+        self.slot = slot;
+        self.keymap_gen = keymap_gen;
+        self.valid = true;
+        self.build = Some(RolesBuild::new(layers));
+    }
+}
+
+/// One slice of the roles being built: `ROLE_KEYS` keys of the keymap, under the lock for that long. Started over
+/// when the layers, the slot or the keymap changed since the slice before (a key edge between two slices). True
+/// while there is more to do.
+fn roles_slice(cache: &mut RoleCache) -> bool {
+    super::peek_shared(|s| {
+        let slot = s.profiles.engine.active_slot() as u8;
+        let layers = s.kb.layers();
+        let gen_ = s.profiles.keymap_gen();
+        let mut keys = ROLE_KEYS;
+        if cache.stale(slot, gen_, layers) {
+            cache.begin(slot, gen_, layers);
+            cache.restarts += 1;
+            // layers that keep changing: the roles of the ones on now, in one go
+            if cache.restarts > ROLE_RESTARTS {
+                keys = NUM_KEYS;
+            }
+        }
+        let Some(build) = cache.build.as_mut() else {
+            return false;
+        };
+        if build.step(s.profiles.active_keymap(), layers, keys) {
+            cache.roles = build.roles();
+            cache.build = None;
+        }
+        cache.build.is_some()
+    })
 }
 
 /// Reads the keyboard's state (scan task's `Shared`), under its lock for a moment.
@@ -322,19 +381,11 @@ fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
         st.slot = slot;
         let layers = s.kb.layers();
         let gen_ = s.profiles.keymap_gen();
-        if !cache.valid
-            || cache.slot != slot
-            || cache.keymap_gen != gen_
-            || cache.layers[..cache.len] != *layers
-        {
-            cache.len = layers.len().min(cache.layers.len());
-            cache.layers[..cache.len].copy_from_slice(&layers[..cache.len]);
-            cache.slot = slot;
-            cache.keymap_gen = gen_;
-            cache.roles = roles(s.profiles.active_keymap(), layers);
-            cache.valid = true;
+        // new layers, slot or keymap: their roles are worked out in slices after this one (`roles_slice`)
+        if cache.stale(slot, gen_, layers) {
+            cache.begin(slot, gen_, layers);
         }
-        st.roles = cache.roles;
+        cache.restarts = 0;
         st.cal = match s.calibrator.phase() {
             Phase::Rest | Phase::RestDone | Phase::Press => {
                 CalState::Running(mask_by_led(|k| s.calibrator.key_done(k)))
@@ -405,6 +456,17 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         let mut since = cortex_m::peripheral::DWT::cycle_count();
         tick = tick.wrapping_add(1);
         snapshot(&mut cache, &mut snap);
+        // The roles of new layers, a few keys a slice, before anything of this tick uses them (in one go they were
+        // the 0.9 ms this part's longest stretch showed on the board)
+        while cache.build.is_some() {
+            part(led_part::READ, &mut since);
+            yield_now().await;
+            since = cortex_m::peripheral::DWT::cycle_count();
+            if !roles_slice(&mut cache) {
+                break;
+            }
+        }
+        snap.state.roles = cache.roles;
         snap.state.brain = super::steno::brain_state();
         snap.state.caps = super::steno::caps_lock();
         snap.state.rescue = RESCUE.load(Ordering::Relaxed);

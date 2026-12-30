@@ -596,3 +596,133 @@ fn the_sliced_cap_matches_the_one_call_cap_burst_included() {
         }
     }
 }
+
+/// `roles` as it was before it was built key by key: every mask its own pass over the keys.
+fn roles_mask_by_mask(map: &steno_common::keymaps::Keymap, layers: &[u8]) -> Roles {
+    use steno_common::hid::key as hk;
+    use steno_common::keymap::Action;
+    use steno_common::knob::codes;
+    use steno_leds::engine::Hints;
+    let top = layers.last().copied().unwrap_or(LAYER_BASE);
+    let layer = Layer::from_u8(top);
+    let is_mod = |a: Action| match a {
+        Action::Key(u) => keyengine::is_modifier(u),
+        Action::OneShot(_) => true,
+        _ => false,
+    };
+    let own = |k: usize| {
+        let a = resolve(map, layers, k);
+        a != map.layers[LAYER_BASE as usize][k] && a != Action::Transparent && a != Action::NoOp
+    };
+    let mut layer_keys = if layer == Layer::Base {
+        0
+    } else {
+        mask_by_led(own)
+    };
+    let mut hints = Hints::default();
+    let mut led_keys = 0;
+    if layer != Layer::Base {
+        let of = |pick: &dyn Fn(Action) -> bool| {
+            mask_by_led(|k| own(k) && pick(resolve(map, layers, k)))
+        };
+        hints.caps = of(&|a| a == Action::Key(hk::CAPS_LOCK));
+        hints.f12 = of(&|a| a == Action::Key(hk::F12));
+        hints.game = of(&|a| a == Action::GameMode);
+        hints.knob = of(&|a| matches!(a, Action::Knob(_)));
+        led_keys = of(&|a| {
+            matches!(
+                a,
+                Action::Led(_) | Action::Knob(codes::LED_UP | codes::LED_DOWN)
+            )
+        });
+        for (n, m) in hints.profile.iter_mut().enumerate() {
+            *m = of(&|a| matches!(a, Action::Profile(s, _) if s as usize == n));
+        }
+    }
+    if layer == Layer::Fn
+        && let Some(l) = led_of(RAW_GESTURE_KEY)
+    {
+        layer_keys |= bit(l);
+        hints.profile[steno_common::profile::RAW_SLOT] |= bit(l);
+    }
+    let mod_keys = mask_by_led(|k| is_mod(resolve(map, layers, k)));
+    Roles {
+        layer,
+        layer_keys,
+        hints,
+        mod_keys,
+        led_keys,
+    }
+}
+
+#[test]
+fn roles_built_key_by_key_are_the_roles_built_mask_by_mask() {
+    use steno_common::keymap::Action;
+    let set = KeymapSet::defaults();
+    let all = [LAYER_BASE, LAYER_FN, LAYER_NAV, LAYER_CMD, LAYER_MOUSE];
+    // every stack of up to three layers over the base (and without it), in every order
+    let mut stacks: Vec<Vec<u8>> = vec![vec![]];
+    for &a in &all {
+        stacks.push(vec![a]);
+        for &b in &all {
+            stacks.push(vec![a, b]);
+            for &c in &all {
+                stacks.push(vec![a, b, c]);
+            }
+        }
+    }
+    // the stored keymaps, and each with actions of every hinted kind scattered over its layers
+    let mut maps: Vec<steno_common::keymaps::Keymap> = set.slots.to_vec();
+    let mut x = 0x2545_F491u32;
+    let mut rnd = move |n: u32| {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        x % n
+    };
+    for slot in 0..set.slots.len() {
+        for _ in 0..6 {
+            let mut m = set.slots[slot];
+            for _ in 0..120 {
+                let (l, k) = (
+                    rnd(m.layers.len() as u32) as usize,
+                    rnd(NUM_KEYS as u32) as usize,
+                );
+                m.layers[l][k] = match rnd(12) {
+                    0 => Action::Transparent,
+                    1 => Action::NoOp,
+                    2 => Action::Key(steno_common::hid::key::CAPS_LOCK),
+                    3 => Action::Key(steno_common::hid::key::F12),
+                    4 => Action::GameMode,
+                    5 => Action::Knob(steno_common::knob::codes::LED_UP),
+                    6 => Action::Knob(rnd(8) as u8),
+                    7 => Action::Led(rnd(5) as u8),
+                    8 => Action::Profile(rnd(6) as u8, rnd(3) as u8),
+                    9 => Action::OneShot(0xE1),
+                    10 => Action::Key(0xE0 + rnd(8) as u8),
+                    _ => Action::Key(4 + rnd(20) as u8),
+                };
+            }
+            maps.push(m);
+        }
+    }
+    let mut compared = 0;
+    for map in &maps {
+        for layers in &stacks {
+            let want = roles_mask_by_mask(map, layers);
+            assert_eq!(roles(map, layers), want, "layers {layers:?}");
+            // in the LED task's slices, and in ragged ones
+            for step in [1usize, 5, 19, 40, NUM_KEYS, 200] {
+                let mut b = RolesBuild::new(layers);
+                let mut steps = 0;
+                while !b.step(map, layers, step) {
+                    steps += 1;
+                    assert!(steps <= NUM_KEYS, "the build ends");
+                }
+                assert_eq!(b.roles(), want, "layers {layers:?} in steps of {step}");
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared > 20_000, "{compared} builds compared");
+}
