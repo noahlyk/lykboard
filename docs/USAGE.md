@@ -396,6 +396,22 @@ DirectInput pad itself).
 The keys keep rapid trigger and SOCD for typing; in analog mode the keys on the pad send no keyboard output, so neither changes the
 pad (W and S both held is throttle and brake at once: the game decides). The BIOS / boot keyboard path is unchanged.
 
+**Per game, with keymux:** a rule in keymux's `config.ron` (`game_mode.apps`, by the game window's app_id) sets the
+gaming profile's WASD while that game is in front, and gives the profile its own back when it is not:
+
+```ron
+game_mode: ( apps: { "steam_app_252950": (board_wasd: Rocket) } ),   // Rocket League
+```
+
+- keymux sends it over the vendor link (`HostWasd`, 0x6F): RAM only, never saved, `calib wasd get` and
+  `profile save` see the profile's own setting.
+- It applies only in gaming: kept in steno or typing during the game, the board is not touched; the top-left key into
+  gaming picks it up.
+- It ends when the game is not in front (alt-tab, the overview, Fn+top-left), when keymux stops, within 3 s of
+  keymux's heartbeat stopping (a crash, an unplug, the PC asleep) and on a restart; keymux sets it again when the
+  board reconnects. **Fn+G** ends it too, for that time in front, and flips from what the keys did.
+- The W A S D keys show gold while it makes them analog, as with Fn+G; `keymux board` says `game WASD: ...`.
+
 ## Steno
 
 Needs all of:

@@ -11,7 +11,7 @@ range 0x80-0x87 and statuses 15-18 ("Protocol 6" below).
 | 0x01-0x30 | calibration, info, bootloader |
 | 0x40-0x4F, 0x55 | profiles, SOCD, WASD, binds, depth-stroke settings and reach |
 | 0x50-0x52 | measurement |
-| 0x60-0x6E | stream, stream filter, heartbeat, keymaps (protocol 5), dry mode, game mode flag |
+| 0x60-0x6F | stream, stream filter, heartbeat, keymaps (protocol 5), dry mode, game mode flag, host WASD |
 | 0x70-0x7F | events: board to host, unasked (protocol 5) |
 | 0x80-0x87 | steno / tag-team (protocol 6): hello, Unicode, solver offload, brain update, brain status, ROM loader, steno command, Unicode mode |
 | 0x88-0x8E | board sync (tag-team version 3): dictionary overlay, settings fingerprint, stroke handoff; [`docs/board-sync.md`](../../docs/board-sync.md) |
@@ -496,6 +496,7 @@ report the old decoder does not know is tried here. Slots 0-3, layers 0-5 (base,
 | 0x6C | KeymapDefaults | `[1]` slot | ack (RAM only) |
 | 0x6D | Dry | `[1]` 0 off, 1 on (refused for 5 s after the escape gesture), 2 only ask, 3 beat (keeps it on, never turns it on), 4 on after the user typed (ends the refusal); other values `BadArgument` | ack, detail bit 0 dry is on afterwards, bit 1 it was left by the escape gesture |
 | 0x6E | GameMode | `[1]` 0 off, 1 on, 2 only ask; other values `BadArgument` | ack, detail = the game mode flag afterwards. Never picks a profile: in steno and raw only the flag changes (also under an on-board override); typing and gaming are one profile with the flag off / on, so there the board moves between them, override unchanged. Older firmware answers `UnknownCommand` |
+| 0x6F | HostWasd | `[1]` 0 clear, 1 set, 2 only ask; a set: `[2]` slot, `[3]` WASD mode (0 digital, 1 analog), `[4]` WASD map (`GetExtras`' byte 11 encoding); bad slot `BadSlot`, other values `BadArgument` | `[2]` 1 while one is set, `[3]` its slot, `[4]` mode, `[5]` map. keymux's WASD for the game in front: while that slot is active its WASD keys run with this mode and map instead of the slot's own, switching like Fn+G (keys handed over silent). RAM only and never part of the slot: `GetExtras` and `SaveProfile` see the slot's own. A set counts as a heartbeat; it ends on a clear, 3 s without a heartbeat (`modes::HEARTBEAT_TIMEOUT_MS`), Fn+G on that slot (which flips from the host's mode), the recovery combo or a restart. Older firmware answers `UnknownCommand` |
 
 Everything is RAM only until `SaveProfile`. A keymap edit applies to keys pressed afterwards (held keys keep what
 they latched).
