@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use steno_common::extras::{
-    DepthBind, MAX_BINDS, WASD_LETTERS, WasdMap, WasdMode, bind_flag, show_name,
+    DepthBind, MAX_BINDS, WASD_LETTERS, WasdMap, WasdMode, WasdState, bind_flag, show_name,
 };
 use steno_common::hid::key as hk;
 use steno_common::keymap::Action;
@@ -237,7 +237,7 @@ profile / socd commands (travel values are thousandths of the calibrated travel,
                                     [--socd auto|last|first|neutral|depth|classic]
                                     M: stick (W A S D on the left stick), racing (W right trigger, S left trigger,
                                     A D the stick's X: driving games), rocket (A D the stick's X, W S type: Rocket
-                                    League mode, what `rocket` sets and Fn + ROBGT turns on) or a list
+                                    League mode, what `rocket` sets and the third Fn+G step) or a list
                                     W=RT,S=LT,A=LX-,D=LX+ (each key: its own stick direction, RT, LT or none = not on
                                     the pad, it types; unlisted keys: stick)
                                     --socd: the stick's axes while both keys of one are down (A D, W S): which way
@@ -246,7 +246,8 @@ profile / socd commands (travel values are thousandths of the calibrated travel,
                                     back), first, neutral (centred while both are down), depth (the deeper key),
                                     classic (no SOCD: right minus left), auto (default: the slot's SOCD pair on
                                     those keys, else last)
-  wasd toggle                       flip the mode of the active slot (what Fn+G does; from rocket: digital)
+  wasd toggle                       the active slot to the next WASD mode, as one Fn+G press: digital -> analog
+                                    (the slot's map) -> rocket -> digital ...
   bind list <slot>                  the depth binds of a slot
   bind set <slot> <0-11> <key> <depth 1-1000> <usage> [--mute on|off] [--when down|up|held]
                                     when <key> goes past <depth>, tap <usage> (a-z, 0-9, space, enter, esc, tab,
@@ -1145,12 +1146,13 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
             })
         }
         Cmd::Wasd(WasdCmd::Toggle) => {
+            // the board's new state: 0 digital, 1 analog, 2 rocket
             let d = ack(link, Request::ToggleWasd)?;
-            let mode = WasdMode::from_u8(d as u8).unwrap_or_default();
+            let name = WasdState::from_u8(d as u8).map_or("digital", WasdState::name);
             Ok(if json {
-                format!("{{\"ok\":true,\"mode\":\"{}\"}}\n", mode.name())
+                format!("{{\"ok\":true,\"mode\":\"{name}\"}}\n")
             } else {
-                format!("WASD is now {}\n", mode.name())
+                format!("WASD is now {name}\n")
             })
         }
         Cmd::Bind(BindCmd::List { slot }) => {
@@ -1580,9 +1582,19 @@ mod tests {
         assert!(go(&f, "wasd", "set gaming analog --socd sum", false).is_err());
         go(&f, "wasd", "set gaming analog --socd auto", false).unwrap();
         go(&f, "socd", "set gaming 0 R4C2 R4C4 off", false).unwrap();
-        // the active slot is typing (digital): toggle flips it
-        assert!(go(&f, "wasd", "toggle", false).unwrap().contains("analog"));
-        assert!(go(&f, "wasd", "toggle", false).unwrap().contains("digital"));
+        // the active slot is typing (digital): toggle is one Fn+G step, digital -> analog -> rocket -> digital
+        assert_eq!(
+            go(&f, "wasd", "toggle", false).unwrap(),
+            "WASD is now analog\n"
+        );
+        assert_eq!(
+            go(&f, "wasd", "toggle", true).unwrap(),
+            "{\"ok\":true,\"mode\":\"rocket\"}\n"
+        );
+        assert_eq!(
+            go(&f, "wasd", "toggle", false).unwrap(),
+            "WASD is now digital\n"
+        );
         go(&f, "bind", "set gaming 0 R3C4 400 e --mute on", false).unwrap();
         go(&f, "bind", "set gaming 5 R3C3 900 shift --when held", false).unwrap();
         go(&f, "bind", "set gaming 6 R3C3 300 space --when up", false).unwrap();

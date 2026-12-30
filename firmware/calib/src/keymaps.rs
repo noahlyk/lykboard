@@ -1125,14 +1125,14 @@ mod tests {
         assert_eq!(md, "R3C3 raw\nR3C4 raw\n");
         let hb = go(&f, "heartbeat", "", false).unwrap();
         assert!(hb.starts_with("active slot 1 (typing)"), "{hb}");
-        // analog WASD of the active slot: off by default, on after Fn+G (the toggle the board runs)
+        // analog WASD of the active slot: off by default, on after Fn+G (the step the board runs)
         assert!(hb.contains(", analog WASD off"), "{hb}");
         assert!(
             go(&f, "heartbeat", "", true)
                 .unwrap()
                 .contains("\"analog_wasd\":false")
         );
-        f.svc.borrow_mut().engine.toggle_wasd();
+        f.svc.borrow_mut().engine.cycle_wasd();
         let hb = go(&f, "heartbeat", "", false).unwrap();
         assert!(hb.contains(", analog WASD on"), "{hb}");
         assert!(hb.contains(", stick SOCD auto"), "{hb}");
@@ -1146,9 +1146,8 @@ mod tests {
                 .unwrap()
                 .contains("\"analog_wasd\":true,\"wasd_mode\":\"analog\"")
         );
-        f.svc.borrow_mut().engine.toggle_wasd();
-        // Rocket League mode (Fn + ROBGT): its own word; Fn+G leaves it
-        assert!(f.svc.borrow_mut().engine.enter_rocket());
+        // Rocket League mode (the next Fn+G): its own word; the one after leaves it
+        f.svc.borrow_mut().engine.cycle_wasd();
         let hb = go(&f, "heartbeat", "", false).unwrap();
         assert!(hb.contains(", analog WASD rocket (Rocket League"), "{hb}");
         assert!(
@@ -1156,7 +1155,7 @@ mod tests {
                 .unwrap()
                 .contains("\"analog_wasd\":true,\"wasd_mode\":\"rocket\"")
         );
-        f.svc.borrow_mut().engine.toggle_wasd();
+        f.svc.borrow_mut().engine.cycle_wasd();
         let hb = go(&f, "heartbeat", "", false).unwrap();
         assert!(hb.contains(", analog WASD off"), "{hb}");
         // keymux's WASD for the game in front: shown for its slot only, in place of the slot's own
