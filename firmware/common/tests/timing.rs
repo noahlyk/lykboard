@@ -109,3 +109,39 @@ fn settle_covers_the_computed_minimum_with_margin() {
         "less than 5x margin"
     );
 }
+
+#[test]
+fn the_ms_clock_is_the_division_at_every_reading() {
+    let mut x = 0x9E37_79B9u64;
+    let mut rnd = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    // a scan's readings: a few a pass, 125 us apart, with stalls, sleeps of minutes, days, and the odd step back
+    for start in [
+        0u64,
+        999,
+        1000,
+        4_294_967_000,
+        4_294_967_296_000 - 1,
+        u64::MAX / 2,
+    ] {
+        let mut clock = MsClock::new();
+        let mut us = start;
+        for n in 0..400_000u32 {
+            assert_eq!(clock.ms(us), (us / 1000) as u32, "at {us} (reading {n})");
+            let r = rnd();
+            us = match r % 1000 {
+                0 => us.saturating_sub(r >> 40),
+                1 => us + (r >> 30),
+                2 => us + 3_000_000_000 + (r >> 34),
+                3 => us + 5_000_000_000,
+                4..=40 => us + (r >> 50),
+                41..=60 => us,
+                _ => us + (r >> 57),
+            };
+        }
+    }
+}

@@ -598,9 +598,31 @@ impl Rig {
         deadline
     }
 
-    /// After a good scan: the gain (measured when due, applied always), the analog readings, the sensors off.
-    pub async fn after_scan(&mut self, scanner: &mut Scanner, keys: &mut [u16; NUM_KEYS]) {
-        let now = super::now_ms();
+    /// How often the analog readings are taken. Faster while the switch reads out on USB: a high cell reading then
+    /// tells the switch out from a no-cell dip at once (`power::Switch`).
+    fn analog_every() -> u32 {
+        if hw::usb_power() && !hw::switch_on() {
+            SWITCH_ANALOG_MS
+        } else {
+            ANALOG_EVERY_MS
+        }
+    }
+
+    /// [`Self::after_scan`] has something to do at `now`: the sensors are gated between scans (the gain, the rail
+    /// off again), or the analog readings are due. Otherwise it does nothing at all, and at the full rate on the
+    /// cable that is every pass but one in a few thousand: the scan asks here first and leaves the call out.
+    pub fn after_scan_due(&self, now: u32) -> bool {
+        self.plan.gate_sensors || now.wrapping_sub(self.analog_at) >= Self::analog_every()
+    }
+
+    /// After a good scan, at `now` (the board's milliseconds): the gain (measured when due, applied always), the
+    /// analog readings, the sensors off.
+    pub async fn after_scan(
+        &mut self,
+        scanner: &mut Scanner,
+        keys: &mut [u16; NUM_KEYS],
+        now: u32,
+    ) {
         let gated = self.plan.gate_sensors;
         if gated
             && self.idle
@@ -620,14 +642,8 @@ impl Rig {
                 self.blank.enabled() && self.plan.link && (self.busy_start || hw::radio_irq());
             self.blank.filter(overlapped, keys);
         }
-        // the ADCs are on here. Faster while the switch reads out on USB: a high cell reading then tells the switch out
-        // from a no-cell dip at once (`power::Switch`).
-        let every = if hw::usb_power() && !hw::switch_on() {
-            SWITCH_ANALOG_MS
-        } else {
-            ANALOG_EVERY_MS
-        };
-        if now.wrapping_sub(self.analog_at) >= every {
+        // the ADCs are on here
+        if now.wrapping_sub(self.analog_at) >= Self::analog_every() {
             self.analog_at = now;
             if let Some(a) = self.analog.step() {
                 self.battery_new = Some(a.battery_mv);

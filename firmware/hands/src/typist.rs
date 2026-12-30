@@ -90,6 +90,19 @@ impl Typist {
         if *report == self.prev {
             return;
         }
+        self.changed(report, caps, ms, emit);
+    }
+
+    /// The report is not the one before: what went down and what came up. A function of its own, not inlined: the
+    /// scan calls [`Self::observe`] on every pass from the ITCM, where only the comparison above belongs.
+    #[inline(never)]
+    fn changed(
+        &mut self,
+        report: &NkroReport,
+        caps: Option<bool>,
+        ms: u32,
+        mut emit: impl FnMut(char),
+    ) {
         if let Some(caps) = caps {
             self.caps = caps;
         }

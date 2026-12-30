@@ -69,10 +69,11 @@ impl State {
     }
 }
 
-/// After a scan: takes over the keys the frontend locked in or unlocked.
-pub fn on_scan(s: &mut Shared) {
+/// After a scan, at `now` (the pass's milliseconds: no clock reading of its own, which is a 64-bit division on every
+/// pass with a key held): takes over the keys the frontend locked in or unlocked.
+pub fn on_scan(s: &mut Shared, now: u32) {
     if s.front.keys_in_press() > 0 || s.any_pressed {
-        s.autocal.last_active = Some(now_ms());
+        s.autocal.last_active = Some(now);
     }
     let mut changed = false;
     while let Some((k, e)) = s.front.take_event() {
@@ -88,7 +89,7 @@ pub fn on_scan(s: &mut Shared) {
         changed = true;
     }
     if changed {
-        s.autocal.touch(now_ms());
+        s.autocal.touch(now);
         refresh_refs(s);
         #[cfg(feature = "wireless")]
         crate::wireless::calibration_changed();

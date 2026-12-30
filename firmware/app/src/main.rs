@@ -131,7 +131,7 @@ use steno_common::service::{Handled, ProfileService};
 use steno_common::settings::{BOOT_REST_SAMPLES, CAL_REST_SAMPLES, CROSSTALK_K_Q16};
 use steno_common::stream::{self, STREAM_REPORT_DESCRIPTOR, STREAM_REPORT_LEN};
 use steno_common::suspend::{Policy, Suspend};
-use steno_common::timing::{REPORT_PERIOD_NS, full_scan_ns};
+use steno_common::timing::{MsClock, REPORT_PERIOD_NS, full_scan_ns};
 use steno_common::usbpower::Grant;
 use steno_common::{clocks, usb_ids, winusb};
 use steno_hands::scankeys::{DepthsRead, KeymapLayers};
@@ -306,20 +306,13 @@ fn push_event(e: Event) {
     let _ = EVENTS.try_send(e);
 }
 
-/// Board time in milliseconds and microseconds (embassy ticks are microseconds; both wrap).
+/// Board time in milliseconds (embassy ticks are microseconds; it wraps). The scan has `pass_time`.
 fn now_ms() -> u32 {
     let ms = Instant::now().as_millis() as u32;
     // the embassy clock stands still in Stop mode
     #[cfg(feature = "wireless")]
     let ms = ms.wrapping_add(wireless::slept_ms());
     ms
-}
-
-fn now_us() -> u32 {
-    let us = Instant::now().as_micros() as u32;
-    #[cfg(feature = "wireless")]
-    let us = us.wrapping_add(wireless::slept_ms().wrapping_mul(1000));
-    us
 }
 
 /// Counts the times another task than the scan may have changed the shared state (`with_shared`): what the scan's
@@ -1050,33 +1043,76 @@ async fn stream_task(mut out: HidWriter<'static, UsbDriver, STREAM_REPORT_LEN>) 
     }
 }
 
+/// What the scan task keeps from one pass to the next.
+struct Pass {
+    keys: [u16; NUM_KEYS],
+    last: Reports,
+    /// What the keys send, rebuilt only on a scan where something can have changed (a key edge, output still
+    /// stepping, or a tap-dance / one-shot waiting on time).
+    held: Reports,
+    was_busy: bool,
+    last_pad: GamepadReport,
+    mouse: MouseKeys,
+    knobs: Knobs,
+    last_buttons: u8,
+    /// Which passes may leave out everything after the rapid-trigger engine (`steno_common::rest`)
+    rest: Rest,
+    /// The keys the front end has filtered in the scan under way (`Scanner::scan_stepped`)
+    stepped: Stepped,
+    fn_light: FnLight,
+}
+
+/// The cycle counter at a pass's wake, at its start and at the end of its ADC scan (`diag`).
+#[derive(Clone, Copy)]
+struct Stamps {
+    wake: u32,
+    start: u32,
+    adc: u32,
+}
+
+/// One reading of the time driver as the board's milliseconds and microseconds (what `now_ms` and `now_us` give),
+/// without their 64-bit division (`MsClock`): a pass reads the clock at its wake and once more after its scan.
+fn pass_time(clock: &mut MsClock, micros: u64) -> (u32, u32) {
+    let (ms, us) = (clock.ms(micros), micros as u32);
+    #[cfg(feature = "wireless")]
+    let (ms, us) = {
+        let slept = wireless::slept_ms();
+        (
+            ms.wrapping_add(slept),
+            us.wrapping_add(slept.wrapping_mul(1000)),
+        )
+    };
+    (ms, us)
+}
+
 #[embassy_executor::task]
 async fn scan_task(
     mut scanner: scan::Scanner,
     #[cfg(feature = "wireless")] mut rig: wireless::Rig,
 ) -> ! {
-    let mut keys = [0u16; NUM_KEYS];
     let mut grid: Grid = [[0; MUX_CHANNELS]; NUM_MUX];
-    let mut last = Reports::default();
-    // What the keys send, rebuilt only on a scan where something can have changed (a key edge, output still
-    // stepping, or a tap-dance / one-shot waiting on time).
-    let mut held = Reports::default();
-    let mut was_busy = false;
-    let mut last_pad = GamepadReport::ZERO;
-    let mut mouse = MouseKeys::new();
-    let mut knobs = Knobs::new();
-    let mut last_buttons = 0u8;
+    let mut p = Pass {
+        keys: [0u16; NUM_KEYS],
+        last: Reports::default(),
+        held: Reports::default(),
+        was_busy: false,
+        last_pad: GamepadReport::ZERO,
+        mouse: MouseKeys::new(),
+        knobs: Knobs::new(),
+        last_buttons: 0,
+        rest: Rest::new(),
+        stepped: Stepped::new(),
+        fn_light: FnLight::new(),
+    };
     // Not a `Ticker`: behind schedule it would run scan after scan without yielding to USB (`health`)
     #[cfg(not(feature = "wireless"))]
     let period = (REPORT_PERIOD_NS / 1000) as u64;
     let mut deadline = Instant::now().as_micros();
     let mut health = ScanHealth::new();
-    // Which passes may leave out everything after the rapid-trigger engine (`steno_common::rest`)
-    let mut rest = Rest::new();
-    // The keys the front end has filtered in the scan under way (`Scanner::scan_stepped`)
-    let mut stepped = Stepped::new();
-    let mut fn_light = FnLight::new();
+    let mut clock = MsClock::new();
     let mut healthy = false;
+    #[cfg(not(feature = "wireless"))]
+    let mut rig = Rig;
     #[cfg(feature = "sof_lock")]
     let mut sof = sof::Sched::new();
     loop {
@@ -1119,10 +1155,12 @@ async fn scan_task(
             }
         }
         let t_wake = cortex_m::peripheral::DWT::cycle_count();
+        // the one clock reading of the wake: the lateness, the watchdog's healthy mark, the cycle counter's rate
+        let woke = Instant::now().as_micros();
         // a scan that begins more than half a period late (a long flash erase, a stalled task)
         #[cfg(not(feature = "sof_lock"))]
         {
-            let late = Instant::now().as_micros().saturating_sub(deadline);
+            let late = woke.saturating_sub(deadline);
             if late > period / 2 {
                 diag::LATE_SCANS.fetch_add(1, Ordering::Relaxed);
             }
@@ -1136,16 +1174,12 @@ async fn scan_task(
         let _ = erases;
         diag::SCANS.fetch_add(1, Ordering::Relaxed);
         watchdog::pet();
-        if !healthy && now_ms() >= HEALTHY_MS {
+        if !healthy && pass_time(&mut clock, woke).0 >= HEALTHY_MS {
             healthy = true;
             watchdog::healthy();
         }
         let t0 = cortex_m::peripheral::DWT::cycle_count();
-        diag::clock_sample(
-            diag::SCANS.load(Ordering::Relaxed),
-            t0,
-            Instant::now().as_micros() as u32,
-        );
+        diag::clock_sample(diag::SCANS.load(Ordering::Relaxed), t0, woke as u32);
         // Without crosstalk correction the readings come straight out of the DMA buffers, one lookup per key; and at
         // the full rate with the sensors on throughout, a mux state at a time while the next one converts, each
         // key's filter and depth done in that wait (`Scanner::scan_stepped`, `Frontend::step`: the same scan,
@@ -1159,33 +1193,33 @@ async fn scan_task(
             let whole = false;
             scan_shared(|s| {
                 if whole || !s.front.primed() {
-                    return scanner.scan_keys(&mut keys);
+                    return scanner.scan_keys(&mut p.keys);
                 }
                 let Shared {
                     front, distance, ..
                 } = s;
-                stepped.begin();
+                p.stepped.begin();
                 let r = scanner.scan_stepped(|step, read| {
                     front.step(
                         step_keys_of(step),
                         |key| read.key(key),
-                        &mut keys,
+                        &mut p.keys,
                         distance,
-                        &mut stepped,
+                        &mut p.stepped,
                     );
                 });
                 if r.is_ok() {
                     in_steps = true;
                 } else {
                     // a failed scan leaves the filter and the depths as they were, as the whole scan does
-                    front.undo(&mut stepped, distance);
+                    front.undo(&mut p.stepped, distance);
                 }
                 r
             })
         } else {
             scanner
                 .scan(&mut grid)
-                .map(|()| keys_from_grid(&grid, CROSSTALK_K_Q16, &mut keys))
+                .map(|()| keys_from_grid(&grid, CROSSTALK_K_Q16, &mut p.keys))
         };
         let t_adc = cortex_m::peripheral::DWT::cycle_count();
         // the ADCs are done: a `gapped` LED frame may start now
@@ -1198,543 +1232,706 @@ async fn scan_task(
         match health.on_scan(scanned.is_ok()) {
             ScanStep::Use => {}
             ScanStep::Skip => {
-                rest.clear();
+                p.rest.clear();
                 continue;
             }
             ScanStep::ReleaseAll => {
-                rest.clear();
+                p.rest.clear();
                 leds::alert(Alert::Error);
                 release_all();
-                fn_light.reset();
+                p.fn_light.reset();
                 leds::set_rescue(false);
-                held = Reports::default();
-                last = Reports::default();
-                was_busy = false;
-                mouse.reset();
-                knobs.reset();
+                p.held = Reports::default();
+                p.last = Reports::default();
+                p.was_busy = false;
+                p.mouse.reset();
+                p.knobs.reset();
                 leds::knob_held([0; 2]);
-                last_buttons = 0;
-                last_pad = GamepadReport::ZERO;
+                p.last_buttons = 0;
+                p.last_pad = GamepadReport::ZERO;
                 continue;
             }
         }
         let cycles = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0);
+        // The pass's clock, read once. The radio board's work after a good scan (the cell's gated scans, the analog
+        // readings when due) is asked for first: on nearly every pass there is none (`Rig::after_scan_due`), and
+        // when there was, it may have waited, so the clock is read again.
+        #[cfg_attr(not(feature = "wireless"), allow(unused_mut))]
+        let (mut ms, mut us) = pass_time(&mut clock, Instant::now().as_micros());
         #[cfg(feature = "wireless")]
-        if scanned.is_ok() {
-            rig.after_scan(&mut scanner, &mut keys).await;
+        if scanned.is_ok() && rig.after_scan_due(ms) {
+            rig.after_scan(&mut scanner, &mut p.keys, ms).await;
+            (ms, us) = pass_time(&mut clock, Instant::now().as_micros());
         }
         // Stored as cycles: turning them into nanoseconds is a 64-bit division, which belongs to whoever asks.
         SCAN_CYCLES.store(cycles, Ordering::Relaxed);
         diag::MAX_SCAN_CYCLES.fetch_max(cycles, Ordering::Relaxed);
-        let (ms, us) = (now_ms(), now_us());
-
-        let mut dbg_scan = None;
-        let mut frame = None;
-        let mut pad = GamepadReport::ZERO;
-        let mut taps = NkroReport::default();
-        let mut edges = false;
-        let mut mouse_input = None;
-        let mut knob = knob::KnobOut::default();
-        let mut gaming = false;
-        // Dry mode: everything runs, only the output to the host is cut (`steno_common::dry`).
-        let dry = scan_shared(|s| {
-            if DRY_CLEAR.swap(false, Ordering::Relaxed) {
-                s.profiles.dry.reset();
-            }
-            s.profiles.dry.quiet(ms)
-        });
-        // A rest pass part by part (`diag::record_rest`, `rest_part`): the cycle counter at the end of each
-        let mut marks = [0u32; rest_part::COUNT];
-        let mut rested = false;
-        let (calibrating, reports, unsettled, gesture_keys) = scan_shared(|s| {
-            let dwt = cortex_m::peripheral::DWT::cycle_count;
-            let t_in = dwt();
-            s.calibrator.feed(&keys);
-            let calibrating = matches!(
-                s.calibrator.phase(),
-                Phase::Rest | Phase::RestDone | Phase::Press
-            );
-            // Filter, calibrated depth and rest tracking: one pass, no division (`frontend`). The calibration
-            // procedure measures the rest itself, so tracking pauses while it runs.
-            s.front.set_tracking(!calibrating);
-            s.front.set_learning(!calibrating);
-            if in_steps {
-                // every key has been through the filter during the scan: the rest of the front end's pass
-                s.front.finish(stepped.deepest());
-            } else {
-                s.front.process(&keys, &mut s.distance);
-            }
-            autocal::on_scan(s);
-            s.raw = keys;
-            let t_front = dwt();
-            // Pending profile switches and live edits take effect here, between scans, never in the middle of one;
-            // then rapid trigger per key and SOCD per pair give the keys that are down.
-            let slot = s.profiles.target_slot();
-            let boot = BOOT_PROTOCOL.load(Ordering::Relaxed);
-            gaming = !boot && s.profiles.engine.active_slot() == steno::GAMING_SLOT;
-            hot::rapid_trigger(&mut s.profiles.engine, &s.distance);
-            let t_rt = dwt();
-            // The steno side as it is now (every pass), then: does anything after the engine have work on this pass?
-            // Not when the pass before was calm, no key moved and nothing those stages read has changed
-            // (`steno_common::rest`): then the pass rests.
-            let steno_slot = if boot { 1 } else { slot };
-            let before = steno::before_scan(
-                boot,
-                dry,
-                ms,
-                steno_slot,
-                s.profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke),
-            );
-            let t_prelude = dwt();
-            let probe = Probe {
-                epoch: SHARED_EPOCH.load(Ordering::Relaxed),
-                slot: slot as u8,
-                boot,
-                dry,
-                host_alive: s.profiles.modes.host_alive(ms),
-                brain: before.brain,
-                leave: before.leave,
-            };
-            let moved = calibrating
-                || rest_off()
-                || before.touched
-                || s.profiles.engine.moved()
-                || match before.depths {
-                    DepthsRead::No => false,
-                    DepthsRead::Scaled => s.profiles.engine.scaled_moved(),
-                    DepthsRead::Always => true,
-                };
-            #[cfg(feature = "wireless")]
-            let moved = moved || !rig.radio_calm(&s.distance);
-            let resting = rest.rests(&probe, moved);
-            let t_gate = dwt();
-            diag::record_part(pass_phase::FRONT, t_front.wrapping_sub(t_in));
-            diag::record_part(pass_phase::RT, t_rt.wrapping_sub(t_front));
-            diag::record_part(pass_phase::GATE, t_gate.wrapping_sub(t_rt));
-            let (reports, any_down, gesture_keys) = if let Some(kept) = resting {
-                // A rest pass. What the skipped stages would have left behind that is not already there: the range
-                // learner's note for the key the filter visited on this pass, and the depths in the knobs' history.
-                let engine = &s.profiles.engine;
-                s.front
-                    .note_visited(|i| (engine.actuated(i), engine.actuation(i)));
-                knobs.rest(engine, ms);
-                (None, kept.any_down, (kept.esc, kept.fn_held))
-            } else {
-                // something happened on this pass: the next one runs in full too
-                let mut happened = calibrating || s.profiles.engine.moved();
-                // Steno with the brain takes its keys out first (`steno.rs`); calibration takes every key. `any_down`
-                // is about the fingers, whatever was taken.
-                #[cfg_attr(not(feature = "wireless"), allow(unused_mut))]
-                let mut scanned = *s.profiles.engine.outputs();
-                // The range learner judges presses by whether the key actuated by its own thresholds, before SOCD, the
-                // Fn gestures or the radio take keys out (a key they consumed did type) (`frontend::note_down`).
-                let actuated: [bool; NUM_KEYS] =
-                    core::array::from_fn(|i| s.profiles.engine.actuated(i));
-                let actuation: [u16; NUM_KEYS] =
-                    core::array::from_fn(|i| s.profiles.engine.actuation(i));
-                s.front.note_down(&actuated, &actuation);
-                let physical = scanned;
-                // Fn + Space, three taps in a row: the raw profile (one tap leaves it). Read from the physical keys, before
-                // the radio takes its chords out.
-                let raw_tap = if boot || calibrating {
-                    steno_common::rawgesture::Tap::None
-                } else {
-                    s.profiles.raw_scan(&scanned)
-                };
-                happened |= raw_tap != steno_common::rawgesture::Tap::None;
-                // Fn + a thumb key runs the radio, and a BLE passkey is typed to it
-                let stroke_keys = steno::stroke_keys();
-                #[cfg(feature = "wireless")]
-                if !calibrating {
-                    rig.radio_keys(
-                        &mut scanned,
-                        &s.distance,
-                        &stroke_keys,
-                        ms,
-                        raw_tap != steno_common::rawgesture::Tap::None,
-                    );
-                }
-                // without the radio nothing else takes Fn + Space: it is the gesture's, not a space
-                #[cfg(not(feature = "wireless"))]
-                {
-                    let _ = raw_tap;
-                    if !stroke_keys[SPACE_KEY] {
-                        steno_common::rawgesture::without_fn_space(&mut scanned);
-                    }
-                }
-                #[cfg(feature = "wireless")]
-                let _ = &stroke_keys;
-                // the keys the fingers hold, whatever the profile does with them (a key's mode is latched at key-down)
-                let fingers = scanned;
-                // `any_down` feeds the wireless power plan and the dry-mode hold-off
-                let steno::Scan {
-                    keys: mut down,
-                    any_down,
-                } = {
-                    // The steno slot's depth-stroke settings and depths: used only in the steno profile with the brain
-                    // alive (`steno_hands::scankeys`); any other profile never looks at them
-                    if s.profiles.engine.take_stroke_reset() {
-                        steno::reset_engine();
-                    }
-                    let Shared {
-                        kb, profiles, refs, ..
-                    } = &mut *s;
-                    // The layers the steno capture sits under, as they are this scan: a switch and the time first
-                    profiles.sync_keyboard(kb);
-                    let map = profiles.keymap_for(boot);
-                    kb.tick(map, ms);
-                    let mut layers = KeymapLayers { kb, map, ms };
-                    let stroke = profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke);
-                    let plover_mode = stroke.map_or(plover::Mode::Off, |cfg| cfg.plover);
-                    let scan = steno::filter(
-                        steno_slot,
-                        calibrating,
-                        scanned,
-                        stroke.map(|cfg| steno_hands::scankeys::Depths {
-                            depth: profiles.engine.scaled(),
-                            cfg,
-                            refs: &*refs,
-                            now_us: us,
-                            actuation: &actuation,
-                        }),
-                        plover_mode,
-                        &mut layers,
-                        ms,
-                    );
-                    // Plover HID: a report when the steno keys changed (never at the scan rate); quiet, only the release
-                    if let Some(r) = steno::take_plover() {
-                        happened = true;
-                        queue_plover(r);
-                    }
-                    scan
-                };
-                let t_keys = dwt();
-                let Shared { kb, profiles, .. } = &mut *s;
-                let map = profiles.keymap_for(boot);
-                // Raw-mode keys go to the host while its heartbeat lasts; a key keeps the mode it went down with.
-                let modes = map.modes;
-                match profiles.modes.update(&modes, ms, &fingers) {
-                    Change::RawOn => {
-                        happened = true;
-                        push_event(Event::Raw { on: true });
-                    }
-                    Change::RawOff => {
-                        happened = true;
-                        push_event(Event::Raw { on: false });
-                    }
-                    Change::None => {}
-                }
-                let raw = *profiles.modes.raw();
-                let map = profiles.keymap_for(boot);
-                // Fn tapped twice and held: the rescue light. It only watches the keys (`fnlight`).
-                if calibrating {
-                    fn_light.reset();
-                }
-                let layers = kb.layers();
-                leds::set_rescue(
-                    !calibrating
-                        && fn_light.scan(&physical, |i| fnlight::is_fn(map, layers, i), ms),
-                );
-                // Knob keys let go at the release point, not by rapid trigger: easing off slows the repeat.
-                knob::keep_down(&mut down, kb, &profiles.engine);
-                for (i, &d) in down.iter().enumerate() {
-                    let d = d && !raw[i];
-                    if d != kb.is_pressed(i) {
-                        edges = true;
-                        if d {
-                            kb.press_in(map, i);
-                        } else {
-                            kb.release_in(map, i);
-                        }
-                    }
-                }
-                // Auto rapid trigger follows the layers now on (applied to each key when it is up).
-                profiles.sync_rt(kb, boot);
-                // A steno stroke that leaves steno (`{:engine:toggle}`): to the typing profile, like its Esc key.
-                if steno::take_leave() {
-                    happened = true;
-                    if profiles.target_slot() == steno::STENO_SLOT {
-                        profiles.board_toggle(steno::TYPING_SLOT);
-                    }
-                }
-                // Command keys and on-board profile keys.
-                while let Some(e) = kb.take_event() {
-                    happened = true;
-                    match e {
-                        BoardEvent::Cmd { id, down } => {
-                            if profiles.dry.command(id, down, ms) {
-                                push_event(Event::Cmd { id, down });
-                            }
-                        }
-                        e @ (BoardEvent::Profile(..) | BoardEvent::GameMode) => {
-                            profiles.board_event(e);
-                        }
-                        BoardEvent::Led(code) => leds::key(code),
-                    }
-                }
-                // A profile switch happens now, keys held or not; the host hears of every switch.
-                profiles.on_scan();
-                if let Some(e) = profiles.take_profile_event() {
-                    happened = true;
-                    push_event(Event::Profile(e));
-                }
-                let busy = kb.busy();
-                let rebuild = edges || busy || was_busy || kb.next_deadline().is_some();
-                was_busy = busy;
-                let reports = rebuild.then(|| kb.reports());
-                // The key status's "down" is what the fingers hold, so a raw key (test mode: the board sends nothing for it)
-                // still shows as pressed to the host.
-                s.pressed = fingers;
-                s.any_pressed = fingers.contains(&true);
-                if s.kb.mouse_active() {
-                    mouse_input = Some(s.kb.mouse_input(s.profiles.engine.scaled()));
-                }
-                // The analog knobs; calibration presses every key and must send nothing.
-                let input = s.kb.take_knobs(s.profiles.engine.scaled());
-                if calibrating {
-                    knobs.reset();
-                } else {
-                    // Shift, either side, selects the microphone's tuning for the volume pair
-                    let modifiers = reports.as_ref().unwrap_or(&held).keyboard.modifiers();
-                    let shift = modifiers & 0x22 != 0;
-                    knob = knobs.step(&input, &s.profiles.engine, &s.knobs, shift, ms);
-                    if knob.led != 0 {
-                        leds::knob(knob.led);
-                    }
-                }
-                leds::knob_held(knob.led_held);
-                leds::knob_meter(knob.meter);
-                // Fn + G: analog WASD on or off, once, at key-down. The engine applies it at the start of the next scan.
-                if s.kb.take_toggle() {
-                    happened = true;
-                    s.profiles.engine.toggle_wasd();
-                }
-                // for the dry escape gesture: the Esc key and the Fn layer
-                let gesture_keys = (physical[steno_common::dry::ESC_KEY], s.kb.fn_held());
-                // Calm: nothing happened on this pass, and no stage would do anything on the same keys at any later
-                // time. Only then may the passes after it rest.
-                let calm = !happened
-                    && !rebuild
-                    && mouse_input.is_none()
-                    && knob == knob::KnobOut::default()
-                    && knobs.idle()
-                    && s.kb.calm()
-                    && s.profiles.settled()
-                    && steno::keys_calm();
-                #[cfg(feature = "wireless")]
-                let calm = calm && rig.radio_calm(&s.distance);
-                rest.ran(
-                    calm,
-                    probe,
-                    Kept {
-                        any_down,
-                        esc: gesture_keys.0,
-                        fn_held: gesture_keys.1,
-                    },
-                );
-                let t_keymap = dwt();
-                diag::record_part(pass_phase::KEYS, t_keys.wrapping_sub(t_gate));
-                diag::record_part(pass_phase::KEYMAP, t_keymap.wrapping_sub(t_keys));
-                (reports, any_down, gesture_keys)
-            };
-            let t_stages = dwt();
-            // Measurement mode: read-only, after everything above has run; one load and branch when it is off.
-            if DEBUG_ON.load(Ordering::Relaxed) {
-                let end = cortex_m::peripheral::DWT::cycle_count();
-                let (front, out) = (&s.front, s.profiles.engine.outputs());
-                let seq = s.debug.on_scan(t0, end, |i| (front.filtered(i), out[i]));
-                dbg_scan = Some((seq, end));
-            }
-            if s.stream.tick() {
-                let outputs = s.profiles.engine.outputs();
-                let watch = pk::watched(s.profiles.active_keymap());
-                if let Some(why) =
-                    s.profiles
-                        .stream_filter
-                        .check(us, &s.distance, outputs, watch.as_ref())
-                {
-                    let mut flags = 0;
-                    if s.profiles.engine.wasd_mode() == WasdMode::Analog {
-                        flags |= stream::flag::ANALOG_WASD;
-                    }
-                    if s.kb.mouse_layer() {
-                        flags |= stream::flag::MOUSE_LAYER;
-                    }
-                    s.stream_seq = s.stream_seq.wrapping_add(1);
-                    frame = Some(
-                        stream::Frame {
-                            seq: s.stream_seq,
-                            flags,
-                            slot: s.profiles.engine.active_slot() as u8,
-                            depths: s.distance,
-                            down: *outputs,
-                            time_us: us,
-                            why,
-                        }
-                        .encode(),
-                    );
-                }
-            }
-            pad = s.profiles.engine.gamepad();
-            taps = *s.profiles.engine.taps();
-            let t_stream = dwt();
-            #[cfg(feature = "wireless")]
-            {
-                let slot = s.profiles.engine.active_slot();
-                if rig.update(s, &mut knobs, any_down, slot == steno::STENO_SLOT, ms) {
-                    // the cable was plugged or unplugged: start over as the other keyboard (on the cell the rail
-                    // may be gated off right now: switched on first, or the bootloader reads a press)
-                    lykboard_board::wireless::keep(slot as u8, !rig.usb_boot());
-                    lykboard_board::wireless::reset_with_sensors_on(
-                        steno_common::diag::StopReason::CABLE,
-                    );
-                }
-            }
-            #[cfg(not(feature = "wireless"))]
-            let _ = any_down;
-            let t_tail = dwt();
-            rested = resting.is_some();
-            marks[rest_part::AFTER] = t_in;
-            marks[rest_part::FRONT] = t_front;
-            marks[rest_part::RT] = t_rt;
-            marks[rest_part::PRELUDE] = t_prelude;
-            marks[rest_part::GATE] = t_gate;
-            marks[rest_part::NOTES] = t_stages;
-            marks[rest_part::STREAM] = t_stream;
-            marks[rest_part::POWER] = t_tail;
-            diag::record_part(pass_phase::TAIL, t_tail.wrapping_sub(t_stages));
-            diag::record_part(
-                if resting.is_some() {
-                    pass_phase::REST
-                } else {
-                    pass_phase::FULL
-                },
-                t_tail.wrapping_sub(t_in),
-            );
-            // for the dry hold-off: a finger on a key, or a tap still to come from one
-            (
-                calibrating,
-                reports,
-                any_down || s.kb.pending(),
-                gesture_keys,
-            )
-        });
-        diag::RESTED.store(rest.rested, Ordering::Relaxed);
-        diag::FULL.store(rest.full, Ordering::Relaxed);
-        let t_engine = cortex_m::peripheral::DWT::cycle_count();
-        if let Some(f) = frame {
-            STREAM.signal(f);
-        }
-
-        // Calibration presses every key: type nothing while it runs.
-        if let Some(r) = reports {
-            held = r;
-        }
-        let mut m = MouseReport::ZERO;
-        let mut wake = false;
-        // Nothing goes out while dry, nor after it until every finger is up (`dry::Dry::suppress`)
-        let quiet = scan_shared(|s| {
-            let (esc, func) = gesture_keys;
-            s.profiles.dry.watch(esc, func, &held.keyboard, ms);
-            s.profiles.dry.suppress(ms, unsettled)
-        });
-        marks[rest_part::DRY] = cortex_m::peripheral::DWT::cycle_count();
-        let r = if calibrating || quiet {
-            steno::interrupt();
-            pad = GamepadReport::ZERO;
-            mouse.reset();
-            Reports::default()
-        } else {
-            match mouse_input {
-                #[cfg(not(feature = "wireless"))]
-                Some(input) => m = mouse.step(&input),
-                #[cfg(feature = "wireless")]
-                Some(input) => m = mouse.step_for(&input, i32::from(rig.scan_div())),
-                None => mouse.reset(),
-            }
-            let mut r = held;
-            r.keyboard.merge(&taps);
-            // An arrow knob's step
-            if knob.key != 0 {
-                r.keyboard.set(knob.key);
-            }
-            m.wheel = m.wheel.saturating_add(knob.wheel);
-            m.pan = m.pan.saturating_add(knob.pan);
-            steno::observe(&r.keyboard, m.buttons, gaming, ms);
-            // A knob step takes the consumer report while it is down.
-            let mut consumer = if knob.consumer == 0 {
-                r.consumer.usage()
-            } else {
-                knob.consumer
-            };
-            let suspended = SUSPENDED.load(Ordering::Relaxed);
-            let delivered = !REPORTS.signaled();
-            #[cfg(feature = "wireless")]
-            let delivered = delivered && wireless::paced(ms);
-            wake = steno::typing(&mut r.keyboard, &mut consumer, ms, delivered, suspended);
-            r.consumer = ConsumerReport::new(consumer);
-            r
+        let stamps = Stamps {
+            wake: t_wake,
+            start: t0,
+            adc: t_adc,
         };
-        marks[rest_part::TYPER] = cortex_m::peripheral::DWT::cycle_count();
-        if !m.is_still() || m.buttons != last_buttons {
-            last_buttons = m.buttons;
-            queue_mouse(m);
+        // Everything after the scan, from the ITCM
+        let reported = scan_pass(&mut p, &mut rig, in_steps, stamps, ms, us);
+        #[cfg(feature = "sof_lock")]
+        if let Some(work) = reported {
+            sof.work(work);
         }
-        if pad != last_pad {
-            GAMEPAD.signal(pad);
-            last_pad = pad;
-        }
-        if r.consumer != last.consumer {
-            CONSUMER.signal(r.consumer);
-            #[cfg(feature = "wireless")]
-            wireless::report(radio_link::report::Report::Consumer(r.consumer));
-        }
-        #[cfg(feature = "wireless")]
-        if r.keyboard != last.keyboard {
-            wireless::report(radio_link::report::Report::Keyboard(r.keyboard));
-        }
-        if r.keyboard != last.keyboard || r.bootloader != last.bootloader {
-            if let Some((seq, end)) = dbg_scan {
-                if REPORTS.signaled() {
-                    scan_shared(|s| s.debug.on_report_overwritten());
-                }
-                REPORT_SEQ.store(seq, Ordering::Relaxed);
-                REPORT_END.store(end, Ordering::Relaxed);
-            }
-            if REPORTS.signaled() {
-                diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
-            }
-            #[cfg(feature = "sof_lock")]
-            sof.work(cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0));
-            diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
-            REPORTS.signal(r);
-        }
-        if (wake || r != last)
-            && SUSPENDED.load(Ordering::Relaxed)
-            && with_suspend(|s| s.may_wake(now_ms()))
-        {
-            WAKE.signal(());
-        }
-        last = r;
-        let t_end = cortex_m::peripheral::DWT::cycle_count();
-        if in_steps {
-            diag::STEPPED.fetch_add(1, Ordering::Relaxed);
-        }
-        if rested {
-            marks[rest_part::TOP] = t_adc;
-            marks[rest_part::REPORTS] = t_end;
-            diag::record_rest(t0.wrapping_sub(t_wake), &marks);
-        }
-        diag::record_phases([
-            t_adc.wrapping_sub(t0),
-            t_engine.wrapping_sub(t_adc),
-            t_end.wrapping_sub(t_engine),
-            t_end.wrapping_sub(t0),
-        ]);
+        #[cfg(not(feature = "sof_lock"))]
+        let _ = reported;
     }
 }
 
-/// Every output up and the keyboard state forgotten: the scan stopped working, so nothing may stay held. USB
+/// No radio and no cell on a wired board: nothing to plan.
+#[cfg(not(feature = "wireless"))]
+struct Rig;
+#[cfg(feature = "wireless")]
+type Rig = wireless::Rig;
+
+/// What a full pass's stages hand on (`full_stages`).
+struct FullOut {
+    reports: Option<Reports>,
+    any_down: bool,
+    gesture_keys: (bool, bool),
+    mouse_input: Option<steno_common::mouse::MouseInput>,
+    knob: knob::KnobOut,
+}
+
+/// What a full pass is given by the part of the pass before it (`scan_pass`).
+#[derive(Clone, Copy)]
+struct FullIn {
+    calibrating: bool,
+    boot: bool,
+    steno_slot: usize,
+    probe: Probe,
+    /// The cycle counter at the gate (`diag`).
+    t_gate: u32,
+    ms: u32,
+    us: u32,
+}
+
+/// The stages after the rapid-trigger engine on a pass that does not rest (`steno_common::rest`): the Fn + Space
+/// gesture, the radio's chords, the steno capture, key modes, the rescue light, the keymap's presses and releases,
+/// profile keys, reports, mouse and knobs. One function of its own, in flash: the pass around it runs from the ITCM
+/// (`scan_pass`) and has to stay small, and 98 passes in 100 never come here.
+#[inline(never)]
+#[cfg_attr(not(feature = "wireless"), allow(unused_variables))]
+#[allow(clippy::too_many_arguments)]
+fn full_stages(
+    s: &mut Shared,
+    rig: &mut Rig,
+    fn_light: &mut FnLight,
+    knobs: &mut Knobs,
+    held: &Reports,
+    was_busy: &mut bool,
+    rest: &mut Rest,
+    given: FullIn,
+) -> FullOut {
+    let FullIn {
+        calibrating,
+        boot,
+        steno_slot,
+        probe,
+        t_gate,
+        ms,
+        us,
+    } = given;
+    let dwt = cortex_m::peripheral::DWT::cycle_count;
+    let mut edges = false;
+    let mut mouse_input = None;
+    let mut knob = knob::KnobOut::default();
+    // something happened on this pass: the next one runs in full too
+    let mut happened = calibrating || s.profiles.engine.moved();
+    // Steno with the brain takes its keys out first (`steno.rs`); calibration takes every key. `any_down`
+    // is about the fingers, whatever was taken.
+    #[cfg_attr(not(feature = "wireless"), allow(unused_mut))]
+    let mut scanned = *s.profiles.engine.outputs();
+    // The range learner judges presses by whether the key actuated by its own thresholds, before SOCD, the
+    // Fn gestures or the radio take keys out (a key they consumed did type) (`frontend::note_down`).
+    let actuated: [bool; NUM_KEYS] = core::array::from_fn(|i| s.profiles.engine.actuated(i));
+    let actuation: [u16; NUM_KEYS] = core::array::from_fn(|i| s.profiles.engine.actuation(i));
+    s.front.note_down(&actuated, &actuation);
+    let physical = scanned;
+    // Fn + Space, three taps in a row: the raw profile (one tap leaves it). Read from the physical keys, before
+    // the radio takes its chords out.
+    let raw_tap = if boot || calibrating {
+        steno_common::rawgesture::Tap::None
+    } else {
+        s.profiles.raw_scan(&scanned)
+    };
+    happened |= raw_tap != steno_common::rawgesture::Tap::None;
+    // Fn + a thumb key runs the radio, and a BLE passkey is typed to it
+    let stroke_keys = steno::stroke_keys();
+    #[cfg(feature = "wireless")]
+    if !calibrating {
+        rig.radio_keys(
+            &mut scanned,
+            &s.distance,
+            &stroke_keys,
+            ms,
+            raw_tap != steno_common::rawgesture::Tap::None,
+        );
+    }
+    // without the radio nothing else takes Fn + Space: it is the gesture's, not a space
+    #[cfg(not(feature = "wireless"))]
+    {
+        let _ = raw_tap;
+        if !stroke_keys[SPACE_KEY] {
+            steno_common::rawgesture::without_fn_space(&mut scanned);
+        }
+    }
+    #[cfg(feature = "wireless")]
+    let _ = &stroke_keys;
+    // the keys the fingers hold, whatever the profile does with them (a key's mode is latched at key-down)
+    let fingers = scanned;
+    // `any_down` feeds the wireless power plan and the dry-mode hold-off
+    let steno::Scan {
+        keys: mut down,
+        any_down,
+    } = {
+        // The steno slot's depth-stroke settings and depths: used only in the steno profile with the brain
+        // alive (`steno_hands::scankeys`); any other profile never looks at them
+        if s.profiles.engine.take_stroke_reset() {
+            steno::reset_engine();
+        }
+        let Shared {
+            kb, profiles, refs, ..
+        } = &mut *s;
+        // The layers the steno capture sits under, as they are this scan: a switch and the time first
+        profiles.sync_keyboard(kb);
+        let map = profiles.keymap_for(boot);
+        kb.tick(map, ms);
+        let mut layers = KeymapLayers { kb, map, ms };
+        let stroke = profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke);
+        let plover_mode = stroke.map_or(plover::Mode::Off, |cfg| cfg.plover);
+        let scan = steno::filter(
+            steno_slot,
+            calibrating,
+            scanned,
+            stroke.map(|cfg| steno_hands::scankeys::Depths {
+                depth: profiles.engine.scaled(),
+                cfg,
+                refs: &*refs,
+                now_us: us,
+                actuation: &actuation,
+            }),
+            plover_mode,
+            &mut layers,
+            ms,
+        );
+        // Plover HID: a report when the steno keys changed (never at the scan rate); quiet, only the release
+        if let Some(r) = steno::take_plover() {
+            happened = true;
+            queue_plover(r);
+        }
+        scan
+    };
+    let t_keys = dwt();
+    let Shared { kb, profiles, .. } = &mut *s;
+    let map = profiles.keymap_for(boot);
+    // Raw-mode keys go to the host while its heartbeat lasts; a key keeps the mode it went down with.
+    let modes = map.modes;
+    match profiles.modes.update(&modes, ms, &fingers) {
+        Change::RawOn => {
+            happened = true;
+            push_event(Event::Raw { on: true });
+        }
+        Change::RawOff => {
+            happened = true;
+            push_event(Event::Raw { on: false });
+        }
+        Change::None => {}
+    }
+    let raw = *profiles.modes.raw();
+    let map = profiles.keymap_for(boot);
+    // Fn tapped twice and held: the rescue light. It only watches the keys (`fnlight`).
+    if calibrating {
+        fn_light.reset();
+    }
+    let layers = kb.layers();
+    leds::set_rescue(
+        !calibrating && fn_light.scan(&physical, |i| fnlight::is_fn(map, layers, i), ms),
+    );
+    // Knob keys let go at the release point, not by rapid trigger: easing off slows the repeat.
+    knob::keep_down(&mut down, kb, &profiles.engine);
+    for (i, &d) in down.iter().enumerate() {
+        let d = d && !raw[i];
+        if d != kb.is_pressed(i) {
+            edges = true;
+            if d {
+                kb.press_in(map, i);
+            } else {
+                kb.release_in(map, i);
+            }
+        }
+    }
+    // Auto rapid trigger follows the layers now on (applied to each key when it is up).
+    profiles.sync_rt(kb, boot);
+    // A steno stroke that leaves steno (`{:engine:toggle}`): to the typing profile, like its Esc key.
+    if steno::take_leave() {
+        happened = true;
+        if profiles.target_slot() == steno::STENO_SLOT {
+            profiles.board_toggle(steno::TYPING_SLOT);
+        }
+    }
+    // Command keys and on-board profile keys.
+    while let Some(e) = kb.take_event() {
+        happened = true;
+        match e {
+            BoardEvent::Cmd { id, down } => {
+                if profiles.dry.command(id, down, ms) {
+                    push_event(Event::Cmd { id, down });
+                }
+            }
+            e @ (BoardEvent::Profile(..) | BoardEvent::GameMode) => {
+                profiles.board_event(e);
+            }
+            BoardEvent::Led(code) => leds::key(code),
+        }
+    }
+    // A profile switch happens now, keys held or not; the host hears of every switch.
+    profiles.on_scan();
+    if let Some(e) = profiles.take_profile_event() {
+        happened = true;
+        push_event(Event::Profile(e));
+    }
+    let busy = kb.busy();
+    let rebuild = edges || busy || *was_busy || kb.next_deadline().is_some();
+    *was_busy = busy;
+    let reports = rebuild.then(|| kb.reports());
+    // The key status's "down" is what the fingers hold, so a raw key (test mode: the board sends nothing for it)
+    // still shows as pressed to the host.
+    s.pressed = fingers;
+    s.any_pressed = fingers.contains(&true);
+    if s.kb.mouse_active() {
+        mouse_input = Some(s.kb.mouse_input(s.profiles.engine.scaled()));
+    }
+    // The analog knobs; calibration presses every key and must send nothing.
+    let input = s.kb.take_knobs(s.profiles.engine.scaled());
+    if calibrating {
+        knobs.reset();
+    } else {
+        // Shift, either side, selects the microphone's tuning for the volume pair
+        let modifiers = reports.as_ref().unwrap_or(held).keyboard.modifiers();
+        let shift = modifiers & 0x22 != 0;
+        knob = knobs.step(&input, &s.profiles.engine, &s.knobs, shift, ms);
+        if knob.led != 0 {
+            leds::knob(knob.led);
+        }
+    }
+    leds::knob_held(knob.led_held);
+    leds::knob_meter(knob.meter);
+    // Fn + G: analog WASD on or off, once, at key-down. The engine applies it at the start of the next scan.
+    if s.kb.take_toggle() {
+        happened = true;
+        s.profiles.engine.toggle_wasd();
+    }
+    // for the dry escape gesture: the Esc key and the Fn layer
+    let gesture_keys = (physical[steno_common::dry::ESC_KEY], s.kb.fn_held());
+    // Calm: nothing happened on this pass, and no stage would do anything on the same keys at any later
+    // time. Only then may the passes after it rest.
+    let calm = !happened
+        && !rebuild
+        && mouse_input.is_none()
+        && knob == knob::KnobOut::default()
+        && knobs.idle()
+        && s.kb.calm()
+        && s.profiles.settled()
+        && steno::keys_calm();
+    #[cfg(feature = "wireless")]
+    let calm = calm && rig.radio_calm(&s.distance);
+    rest.ran(
+        calm,
+        probe,
+        Kept {
+            any_down,
+            esc: gesture_keys.0,
+            fn_held: gesture_keys.1,
+        },
+    );
+    let t_keymap = dwt();
+    diag::record_part(pass_phase::KEYS, t_keys.wrapping_sub(t_gate));
+    diag::record_part(pass_phase::KEYMAP, t_keymap.wrapping_sub(t_keys));
+    FullOut {
+        reports,
+        any_down,
+        gesture_keys,
+        mouse_input,
+        knob,
+    }
+}
+
+/// Measurement mode's record of a scan (`steno_common::debug`): its number and the cycle counter at its end. Off
+/// unless a bench asks, so not in the ITCM with the pass.
+#[cold]
+#[inline(never)]
+fn debug_scan(s: &mut Shared, t0: u32) -> (u32, u32) {
+    let end = cortex_m::peripheral::DWT::cycle_count();
+    let (front, out) = (&s.front, s.profiles.engine.outputs());
+    let seq = s.debug.on_scan(t0, end, |i| (front.filtered(i), out[i]));
+    (seq, end)
+}
+
+/// The depth stream's frame for this scan, when the stream's filter wants one (`steno_common::stream`). Called on
+/// the scans the pacer picks, with the stream on: not in the ITCM with the pass.
+#[cold]
+#[inline(never)]
+fn stream_frame(s: &mut Shared, us: u32) -> Option<[u8; STREAM_REPORT_LEN]> {
+    let outputs = s.profiles.engine.outputs();
+    let watch = pk::watched(s.profiles.active_keymap());
+    let why = s
+        .profiles
+        .stream_filter
+        .check(us, &s.distance, outputs, watch.as_ref())?;
+    let mut flags = 0;
+    if s.profiles.engine.wasd_mode() == WasdMode::Analog {
+        flags |= stream::flag::ANALOG_WASD;
+    }
+    if s.kb.mouse_layer() {
+        flags |= stream::flag::MOUSE_LAYER;
+    }
+    s.stream_seq = s.stream_seq.wrapping_add(1);
+    Some(
+        stream::Frame {
+            seq: s.stream_seq,
+            flags,
+            slot: s.profiles.engine.active_slot() as u8,
+            depths: s.distance,
+            down: *outputs,
+            time_us: us,
+            why,
+        }
+        .encode(),
+    )
+}
+
+/// The front end's whole pass over a scan that was not filtered in steps (the first scan, the cell's gated scans).
+#[cold]
+#[inline(never)]
+fn front_whole(s: &mut Shared, keys: &[u16; NUM_KEYS]) {
+    s.front.process(keys, &mut s.distance);
+}
+
+/// The mouse keys' step for a scan with a mouse key held.
+#[cold]
+#[inline(never)]
+#[cfg_attr(not(feature = "wireless"), allow(unused_variables))]
+fn mouse_step(
+    mouse: &mut MouseKeys,
+    input: &steno_common::mouse::MouseInput,
+    rig: &Rig,
+) -> MouseReport {
+    #[cfg(not(feature = "wireless"))]
+    {
+        mouse.step(input)
+    }
+    #[cfg(feature = "wireless")]
+    {
+        mouse.step_for(input, i32::from(rig.scan_div()))
+    }
+}
+
+/// A pass after its scan: the front end's last step, the rapid-trigger engine, the gate (does the pass rest?), the
+/// stages when it does not (`full_stages`), then the stream, the power plan, dry mode, the typer and the reports.
+/// Returns the cycles from the pass's start to a keyboard report handed over, when one was.
+///
+/// In the ITCM with everything inlined into it (`itcm.rs`): as two pieces of 23 KB and 15 KB in flash, behind an 8 KB
+/// instruction cache, a pass that rested spent most of its 72 us fetching its own code. What a rest pass still calls
+/// in flash is short (`firmware/README.md`, round four). Anything added here has to fit: the link fails when the
+/// ITCM is full, and what a rest pass does not run belongs in a function of its own (`#[cold]`, `#[inline(never)]`).
+#[unsafe(link_section = ".itcm.hot")]
+#[inline(never)]
+#[cfg_attr(not(feature = "wireless"), allow(unused_variables))]
+fn scan_pass(
+    p: &mut Pass,
+    rig: &mut Rig,
+    in_steps: bool,
+    stamps: Stamps,
+    ms: u32,
+    us: u32,
+) -> Option<u32> {
+    let Stamps {
+        wake: t_wake,
+        start: t0,
+        adc: t_adc,
+    } = stamps;
+    let mut reported = None;
+    let mut dbg_scan = None;
+    let mut frame = None;
+    let mut pad = GamepadReport::ZERO;
+    let mut taps = NkroReport::default();
+    let mut mouse_input = None;
+    let mut knob = knob::KnobOut::default();
+    let mut gaming = false;
+    // Dry mode: everything runs, only the output to the host is cut (`steno_common::dry`).
+    let dry = scan_shared(|s| {
+        if DRY_CLEAR.swap(false, Ordering::Relaxed) {
+            s.profiles.dry.reset();
+        }
+        s.profiles.dry.quiet(ms)
+    });
+    // A rest pass part by part (`diag::record_rest`, `rest_part`): the cycle counter at the end of each
+    let mut marks = [0u32; rest_part::COUNT];
+    let mut rested = false;
+    let (calibrating, reports, unsettled, gesture_keys) = scan_shared(|s| {
+        let dwt = cortex_m::peripheral::DWT::cycle_count;
+        let t_in = dwt();
+        s.calibrator.feed(&p.keys);
+        let calibrating = matches!(
+            s.calibrator.phase(),
+            Phase::Rest | Phase::RestDone | Phase::Press
+        );
+        // Filter, calibrated depth and rest tracking: one pass, no division (`frontend`). The calibration
+        // procedure measures the rest itself, so tracking pauses while it runs.
+        s.front.set_tracking(!calibrating);
+        s.front.set_learning(!calibrating);
+        if in_steps {
+            // every key has been through the filter during the scan: the rest of the front end's pass
+            s.front.finish(p.stepped.deepest());
+        } else {
+            front_whole(s, &p.keys);
+        }
+        autocal::on_scan(s, ms);
+        s.raw = p.keys;
+        let t_front = dwt();
+        // Pending profile switches and live edits take effect here, between scans, never in the middle of one;
+        // then rapid trigger per key and SOCD per pair give the keys that are down.
+        let slot = s.profiles.target_slot();
+        let boot = BOOT_PROTOCOL.load(Ordering::Relaxed);
+        gaming = !boot && s.profiles.engine.active_slot() == steno::GAMING_SLOT;
+        hot::rapid_trigger(&mut s.profiles.engine, &s.distance);
+        let t_rt = dwt();
+        // The steno side as it is now (every pass), then: does anything after the engine have work on this pass?
+        // Not when the pass before was calm, no key moved and nothing those stages read has changed
+        // (`steno_common::rest`): then the pass rests.
+        let steno_slot = if boot { 1 } else { slot };
+        let before = steno::before_scan(
+            boot,
+            dry,
+            ms,
+            steno_slot,
+            s.profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke),
+        );
+        let t_prelude = dwt();
+        let probe = Probe {
+            epoch: SHARED_EPOCH.load(Ordering::Relaxed),
+            slot: slot as u8,
+            boot,
+            dry,
+            host_alive: s.profiles.modes.host_alive(ms),
+            brain: before.brain,
+            leave: before.leave,
+        };
+        let moved = calibrating
+            || rest_off()
+            || before.touched
+            || s.profiles.engine.moved()
+            || match before.depths {
+                DepthsRead::No => false,
+                DepthsRead::Scaled => s.profiles.engine.scaled_moved(),
+                DepthsRead::Always => true,
+            };
+        #[cfg(feature = "wireless")]
+        let moved = moved || !rig.radio_calm(&s.distance);
+        let resting = p.rest.rests(&probe, moved);
+        let t_gate = dwt();
+        diag::record_part(pass_phase::FRONT, t_front.wrapping_sub(t_in));
+        diag::record_part(pass_phase::RT, t_rt.wrapping_sub(t_front));
+        diag::record_part(pass_phase::GATE, t_gate.wrapping_sub(t_rt));
+        let (reports, any_down, gesture_keys) = if let Some(kept) = resting {
+            // A rest pass. What the skipped stages would have left behind that is not already there: the range
+            // learner's note for the key the filter visited on this pass, and the depths in the knobs' history.
+            let engine = &s.profiles.engine;
+            s.front
+                .note_visited(|i| (engine.actuated(i), engine.actuation(i)));
+            p.knobs.rest(engine, ms);
+            (None, kept.any_down, (kept.esc, kept.fn_held))
+        } else {
+            let full = full_stages(
+                s,
+                rig,
+                &mut p.fn_light,
+                &mut p.knobs,
+                &p.held,
+                &mut p.was_busy,
+                &mut p.rest,
+                FullIn {
+                    calibrating,
+                    boot,
+                    steno_slot,
+                    probe,
+                    t_gate,
+                    ms,
+                    us,
+                },
+            );
+            mouse_input = full.mouse_input;
+            knob = full.knob;
+            (full.reports, full.any_down, full.gesture_keys)
+        };
+        let t_stages = dwt();
+        // Measurement mode: read-only, after everything above has run; one load and branch when it is off.
+        if DEBUG_ON.load(Ordering::Relaxed) {
+            dbg_scan = Some(debug_scan(s, t0));
+        }
+        if s.stream.tick() {
+            frame = stream_frame(s, us);
+        }
+        pad = s.profiles.engine.gamepad();
+        taps = *s.profiles.engine.taps();
+        let t_stream = dwt();
+        #[cfg(feature = "wireless")]
+        {
+            let slot = s.profiles.engine.active_slot();
+            if rig.update(s, &mut p.knobs, any_down, slot == steno::STENO_SLOT, ms) {
+                // the cable was plugged or unplugged: start over as the other keyboard (on the cell the rail
+                // may be gated off right now: switched on first, or the bootloader reads a press)
+                lykboard_board::wireless::keep(slot as u8, !rig.usb_boot());
+                lykboard_board::wireless::reset_with_sensors_on(
+                    steno_common::diag::StopReason::CABLE,
+                );
+            }
+        }
+        #[cfg(not(feature = "wireless"))]
+        let _ = any_down;
+        let t_tail = dwt();
+        rested = resting.is_some();
+        marks[rest_part::AFTER] = t_in;
+        marks[rest_part::FRONT] = t_front;
+        marks[rest_part::RT] = t_rt;
+        marks[rest_part::PRELUDE] = t_prelude;
+        marks[rest_part::GATE] = t_gate;
+        marks[rest_part::NOTES] = t_stages;
+        marks[rest_part::STREAM] = t_stream;
+        marks[rest_part::POWER] = t_tail;
+        diag::record_part(pass_phase::TAIL, t_tail.wrapping_sub(t_stages));
+        diag::record_part(
+            if resting.is_some() {
+                pass_phase::REST
+            } else {
+                pass_phase::FULL
+            },
+            t_tail.wrapping_sub(t_in),
+        );
+        // for the dry hold-off: a finger on a key, or a tap still to come from one
+        (
+            calibrating,
+            reports,
+            any_down || s.kb.pending(),
+            gesture_keys,
+        )
+    });
+    diag::RESTED.store(p.rest.rested, Ordering::Relaxed);
+    diag::FULL.store(p.rest.full, Ordering::Relaxed);
+    let t_engine = cortex_m::peripheral::DWT::cycle_count();
+    if let Some(f) = frame {
+        STREAM.signal(f);
+    }
+
+    // Calibration presses every key: type nothing while it runs.
+    if let Some(r) = reports {
+        p.held = r;
+    }
+    let mut m = MouseReport::ZERO;
+    let mut wake = false;
+    // Nothing goes out while dry, nor after it until every finger is up (`dry::Dry::suppress`)
+    let quiet = scan_shared(|s| {
+        let (esc, func) = gesture_keys;
+        s.profiles.dry.watch(esc, func, &p.held.keyboard, ms);
+        s.profiles.dry.suppress(ms, unsettled)
+    });
+    marks[rest_part::DRY] = cortex_m::peripheral::DWT::cycle_count();
+    let r = if calibrating || quiet {
+        steno::interrupt();
+        pad = GamepadReport::ZERO;
+        p.mouse.reset();
+        Reports::default()
+    } else {
+        match mouse_input {
+            Some(input) => m = mouse_step(&mut p.mouse, &input, rig),
+            None => p.mouse.reset(),
+        }
+        let mut r = p.held;
+        r.keyboard.merge(&taps);
+        // An arrow knob's step
+        if knob.key != 0 {
+            r.keyboard.set(knob.key);
+        }
+        m.wheel = m.wheel.saturating_add(knob.wheel);
+        m.pan = m.pan.saturating_add(knob.pan);
+        steno::observe(&r.keyboard, m.buttons, gaming, ms);
+        // A knob step takes the consumer report while it is down.
+        let mut consumer = if knob.consumer == 0 {
+            r.consumer.usage()
+        } else {
+            knob.consumer
+        };
+        let suspended = SUSPENDED.load(Ordering::Relaxed);
+        let delivered = !REPORTS.signaled();
+        #[cfg(feature = "wireless")]
+        let delivered = delivered && wireless::paced(ms);
+        wake = steno::typing(&mut r.keyboard, &mut consumer, ms, delivered, suspended);
+        r.consumer = ConsumerReport::new(consumer);
+        r
+    };
+    marks[rest_part::TYPER] = cortex_m::peripheral::DWT::cycle_count();
+    if !m.is_still() || m.buttons != p.last_buttons {
+        p.last_buttons = m.buttons;
+        queue_mouse(m);
+    }
+    if pad != p.last_pad {
+        GAMEPAD.signal(pad);
+        p.last_pad = pad;
+    }
+    if r.consumer != p.last.consumer {
+        CONSUMER.signal(r.consumer);
+        #[cfg(feature = "wireless")]
+        wireless::report(radio_link::report::Report::Consumer(r.consumer));
+    }
+    #[cfg(feature = "wireless")]
+    if r.keyboard != p.last.keyboard {
+        wireless::report(radio_link::report::Report::Keyboard(r.keyboard));
+    }
+    if r.keyboard != p.last.keyboard || r.bootloader != p.last.bootloader {
+        if let Some((seq, end)) = dbg_scan {
+            if REPORTS.signaled() {
+                scan_shared(|s| s.debug.on_report_overwritten());
+            }
+            REPORT_SEQ.store(seq, Ordering::Relaxed);
+            REPORT_END.store(end, Ordering::Relaxed);
+        }
+        if REPORTS.signaled() {
+            diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
+        }
+        reported = Some(cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0));
+        diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
+        REPORTS.signal(r);
+    }
+    if (wake || r != p.last)
+        && SUSPENDED.load(Ordering::Relaxed)
+        && with_suspend(|s| s.may_wake(ms))
+    {
+        WAKE.signal(());
+    }
+    p.last = r;
+    let t_end = cortex_m::peripheral::DWT::cycle_count();
+    if in_steps {
+        diag::STEPPED.fetch_add(1, Ordering::Relaxed);
+    }
+    if rested {
+        marks[rest_part::TOP] = t_adc;
+        marks[rest_part::REPORTS] = t_end;
+        diag::record_rest(t0.wrapping_sub(t_wake), &marks);
+    }
+    diag::record_phases([
+        t_adc.wrapping_sub(t0),
+        t_engine.wrapping_sub(t_adc),
+        t_end.wrapping_sub(t_engine),
+        t_end.wrapping_sub(t0),
+    ]);
+    reported
+}
+
 /// carries on (status, DFU, calibration commands).
 fn release_all() {
     with_shared(|s| {

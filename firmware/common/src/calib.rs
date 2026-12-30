@@ -938,6 +938,14 @@ impl Calibrator {
 
     /// Feeds one full scan of raw readings.
     pub fn feed(&mut self, raw: &[u16; NUM_KEYS]) {
+        // every scan asks, from the ITCM; the work is for the two phases that measure
+        if matches!(self.phase, Phase::Rest | Phase::Press) {
+            self.measure(raw);
+        }
+    }
+
+    #[inline(never)]
+    fn measure(&mut self, raw: &[u16; NUM_KEYS]) {
         match self.phase {
             Phase::Rest => {
                 for (i, &r) in raw.iter().enumerate() {

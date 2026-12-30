@@ -458,6 +458,8 @@ impl Typer {
         (r, None)
     }
 
+    // Not inlined: the scan's pass calls `poll_paced` from the ITCM on every scan, and all of the typing is in here
+    #[inline(never)]
     fn advance(&mut self) -> Option<(NkroReport, Option<char>)> {
         if self.releasing {
             // The key first, its modifiers a report later

@@ -62,6 +62,44 @@ pub const fn settle_cycles(sysclk_hz: u32) -> u32 {
     ((MUX_SETTLE_NS as u64 * sysclk_hz as u64).div_ceil(1_000_000_000)) as u32
 }
 
+/// Milliseconds of a microsecond clock, `(us / 1000) as u32`, without a 64-bit division at every reading.
+///
+/// The Cortex-M7 has none in hardware: a library call, and the scan read its clock that way twice a pass. This keeps
+/// the last whole millisecond and steps on from it with a 32-bit division; a reading from before the last one, or
+/// more than 71 minutes after it, takes the long way and is as right.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MsClock {
+    /// A whole millisecond not after the last reading, in microseconds, and its number.
+    base_us: u64,
+    base_ms: u32,
+}
+
+impl MsClock {
+    pub const fn new() -> Self {
+        Self {
+            base_us: 0,
+            base_ms: 0,
+        }
+    }
+
+    /// `(us / 1000) as u32`.
+    pub const fn ms(&mut self, us: u64) -> u32 {
+        let ahead = us.wrapping_sub(self.base_us);
+        if ahead < 1000 {
+            return self.base_ms;
+        }
+        if ahead <= u32::MAX as u64 {
+            let whole = ahead as u32 / 1000;
+            self.base_ms = self.base_ms.wrapping_add(whole);
+            self.base_us += whole as u64 * 1000;
+        } else {
+            self.base_ms = (us / 1000) as u32;
+            self.base_us = us - us % 1000;
+        }
+        self.base_ms
+    }
+}
+
 const _: () = assert!(
     full_scan_ns() < REPORT_PERIOD_NS,
     "a full scan does not fit in one 125 us report period"

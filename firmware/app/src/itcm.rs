@@ -3,9 +3,11 @@
 //!
 //! The app runs from flash at 7 wait states through an 8 KB instruction cache that every task shares. What the scan
 //! runs on every pass, whoever ran before it, sits in section `.itcm` instead (`memory.x`): linked for the ITCM,
-//! stored in flash after `.data`, copied by [`load`] at boot. In it: the stepped ADC scan with the filter of each
-//! step's keys (`scan::Scanner::scan_stepped` and its callback), the end of the front end's pass and the
-//! rapid-trigger engine (`crate::hot`). The linker makes the long calls between the two (veneers).
+//! stored in flash after `.rodata`, copied by [`load`] at boot. In it: the stepped ADC scan with the filter of each
+//! step's keys (`scan::Scanner::scan_stepped` and its callback), the rapid-trigger engine (`crate::hot`) and
+//! everything a pass does after its scan (`crate::scan_pass`) except the stages of a pass that does not rest and a
+//! few rare branches, which are functions of their own in flash so that the rest fits (`firmware/README.md`, round
+//! four). The linker makes the long calls between the two (veneers).
 //!
 //! Nothing in `.itcm` may be called before [`load`]; `main` calls it first thing. UNVERIFIED on hardware.
 
