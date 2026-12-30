@@ -78,7 +78,7 @@ def source_checks(m, inst):
     by = {n: s for n, g, s, c, r, p in inst}
     # parts present
     NH = len(m.holes)                               # one standoff stack per PCB hole (22 now)
-    want = {"pcb": 1, "plate": 1, "case": 1, "switch": 76, "stem": 76, "cap": 76, "standoff": NH, "spacer": NH, "washer": NH,
+    want = {"pcb": 1, "plate": 1, "case": 1, "switch": 76, "stem": 76, "cap": 76, "standoff": NH, "spacer": NH, "washer": NH if M.WASHER_T > 0 else 0,
             "screw_top": NH if M.TOP_SCREW_MODE != "below" else 0, "screw_bottom": NH, "usb": 1,
             "power_sw": 1, "button_cap": 1, "batt_conn": 1, "radio": 1, "cell": 1, "receiver": 1}
     if not M.DONGLE8:
@@ -164,37 +164,48 @@ def source_checks(m, inst):
     # standoff reach: each lower standoff spans floor top -> PCB bottom, each spacer PCB top -> plate underside, touching both
     bad, worst = [], 0.0
     for h in m.holes:
-        lo, sp, wa = by["standoff " + h["ref"]], by["spacer " + h["ref"]], by["washer " + h["ref"]]
+        lo, sp = by["standoff " + h["ref"]], by["spacer " + h["ref"]]
+        wa = by["washer " + h["ref"]] if M.WASHER_T > 0 else sp          # no washer: the printed spacer reaches the plate itself
         bl, bs, bw = lo.bounding_box(), sp.bounding_box(), wa.bounding_box()
-        e = max(abs(bl.min.Z - L["floor_top"]), abs(bl.max.Z - L["pcb_bot"]), abs(bs.min.Z - L["pcb_top"]), abs(bs.max.Z - bw.min.Z),
+        e = max(abs(bl.min.Z - L["floor_top"]), abs(bl.max.Z - L["pcb_bot"]), abs(bs.min.Z - L["pcb_top"]), abs(bs.max.Z - bw.min.Z) if M.WASHER_T > 0 else 0.0,
                 abs(bw.max.Z - L["plate_bot"]))
-        t = max(lo.distance_to(m.case), lo.distance_to(m.pcb), sp.distance_to(m.pcb), sp.distance_to(wa), wa.distance_to(m.plate))
+        t = max(lo.distance_to(m.case), lo.distance_to(m.pcb), sp.distance_to(m.pcb), sp.distance_to(wa) if M.WASHER_T > 0 else 0.0, wa.distance_to(m.plate))
         worst = max(worst, e, t)
         if e > 1e-6 or t > 1e-6:
             bad.append(h["ref"])
     rec("PASS" if not bad else "FAIL", "standoff reach", "%d posts: lower %.2f from floor top %+.2f to PCB bottom %+.2f, upper %.2f from PCB top "
-        "to plate underside %+.2f (spacer %.2f + washer %.2f); each part touches both neighbours (worst gap %.1e mm)%s"
+        "to plate underside %+.2f (optional printed spacer %.2f, washer %.2f); each part touches both neighbours (worst gap %.1e mm)%s"
         % (len(m.holes), M.STANDOFF_LOW_H, L["floor_top"], L["pcb_bot"], M.STANDOFF_HEIGHT, L["plate_bot"], M.SPACER_H, M.WASHER_T, worst,
            "" if not bad else "; NOT REACHING: %s" % bad))
 
-    # stack heights against the switch drawing: case bottom on the PCB top, shoulder on the plate top
+    # stack heights: the shoulder on the plate top (drawing), the plate PLATE_GAP above the PCB (measured on the owner's build), so the bottom of
+    # the switch's lower case stands SW_SEAT_LIFT above the PCB top (0 = as drawn)
     e = []
     for k in (m.keys[0], next(k for k in m.keys if k["rot"])):
         s = by["switch " + k["ref"]]
         bb = s.bounding_box()
-        e += [abs(bb.max.Z - (L["plate_top"] + M.SW_ABOVE_PLATE)), s.distance_to(m.pcb), s.distance_to(m.plate),
+        e += [abs(bb.max.Z - (L["plate_top"] + M.SW_ABOVE_PLATE)), s.distance_to(m.plate),
               abs(bb.min.Z - (L["plate_top"] - M.SW_POST_BELOW_SHOULDER))]
-    st = [abs(L["plate_top"] - L["pcb_top"] - M.SW_SHOULDER_TO_CASE), abs(M.PLATE_T - 1.2), abs(M.PCB_T - 1.2),
-          abs(L["sw_top"] - L["plate_top"] - 3.35), abs(L["plate_bot"] - L["pcb_top"] - 1.30), abs(L["pcb_bot"] - L["floor_top"] - M.STANDOFF_LOW_H)]
-    rec("PASS" if max(e) < 1e-6 and max(st) < 1e-6 else "FAIL", "stack heights vs sources",
-        "PCB top -> plate top %.2f (= shoulder to case bottom 2.50), housing %.2f above the plate (3.35), post end %.2f below the PCB "
-        "bottom; switch touches the PCB top and the plate top (gaps %.1e); plate %.1f, PCB %.1f, spacer %.2f, lower standoff %.1f"
-        % (L["plate_top"] - L["pcb_top"], L["sw_top"] - L["plate_top"], L["pcb_bot"] - (L["plate_top"] - M.SW_POST_BELOW_SHOULDER),
-           max(e), M.PLATE_T, M.PCB_T, M.STANDOFF_HEIGHT, M.STANDOFF_LOW_H))
-    rec("WARN", "OPEN: upper spacer reading",
-        "1.30 = 2.50 - 1.20 assumes the 1.20 board in Gateron's section is the PCB and the case bottom rests on it; the sheet also "
-        "gives 1.20 as latch-to-shoulder (= plate). If the case bottom does not touch the PCB the spacer is set by the latches, not "
-        "by 2.50: measure a sample (ASSEMBLY.md)")
+    drawn = M.SW_SHOULDER_TO_CASE - M.PLATE_T                       # 1.30: the drawing's plate underside above the PCB top
+    st = [abs(L["plate_top"] - L["pcb_top"] - (M.SW_SHOULDER_TO_CASE + M.SW_SEAT_LIFT)), abs(M.PLATE_T - 1.2), abs(M.PCB_T - 1.2),
+          abs(L["sw_top"] - L["plate_top"] - 3.35), abs(L["plate_bot"] - L["pcb_top"] - M.PLATE_GAP), abs(L["pcb_bot"] - L["floor_top"] - M.STANDOFF_LOW_H),
+          abs(L["sw_foot"] - L["pcb_top"] - M.SW_SEAT_LIFT), abs(L["post_end"] + 3.70)]
+    post_now = L["pcb_bot"] - (L["plate_top"] - M.SW_POST_BELOW_SHOULDER)
+    rec("PASS" if max(e) < 1e-6 and max(st) < 1e-6 and M.SW_SEAT_LIFT >= -1e-9 else "FAIL", "stack heights vs sources",
+        "PCB top -> plate underside %.2f [MEASURED on the build: plate top to PCB bottom %.2f] = plate top %.2f above the PCB top; drawing: shoulder to case "
+        "bottom 2.50, so the lower case stands %.2f above the PCB; housing %.2f above the plate (3.35); post end %.2f below the PCB bottom as "
+        "modelled (%.2f when seated as drawn: every check under the board uses that); switch shoulder on the plate top (gaps %.1e); plate %.1f, PCB %.1f, lower standoff %.1f"
+        % (M.PLATE_GAP, M.PLATE_T + M.PLATE_GAP + M.PCB_T, L["plate_top"] - L["pcb_top"], M.SW_SEAT_LIFT, L["sw_top"] - L["plate_top"], post_now,
+           L["pcb_bot"] - L["post_end"], max(e), M.PLATE_T, M.PCB_T, M.STANDOFF_LOW_H))
+    if abs(M.SW_SEAT_LIFT) > 0.05:
+        rec("WARN", "OPEN: switch seat",
+            "the build measures %.2f between PCB and plate, the Gateron drawing (KS-33CF10B030NW-D272, front view and section) gives %.2f with the lower "
+            "case ON the PCB: the drawing does not support %.2f, so the switches stand %.2f above the board.  Likely cause, NOT verified: the 3.00 pegs "
+            "(dia 1.70 +-0.05, tip taper about 0.8) stand on their tapers in the line-to-line 1.70 holes (3.00 - %.2f = %.2f of peg in the hole).  Look "
+            "under the board: seated as drawn the pegs stand 1.8 and the posts 2.5 below the PCB; now the model says pegs not through, posts %.2f.  The Hall "
+            "sensors then see the magnets %.2f further away than the drawing's section.  The case is built for the measured %.2f; one constant "
+            "(model.PLATE_GAP) takes it back to %.2f"
+            % (M.PLATE_GAP, drawn, M.PLATE_GAP, M.SW_SEAT_LIFT, M.SW_SEAT_LIFT, M.SW_PEG_LEN - M.SW_SEAT_LIFT, post_now, M.SW_SEAT_LIFT, M.PLATE_GAP, drawn))
 
     # plate top = top of the enclosure, flush: nothing of the case above the plate underside
     cbb = m.case.bounding_box()
@@ -299,7 +310,7 @@ def reduction_checks(m, inst):
     stock = M.STANDOFF_LOW_H in M.STOCK_STANDOFF_L
     others = sorted(((h, n) for n, h in m.bottom_heights.items() if m.pocket_z is None or n != m.tallest[0].split()[-1]), reverse=True)
     low = min(s.bounding_box().min.Z for g in ("part",) for s in by_g.get(g, []))
-    post_bot = L["plate_top"] - M.SW_POST_BELOW_SHOULDER
+    post_bot = L["post_end"]
     deep = min(low, post_bot)                                  # lowest of the small parts and the 76 switch posts
     air = deep - L["floor_top"]
     rec("PASS" if stock and air >= M.BOTTOM_CLEARANCE_MIN - 1e-6 else ("WARN" if air >= M.BOTTOM_CLEARANCE_MIN - 1e-6 else "FAIL"),
@@ -333,9 +344,9 @@ def reduction_checks(m, inst):
     items = M.stack_items()
     before = M.stack_items(M.BASELINE["STANDOFF_LOW_H"], M.BASELINE["CASE_FLOOR_T"], M.BASELINE["FOOT_H"], M.BASELINE["FOOT_RECESS"])
     tot, tot0 = sum(v for n, v in items), sum(v for n, v in before)
-    ok = abs(tot - (L["cap_top"] - L["foot_bot"])) < 1e-6 and abs(tot0 - 22.05) < 1e-6 and abs(tot - (25.05 if M.DONGLE8 else 23.05)) < 1e-6
+    ok = abs(tot - (L["cap_top"] - L["foot_bot"])) < 1e-6 and abs(tot0 - (22.05 + M.SW_SEAT_LIFT)) < 1e-6 and abs(tot - ((25.05 if M.DONGLE8 else 23.05) + M.SW_SEAT_LIFT)) < 1e-6
     rec("PASS" if ok else "FAIL", "overall thickness",
-        "cap top to feet bottom %.2f mm (%s variant; wired-only case 20.05, 8 mm dongle case 25.05); plate top to feet bottom %.2f; items: %s"
+        "cap top to feet bottom %.2f mm (%s variant, with the measured 3.60 plate gap: +2.30 over the drawing's stack; wired-only case was 20.05); plate top to feet bottom %.2f; items: %s"
         % (tot, M.CASE_VARIANT, L["plate_top"] - L["foot_bot"],
            "; ".join("%s %.2f" % (n.split(" (")[0], v) for n, v in items)))
 
@@ -397,14 +408,14 @@ def hardware_standard(m):
     air_min = m.least_air()[0] - tol
     cell_margin_min = (m.L["pcb_bot"] - 2.5) - (m.L["floor_top"] - M.BATT_POCKET + M.BATT_TAPE + tol + M.BATT_T * (1 + M.BATT_SWELL))      # post end to the swollen cell, standoff short by tol
     spacer = M.SPACER_H + M.WASHER_T
-    ok = (M.STANDOFF_AF in STD_AF and abs(spacer - M.STANDOFF_HEIGHT) <= 0.05 + 1e-9 and (M.WASHER_OD, M.WASHER_T) == ISO7092_M2[1:]
+    ok = (M.STANDOFF_AF in STD_AF and abs(spacer - M.STANDOFF_HEIGHT) <= 0.05 + 1e-9 and (M.WASHER_T == 0 or (M.WASHER_OD, M.WASHER_T) == ISO7092_M2[1:])
           and M.TOP_SCREW_L in (ISO7380_M2_L if M.TOP_SCREW_MODE == "button" else ISO7046_M2_L) and m.bot_screw_l in ISO7046_M2_L and air_min >= 0.3 and cell_margin_min >= (0.8 if M.DONGLE8 else 0.35) - 1e-9)
     st = "PASS" if ok else "FAIL"
     if ok and M.STANDOFF_LOW_H not in M.STOCK_STANDOFF_L:
         st = "WARN"
     rec(st, "hardware is standard sizes",
-        "lower standoff M2 F-F hex AF %.1f x %.1f (%s; +-%.2f: air to the tallest part %.2f, cell margin %.2f at the short end); upper stack spacer %.1f + ISO 7092 "
-        "M2 washer %.1f x %.1f OD = %.2f (switch geometry %.2f, +-%.2f worst case); top screw %s M2x%g, bottom ISO 7046 M2x%g (bottom reaches %.2f mm of thread)"
+        "lower standoff M2 F-F hex AF %.1f x %.1f (%s; +-%.2f: air to the tallest part %.2f, cell margin %.2f at the short end); upper spacer (optional, printed) %.2f + ISO 7092 "
+        "M2 washer %.1f x %.1f OD (0 = none) = %.2f (measured gap %.2f, print it within +-%.2f); top screw %s M2x%g, bottom ISO 7046 M2x%g (bottom reaches %.2f mm of thread)"
         % (M.STANDOFF_AF, M.STANDOFF_LOW_H, "stocked length" if M.STANDOFF_LOW_H in M.STOCK_STANDOFF_L else "NOT seen stocked", tol, air_min,
            cell_margin_min, M.SPACER_H, M.WASHER_T, M.WASHER_OD, spacer, M.STANDOFF_HEIGHT, M.SPACER_STACK_TOL, "ISO 7380" if M.TOP_SCREW_MODE == "button" else "ISO 7046", M.TOP_SCREW_L, m.bot_screw_l, m.bot_engage))
 
@@ -446,23 +457,40 @@ def af_range(m):
 
 
 def screw_lengths(m):
-    """top M2x5 + bottom M2x4 countersunk in a 6.0 standoff, at both readings of the length (with / without the head; head 0.9, k max 1.2)"""
+    """top M2x8 + bottom M2x4 countersunk in a 6.0 standoff.  The top stack is 6.0 (plate 1.2 + measured gap 3.6 + PCB 1.2).  The owner's M2x6 from the plate
+    top ended at the PCB bottom: its thread reaches 6.0 below the plate top, which is either a screw whose length includes the head, sunk flush, or one
+    sold without the head (0.9 more) standing proud on a plate that is not countersunk.  Both are checked (PASS needs both); the third combination, the
+    longer screw sunk flush in a countersunk plate, is reported and WARNed: there the two tips meet"""
     stack = M.PLATE_T + M.STANDOFF_HEIGHT + M.PCB_T
-    res = []
-    for what, extra in (("length includes the head", 0.0), ("head 0.9 extra", 0.9), ("head 1.2 extra", 1.2)):
-        t = M.TOP_SCREW_L + extra + M.CSK_RECESS - stack
-        b = M.BOTTOM_SCREW_L + extra + M.CSK_RECESS - M.CASE_FLOOR_T
-        res.append((what, t, b, M.STANDOFF_LOW_H - t - b))
-    six = M.STANDOFF_LOW_H - (6 + 0.9 + M.CSK_RECESS - stack) - (M.BOTTOM_SCREW_L + 0.9 + M.CSK_RECESS - M.CASE_FLOOR_T)
-    ok = all(min(t, b) >= M.ENGAGE_MIN - 1e-9 and g - M.STANDOFF_L_TOL > 0 for _, t, b, g in res)
+    bl = M.BOTTOM_SCREW_L if M.BOTTOM_SCREW_L is not None else m.bot_screw_l
+    bdep = m.bot_head_depth                                        # flush in the printed floor countersink (0 for a button head)
+
+    def case(top_reach, extra_bottom, bottom_l=bl):
+        t = top_reach - stack
+        b = bottom_l + extra_bottom + bdep - M.CASE_FLOOR_T
+        return t, b, M.STANDOFF_LOW_H - t - b
+    seen = [("length includes the head, both flush", case(M.TOP_SCREW_L + M.CSK_RECESS, 0.0)),
+            ("sold without the head (0.9 more), top head proud on the plain plate", case(M.TOP_SCREW_L, 0.9))]
+    ok = all(min(t, b) >= M.ENGAGE_MIN - 1e-9 and g - M.STANDOFF_L_TOL > 0 for _, (t, b, g) in seen)
+    six = 6 + M.CSK_RECESS - stack
     rec("PASS" if ok else "FAIL", "screw lengths, both readings",
-        "top M2x%g / bottom M2x%g in the %.1f standoff: %s (engagement >= %.1f; the tips must not meet with the standoff %.2f short); a top M2x6 with 0.9 head extra "
-        "would leave %.2f: collides" % (M.TOP_SCREW_L, M.BOTTOM_SCREW_L, M.STANDOFF_LOW_H,
-                                        "; ".join("%s: top %.2f, bottom %.2f, gap %.2f" % r for r in res), M.ENGAGE_MIN, M.STANDOFF_L_TOL, six))
+        "top M2x%g / bottom M2x%g in the %.1f standoff, top stack %.2f: %s (engagement >= %.1f; the tips must not meet with the standoff %.2f short); a top M2x6 "
+        "reaches %.2f past the PCB bottom: no thread (the owner's finding)" % (M.TOP_SCREW_L, bl, M.STANDOFF_LOW_H, stack,
+        "; ".join("%s: top %.2f, bottom %.2f, gap %.2f" % ((w,) + r) for w, r in seen), M.ENGAGE_MIN, M.STANDOFF_L_TOL, six))
+    if M.TOP_SCREW_MODE == "countersunk" and bdep > 0:
+        worst = [("head 0.9 extra", case(M.TOP_SCREW_L + 0.9 + M.CSK_RECESS, 0.9)), ("head 1.2 extra", case(M.TOP_SCREW_L + 1.2 + M.CSK_RECESS, 1.2))]
+        fix = [("head 0.9 extra", case(M.TOP_SCREW_L + 0.9 + M.CSK_RECESS, 0.9, 3)), ("head 1.2 extra", case(M.TOP_SCREW_L + 1.2 + M.CSK_RECESS, 1.2, 3))]
+        bad = any(g - M.STANDOFF_L_TOL <= 0 for _, (t, b, g) in worst)
+        fixed = all(min(t, b) >= M.ENGAGE_MIN - 1e-9 and g - M.STANDOFF_L_TOL > 0 for _, (t, b, g) in fix)
+        rec("WARN" if bad else "PASS", "screw tips if the plate is countersunk",
+            "screws sold WITHOUT the head (overall = length + 0.9 to 1.2: caliper one) sunk flush in a countersunk plate: with the bottom M2x%g %s%s.  "
+            "Then use M2x3 below (%s%s) or leave the plate plain"
+            % (bl, "; ".join("%s: top %.2f, bottom %.2f, gap %.2f" % ((w,) + r) for w, r in worst), ": the tips meet inside the %.1f standoff" % M.STANDOFF_LOW_H if bad else "",
+               "; ".join("%s: top %.2f, bottom %.2f, gap %.2f" % ((w,) + r) for w, r in fix), "" if fixed else ": NOT enough either"))
 
 
 def foam(m):
-    post_end = m.L["plate_top"] - M.SW_POST_BELOW_SHOULDER
+    post_end = m.L["post_end"]
     rec("INFO", "foam sheet height", "floor top to the switch post ends %.2f mm (to the pegs / tallest small parts %.2f); use at most about 3 mm, NON-conductive; keep "
         "out: cell bay and lead, dongle pocket with arm, button and pusher, SW700 and J700 pockets, standoffs" % (post_end - m.L["floor_top"], m.L["pcb_bot"] - 1.8 - m.L["floor_top"]))
 
@@ -577,10 +605,10 @@ def main():
         "76 keys, worst position %.4f mm, worst rotation %.4f deg (4 at +-20)" % (worst_p, worst_r))
 
     # ---------- 2. stack consistency ----------
-    mism = M.STANDOFF_HEIGHT + M.PLATE_T - M.SW_BELOW_PLATE_TOP
-    rec("PASS" if abs(mism) < 0.01 else "FAIL", "upper spacer = switch geometry",
-        "STANDOFF_HEIGHT %.2f + plate %.2f vs switch shoulder to case bottom %.2f [SPEC KS-33CF10B030NW-D272]: %+.2f mm"
-        % (M.STANDOFF_HEIGHT, M.PLATE_T, M.SW_BELOW_PLATE_TOP, mism))
+    mism = M.STANDOFF_HEIGHT + M.PLATE_T - M.SW_BELOW_PLATE_TOP - M.SW_SEAT_LIFT
+    rec("PASS" if abs(mism) < 0.01 and abs(M.STANDOFF_HEIGHT - M.PLATE_GAP) < 1e-9 else "FAIL", "upper spacer = switch geometry",
+        "STANDOFF_HEIGHT %.2f (= PLATE_GAP, measured) + plate %.2f vs switch shoulder to case bottom %.2f [SPEC KS-33CF10B030NW-D272] + seat lift %.2f: %+.2f mm"
+        % (M.STANDOFF_HEIGHT, M.PLATE_T, M.SW_BELOW_PLATE_TOP, M.SW_SEAT_LIFT, mism))
     post = L["plate_bot"] - L["floor_top"]
     ok = abs(post - (M.STANDOFF_LOW_H + M.PCB_T + M.STANDOFF_HEIGHT)) < 1e-6 and abs(L["plate_bot"] - L["pcb_top"] - M.STANDOFF_HEIGHT) < 1e-6 \
         and abs(L["pcb_bot"] - L["floor_top"] - M.STANDOFF_LOW_H) < 1e-6
@@ -620,8 +648,8 @@ def main():
     wmin = ring.outer_wire().distance_to(ring.inner_wires()[0])
     rec("PASS" if sym < 0.01 and edge < 1e-3 else "FAIL", "plate flush with the case outer face",
         "plate outline vs case outer outline: area difference %.4f mm2 of %.0f, bounding boxes %.1e mm apart; plate %s, "
-        "case top face at Z %.2f, plate underside %.2f (tape %.2f)" % (sym, cf.area, edge, "on the wall tops", L["wall_top"],
-                                                                      L["plate_bot"], M.TAPE_T))
+        "case top face at Z %.2f, plate underside %.2f (tape %.2f; 0 = none, %.2f air)" % (sym, cf.area, edge, "over the wall tops", L["wall_top"],
+                                                                      L["plate_bot"], M.TAPE_T, L["plate_bot"] - L["wall_top"]))
     rec("PASS" if wmin >= 2.0 - 1e-3 and wmin >= M.CASE_WALL - 1e-3 else "FAIL", "wall thickness >= 2.0",
         "thinnest wall %.3f mm (CASE_WALL %.1f) all round the outline; floor %.1f mm" % (wmin, M.CASE_WALL, M.CASE_FLOOR_T))
     slab = Box(1000, 1000, L["wall_top"] - L["pcb_bot"] - 0.1, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
@@ -631,14 +659,15 @@ def main():
     rec("PASS" if abs(dpcb - M.CASE_GAP) < 2e-3 else "FAIL", "case walls clear the PCB by CASE_GAP",
         "min %.3f mm (CASE_GAP %.2f, uniform: the PCB outline is the case outline offset by 2.3)" % (dpcb, M.CASE_GAP))
     dpl = m.plate.distance_to(m.case)
-    rec("PASS" if abs(dpl - M.TAPE_T) < 1e-3 else "FAIL", "plate sits on the wall tops",
-        "plate to case %.3f mm = tape %.2f (wall top Z %.2f, plate underside Z %.2f); switch / cap footprint beyond the plate: none"
-        % (dpl, M.TAPE_T, L["wall_top"], L["plate_bot"]))
+    wgap = M.TAPE_T if M.TAPE_T > 0 else M.PLATE_WALL_GAP
+    rec("PASS" if abs(dpl - wgap) < 1e-3 else "FAIL", "plate sits on the wall tops",
+        "plate to case %.3f mm = %s %.2f (wall top Z %.2f, plate underside Z %.2f); switch / cap footprint beyond the plate: none"
+        % (dpl, "tape" if M.TAPE_T > 0 else "no tape, nothing bonded: the posts carry the plate, air", wgap, L["wall_top"], L["plate_bot"]))
     # edge fixing: how far is any point of the plate edge from the nearest screw
     sam = [m.outer_face.outer_wire().position_at(i / 600) for i in range(600)]
     far = max(min(math.hypot(p.X - h["X"], p.Y - h["Y"]) for h in m.holes) for p in sam)
     rec("INFO", "plate edge vs screws", "farthest plate-edge point is %.1f mm from the nearest of the %d screws; the walls (2.0 mm) "
-        "cannot take a boss, so the edge is held by %.2f mm film tape on the wall tops (README)" % (far, len(m.holes), M.TAPE_T))
+        "cannot take a boss; edge fixing: %s" % (far, len(m.holes), "%.2f mm film tape on the wall tops" % M.TAPE_T if M.TAPE_T > 0 else "none (screws only, the case opens without tools other than a driver); the stiff FR4 plate spans it"))
 
     # ---------- 4. overlaps between all parts ----------
     inst = list(m.instances())
@@ -771,7 +800,7 @@ def main():
         "all others >= %.2f mm" % (M.STANDOFF_AF, M.COURTYARD_EXCESS, lc["lower_clear_2d"], lc["ref"], lc["lower_nearest"],
                                    sorted(h["lower_clear_2d"] for h in m.holes)[1]))
     rec("PASS" if uc_["standoff_clear_2d"] > M.WASHER_SWITCH_MIN else "FAIL", "upper spacers vs switch housings",
-        "round stack (spacer OD %.1f, washer OD %.1f, loose parts centred by the 2.0 screw in the 2.2 hole = +-0.1): tightest plan-view clearance of the washer to a "
+        "round stack (printed spacer OD %.1f; washer OD %.1f only if WASHER_T > 0; loose parts centred by the 2.0 screw in the 2.2 hole = +-0.1): tightest plan-view clearance of the widest part to a "
         "switch bottom housing %.2f mm at %s (>= %.2f; lower body 13.95 = spec 14.00 -0.05); ISO 7089 (OD 5.0) would leave %.2f"
         % (M.SPACER_OD, M.WASHER_OD, uc_["standoff_clear_2d"], uc_["ref"], M.WASHER_SWITCH_MIN, uc_["standoff_clear_2d"] - 0.25))
     standoff_contacts(m)

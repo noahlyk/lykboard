@@ -68,10 +68,11 @@ def main():
     plate = {c.label: c for c in tree["Top_plate"].children}
     write("showcase-plate.step", [paint(plate["plate"], "plate"), paint(plate["guide"], "guide")], "plate")
     case = {c.label: c for c in tree["Case"].children}
-    write("showcase-case.step", [paint(case["case"], "case"), paint(case["tape"], "tape")], "case")
+    write("showcase-case.step", [paint(case["case"], "case")] + ([paint(case["tape"], "tape")] if "tape" in case else []), "case")      # no tape since 2026-12-29 (TAPE_T 0)
     hw = []
     for label, colour in (("Standoffs", "standoff"), ("Spacers", "spacer"), ("Washers", "washer"), ("Screws__top_", "screw"), ("Screws__bottom_", "screw")):
-        hw += [paint(x, colour) for x in mount[label].children]
+        if label in mount:                                    # no washers since the printed 3.6 spacer (WASHER_T 0)
+            hw += [paint(x, colour) for x in mount[label].children]
     hw += [paint(x, "foot") for x in case["Feet"].children]
     write("showcase-hardware.step", hw, "hardware")
 

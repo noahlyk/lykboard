@@ -3,7 +3,7 @@ receiver pocket in the back wall, and the stand-ins of the rev C underside parts
 (the module passed in as M); everything here is geometry in the CAD frame (Z 0 = PCB top, Y towards the back)."""
 import math
 
-from build123d import (Align, Axis, Box, Cylinder, Face, GeomType, Location, Plane, RectangleRounded, Sphere, Vector, Wire, Edge,
+from build123d import (Align, Axis, Box, Cylinder, Face, GeomType, Location, Plane, Rectangle, RectangleRounded, Sphere, Vector, Wire, Edge,
                        extrude, fillet, Solid)
 
 REV_C_REFS = ("SW700", "J700", "U800")          # modelled by the stand-ins below, not by a courtyard box
@@ -36,7 +36,7 @@ def part_at(M, m, ref):
 
 # ---------------------------------------------------------------- power switch
 def switch_geom(M, m):
-    """numbers of the switch, its button and the dish.  yf = outer face of the back wall; t_* are depths behind it"""
+    """numbers of the switch, its button and the bore.  yf = outer face of the back wall; t_* are depths behind it"""
     X, Y = key_xy(m, M.PWR_SW_AT)
     zc = m.L["pcb_bot"] - M.PWR_SW_AXIS                             # plunger axis
     bw, bd, bh = M.PWR_SW_BODY
@@ -45,12 +45,12 @@ def switch_geom(M, m):
     tip = front + M.PWR_SW_GUIDE[1] + M.PWR_SW_PLUNGER[1]           # released plunger tip
     t_tip = yf - tip
     recess = M.PWR_CAP_RECESS if M.PWR_CAP_RECESS is not None else t_tip - M.PWR_CAP_FACE_T
-    dish_d = M.PWR_DISH_D if M.PWR_DISH_D is not None else recess + M.PWR_SW_FULL + M.PWR_DISH_MARGIN
-    t_web = dish_d + M.PWR_WEB_T
-    t_flange = t_web + M.PWR_FLANGE_GAP
-    return dict(X=X, Y=Y, zc=zc, yf=yf, front=front, tip=tip, guide_end=front + M.PWR_SW_GUIDE[1], t_tip=t_tip, recess=recess, dish_d=dish_d, t_body=yf - front,
-                t_guide=yf - front - M.PWR_SW_GUIDE[1], t_web=t_web, t_flange=t_flange, half=M.PWR_DISH[0] / 2,
-                t_hollow=yf - tip + M.PWR_CAP_SOCKET)
+    t_stop = M.CASE_WALL                                            # the wall's inner face: the key block stops against it
+    t_key = t_stop + M.PWR_FLANGE_GAP                               # front of the key block, released
+    t_rear = t_tip + M.PWR_CAP_SOCKET                               # rear of the cap = socket mouth, released
+    t_cheek = t_rear + M.PWR_SW_FULL + 2 * M.PWR_SW_TOL + M.PWR_CHEEK_CLEAR        # stroke + tol, plunger - tol
+    return dict(X=X, Y=Y, zc=zc, yf=yf, front=front, tip=tip, guide_end=front + M.PWR_SW_GUIDE[1], t_tip=t_tip, recess=recess, dish_d=t_stop, t_body=yf - front,
+                t_guide=yf - front - M.PWR_SW_GUIDE[1], t_stop=t_stop, t_key=t_key, t_rear=t_rear, t_cheek=t_cheek, half=M.PWR_DISH[0] / 2)
 
 
 def back(g, x, z, t0, t1, r):
@@ -59,39 +59,40 @@ def back(g, x, z, t0, t1, r):
                    amount=t1 - t0, dir=(0, -1, 0))
 
 
-def flange_profile(M, g, t0, t1, grow=0.0):
-    """round flange with flats at the top (under the PCB) and the sides (against turning)"""
-    c = back(g, g["X"], g["zc"], t0, t1, M.PWR_CAP_FLANGE_R + grow)
-    return c & box(g["X"] - M.PWR_CAP_FLANGE_X - grow, g["X"] + M.PWR_CAP_FLANGE_X + grow, g["yf"] - t1 - 1, g["yf"] - t0 + 1,
-                   g["zc"] - 10, g["zc"] + M.PWR_CAP_D / 2 + grow)
+def key_block(M, g, t0, t1, grow=0.0):
+    """the cap's key block (rectangle PWR_KEY_W wide, PWR_KEY_UP above and PWR_KEY_DOWN below the axis) from depth t0 to t1"""
+    return box(g["X"] - M.PWR_KEY_W / 2 - grow, g["X"] + M.PWR_KEY_W / 2 + grow, g["yf"] - t1, g["yf"] - t0,
+               g["zc"] - M.PWR_KEY_DOWN - grow, g["zc"] + M.PWR_KEY_UP + grow)
 
 
 def switch_shapes(M, m):
+    """(fixed body, moving keystake = the 3.6 x 3.0 stem + the 2.0 x 2.0 tip), released"""
     g = switch_geom(M, m)
     L = m.L
     bw, bd, bh = M.PWR_SW_BODY
     body = box(g["X"] - bw / 2, g["X"] + bw / 2, g["front"] - bd, g["front"], L["pcb_bot"] - bh, L["pcb_bot"])
     gw, gl, gh = M.PWR_SW_GUIDE
-    body += box(g["X"] - gw / 2, g["X"] + gw / 2, g["front"], g["front"] + gl, g["zc"] - gh / 2, g["zc"] + gh / 2)
+    stem = box(g["X"] - gw / 2, g["X"] + gw / 2, g["front"], g["front"] + gl, g["zc"] - gh / 2, g["zc"] + gh / 2)
     pw, pl, ph = M.PWR_SW_PLUNGER
     plunger = box(g["X"] - pw / 2, g["X"] + pw / 2, g["guide_end"], g["tip"], g["zc"] - ph / 2, g["zc"] + ph / 2)
-    return body, plunger
+    return body, stem + plunger
 
 
 def button_cap(M, m, fit=None):
-    """fit: socket clearance per side (default M.PWR_CAP_SOCKET_FIT); the fab pack also writes +0.1 / +0.2 mm variants.
-    round printed button, released position: solid face with the plunger socket, hollow rear round the bushing, flange"""
+    """fit: socket clearance per side (default M.PWR_CAP_SOCKET_FIT); build.py also writes +0.1 / +0.2 mm variants.
+    Released position: round button through the wall bore, key block behind the wall, square socket over the whole plunger tip"""
     g = switch_geom(M, m)
-    rear = g["t_flange"] + M.PWR_CAP_FLANGE_T
-    cap = back(g, g["X"], g["zc"], g["recess"], rear, M.PWR_CAP_D / 2)
+    cap = back(g, g["X"], g["zc"], g["recess"], g["t_key"] + 0.2, M.PWR_CAP_D / 2)
     cap = fillet(cap.edges().filter_by(GeomType.CIRCLE).sort_by(Axis.Y)[-1], 0.5)
-    cap += flange_profile(M, g, g["t_flange"], rear)
-    hw, hh = M.PWR_CAP_HOLLOW
-    hollow = box(g["X"] - hw / 2, g["X"] + hw / 2, g["yf"] - rear - 1, g["yf"] - g["t_hollow"], g["zc"] - hh / 2, g["zc"] + hh / 2)
-    cap -= fillet(hollow.edges().filter_by(Axis.Y), 0.5)
+    blk = key_block(M, g, g["t_key"], g["t_rear"])
+    cap += fillet(blk.edges().filter_by(Axis.Y), 0.6)
     pw, _, ph = M.PWR_SW_PLUNGER
     c = M.PWR_CAP_SOCKET_FIT if fit is None else fit
-    cap -= box(g["X"] - pw / 2 - c, g["X"] + pw / 2 + c, g["yf"] - g["t_hollow"] - 0.01, g["tip"], g["zc"] - ph / 2 - c, g["zc"] + ph / 2 + c)
+    cap -= box(g["X"] - pw / 2 - c, g["X"] + pw / 2 + c, g["yf"] - g["t_rear"] - 0.01, g["tip"], g["zc"] - ph / 2 - c, g["zc"] + ph / 2 + c)
+    le = M.PWR_CAP_SOCKET_LEAD
+    if le > 0:                                                      # lead-in: a 45 degree funnel at the mouth
+        mouth = Plane(origin=(g["X"], g["yf"] - g["t_rear"] - 0.001, g["zc"]), x_dir=(1, 0, 0), z_dir=(0, 1, 0))
+        cap -= extrude(mouth * Rectangle(pw + 2 * c + 2 * le, ph + 2 * c + 2 * le), amount=le, taper=45)
     return cap
 
 
@@ -109,14 +110,25 @@ def probe_reach(M, m, r, dx=0.0, dz=0.0):
 
 
 def dish(M, m):
-    """the finger counterbore + bore: two straight round bores on the button axis (Ø PWR_DISH[0] x PWR_CB_T deep, then Ø PWR_BORE_D down to the web), and above
-    the bore, below the wall's inner face, a U channel of the same width up through the boss (the bore's top touches the PCB plane): no lip, no step above the cap"""
+    """the finger counterbore + bore: two straight round bores on the button axis (dia PWR_DISH[0] x PWR_CB_T deep, then dia PWR_BORE_D through the wall)"""
     g = switch_geom(M, m)
     cb = back(g, g["X"], g["zc"], -1.0, M.PWR_CB_T, M.PWR_DISH[0] / 2)
-    bore = back(g, g["X"], g["zc"], -1.0, g["dish_d"], M.PWR_BORE_D / 2)
-    inner = M.CASE_WALL
-    u = box(g["X"] - M.PWR_BORE_D / 2, g["X"] + M.PWR_BORE_D / 2, g["yf"] - g["t_web"] - 0.01, g["yf"] - inner, g["zc"], M.PWR_BOSS_TOP + 0.3)
-    return cb + bore + u
+    bore = back(g, g["X"], g["zc"], -1.0, M.CASE_WALL + 0.06, M.PWR_BORE_D / 2)
+    return cb + bore
+
+
+def cheeks(M, m):
+    """two cheeks behind the wall, one each side of the cap's key block, from the floor to just under the PCB: they keep a loose cap from turning
+    and stiffen the wall round the bore.  Open on top and to the rear: the cap comes down between them on the switch"""
+    g = switch_geom(M, m)
+    inner = g["yf"] - M.CASE_WALL
+    x0 = M.PWR_KEY_W / 2 + M.PWR_KEY_FIT
+    out = None
+    for s in (-1, 1):
+        xa, xb = sorted((g["X"] + s * x0, g["X"] + s * (x0 + M.PWR_CHEEK_T)))
+        c = box(xa, xb, g["yf"] - g["t_cheek"], inner + 0.05, m.L["floor_top"] - 0.05, M.PWR_BOSS_TOP)
+        out = c if out is None else out + c
+    return out
 
 
 # ---------------------------------------------------------------- receiver pocket
@@ -138,7 +150,7 @@ def rx_geom(M, m):
 def rx_roof_t(M, m):
     """roof thickness over the receiver slot: up to RX_ROOF_MAX, but its top stays RX_ROOF_POST_AIR under the switch post ends"""
     g = rx_geom(M, m)
-    post_end = m.L["plate_top"] - M.SW_POST_BELOW_SHOULDER
+    post_end = m.L["post_end"]
     return round(min(M.RX_ROOF_MAX, post_end - M.RX_ROOF_POST_AIR - g["top"]), 3)
 
 
@@ -553,13 +565,9 @@ def cell_pose(M, m, cell, ang, dx):
 def case_features(M, m, case):
     g = switch_geom(M, m)
     L = m.L
-    inner = g["yf"] - M.CASE_WALL
-    # power button: a boss thickens the wall inward below the PCB, then dish, bore and the flange pocket are cut
-    case += box(g["X"] - M.PWR_BOSS_HALF, g["X"] + M.PWR_BOSS_HALF, g["yf"] - M.PWR_BOSS_BACK, inner + 0.05, L["floor_top"] - 0.05,
-                M.PWR_BOSS_TOP)
+    # power button: the finger counterbore and the bore through the plain wall, two cheeks behind it for the cap's key block
+    case += cheeks(M, m)
     case -= dish(M, m)
-    case -= back(g, g["X"], g["zc"], g["dish_d"] - 0.1, g["t_web"] + 0.01, M.PWR_BORE_D / 2)           # the bore through the web
-    case -= flange_profile(M, g, g["t_web"], M.PWR_BOSS_BACK + 1, M.PWR_FLANGE_FIT)
     case = standoff_sockets(M, m, case)                       # first: the latch and the floor pockets cut it where they run
     if M.DONGLE8:
         case = rx_cut_and_add(M, m, case)
@@ -576,7 +584,7 @@ def pocket_rects(M, m):
     if M.SW_POCKET:
         g = switch_geom(M, m)
         bw, bd, _ = M.PWR_SW_BODY
-        half = max(bw / 2, M.PWR_CAP_FLANGE_X) + 1.0
+        half = min(bw / 2 + 1.0, M.PWR_KEY_W / 2 + M.PWR_KEY_FIT)         # between the cheeks
         out.append(("SW700", g["X"] - half, g["X"] + half, g["front"] - bd - 0.6, g["yf"] - M.PWR_BOSS_BACK, M.SW_POCKET))
     if M.CONN_POCKET:
         x, y = part_at(M, m, "J700")
@@ -628,7 +636,8 @@ def keep_out_spans(M, m):
     """X ranges the lap joint of the split must stay out of"""
     s, b, r = switch_geom(M, m), batt_geom(M, m), rx_geom(M, m)
     bx = sorted(key_xy(m, (b["ox0"], 0))[0:1] + key_xy(m, (b["ox1"], 0))[0:1])
-    spans = [(s["X"] - s["half"], s["X"] + s["half"]), (bx[0], bx[1])]
+    sh = max(s["half"], M.PWR_BOSS_HALF)                      # finger counterbore and the cheeks
+    spans = [(s["X"] - sh, s["X"] + sh), (bx[0], bx[1])]
     if M.DONGLE8:
         spans.append((r["X"] - r["outer"], r["X"] + r["outer"]))
     else:

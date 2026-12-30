@@ -25,7 +25,7 @@ def box(x0, x1, y0, y1, z0, z1):
 def geom(M, m):
     g = W.rx_geom(M, m)
     half, t = g["half"], M.LB_ARM_T
-    post_end = m.L["plate_top"] - M.SW_POST_BELOW_SHOULDER
+    post_end = m.L["post_end"]
     top = post_end - M.LB_UNDER_POSTS                       # arm, side walls, rails: under the switch post ends
     nose = -(M.RX_L - M.RX_NOSE)                            # shell nose face, latched
     ya = half + t                                           # arm outer face

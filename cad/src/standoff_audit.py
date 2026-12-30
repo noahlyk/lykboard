@@ -19,11 +19,11 @@ import model as M  # noqa: E402
 TOUCH_MM = float(os.environ.get("TOUCH_MM", "0.05"))   # a gap below this counts as contact (printing tolerance is 0.1)
 OVERLAP_EPS = 1e-6         # mm3: volume above this is an overlap (a coplanar face contact gives exactly 0)
 HW = ("standoff", "spacer", "washer", "screw_top", "screw_bottom")
-PLANAR = {("standoff", "pcb"), ("spacer", "pcb"), ("washer", "plate"), ("standoff", "case")}   # contacts that must be faces: any volume is a finding
+PLANAR = {("standoff", "pcb"), ("spacer", "pcb"), ("spacer", "plate"), ("washer", "plate"), ("standoff", "case")}   # contacts that must be faces: any volume is a finding
 INTENDED = {                # (hardware group, other group) -> what the contact is
     ("standoff", "pcb"): "lower standoff top on the PCB bottom face",
     ("spacer", "pcb"): "upper spacer bottom on the PCB top face", ("spacer", "washer"): "washer on the spacer",
-    ("washer", "plate"): "washer top under the plate",
+    ("washer", "plate"): "washer top under the plate", ("spacer", "plate"): "printed spacer top under the plate (no washer)",
     ("standoff", "screw_top"): "thread in the standoff bore", ("standoff", "screw_bottom"): "thread in the standoff bore",
     ("spacer", "screw_top"): "screw shank in the spacer bore", ("spacer", "screw_bottom"): "thread in the tapped spacer",
     ("screw_top", "plate"): "screw head bearing on the plate top", ("screw_bottom", "case"): "bottom screw head in the floor countersink",

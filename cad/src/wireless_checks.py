@@ -30,8 +30,8 @@ def run(M, m, inst, rec, cad_dir, closed):
         groups.setdefault(g, []).append((n, s))
     height = L["wall_top"] - L["floor_bot"]
     want = 8.0 if M.DONGLE8 else 6.0
-    rec("PASS" if M.STANDOFF_LOW_H == want and abs(height - (want + 2.35 + M.CASE_FLOOR_T)) < 1e-6 else "FAIL", "wireless case height",
-        "%s: %g mm standoffs, case %.2f mm high (wired-only case 6.95), cavity under the PCB %.2f mm" % (M.CASE_VARIANT, M.STANDOFF_LOW_H, height, M.STANDOFF_LOW_H))
+    rec("PASS" if M.STANDOFF_LOW_H == want and abs(height - (want + M.PCB_T + M.PLATE_GAP - (M.TAPE_T or M.PLATE_WALL_GAP) + M.CASE_FLOOR_T)) < 1e-6 else "FAIL", "wireless case height",
+        "%s: %g mm standoffs, case %.2f mm high = floor %.1f + standoff + PCB %.1f + plate gap %.2f - %.2f under the plate (was 10.35 with the drawing's 1.30 gap), cavity under the PCB %.2f mm" % (M.CASE_VARIANT, M.STANDOFF_LOW_H, height, M.CASE_FLOOR_T, M.PCB_T, M.PLATE_GAP, M.TAPE_T or M.PLATE_WALL_GAP, M.STANDOFF_LOW_H))
     button(M, m, by, rec)
     if M.DONGLE8:
         pocket(M, m, by, inst, rec, cad_dir)
@@ -57,8 +57,11 @@ def run(M, m, inst, rec, cad_dir, closed):
     capp = os.path.join(cad_dir, "stl", "button-cap.stl")
     ok = len(by["button cap"].solids()) == 1 and os.path.exists(capp) and closed(capp)
     bb = by["button cap"].bounding_box()
-    rec("PASS" if ok else "FAIL", "printable button cap", "stl/button-cap.stl one closed solid, %.1f x %.1f x %.2f mm; side wall of the "
-        "rear cavity %.2f mm" % (bb.size.X, bb.size.Z, bb.size.Y, (M.PWR_CAP_D - M.PWR_CAP_HOLLOW[0]) / 2))
+    sock = M.PWR_SW_PLUNGER[0] + 2 * (M.PWR_CAP_SOCKET_FIT + 0.2)             # the widest variant's socket
+    thin = (M.PWR_CAP_D - sock * math.sqrt(2)) / 2                             # wall at the socket corners inside the round stem
+    rec("PASS" if ok and thin >= 0.8 else "FAIL", "printable button cap", "stl/button-cap.stl one closed solid, %.1f x %.1f x %.2f mm; prints key block down "
+        "(socket mouth on the bed, face up), no supports: the socket roof is a %.1f mm bridge; thinnest wall round the socket %.2f mm in the +0.2 variant (>= 0.8)"
+        % (bb.size.X, bb.size.Z, bb.size.Y, sock, thin))
 
 
 def latch_checks(M, m, by, inst, rec):
@@ -165,62 +168,77 @@ def rim(M, m, rec):
 def button(M, m, by, rec):
     g = W.switch_geom(M, m)
     case, cap, sw = m.case, by["button cap"], by["SW700"]
-    body, plunger = W.switch_shapes(M, m)
+    body, plunger = W.switch_shapes(M, m)               # fixed body; moving keystake (stem + tip), which the cap rides on
     cb, pb = cap.bounding_box(), plunger.bounding_box()
     axis = Axis((g["X"], 0, g["zc"]), (0, 1, 0))
 
-    def moved(t):                       # the cap pushed t further in
-        return cap.moved(Location((0, -t, 0)))
+    def moved(t, dz=0.0):               # the cap pushed t further in (and lifted dz)
+        return cap.moved(Location((0, -t, dz)))
     off = max(abs((cb.min.X + cb.max.X) / 2 - (pb.min.X + pb.max.X) / 2), abs(g["zc"] - (pb.min.Z + pb.max.Z) / 2))
     relief = m.usb_recess["X"] + m.usb_recess["W"] / 2 if m.usb_recess else m.usb_cut["X"] + m.usb_cut["half_x"]
     wall = g["X"] - g["half"] - relief
     top = m.L["wall_top"] - (g["zc"] + M.PWR_DISH[1] / 2)
-    D, R, FULL, LATCH, TOL = g["dish_d"], g["recess"], M.PWR_SW_FULL, M.PWR_SW_LATCH, M.PWR_SW_TOL
-    ceil_skin = M.CASE_WALL - M.PWR_CB_T                    # wall left behind the counterbore floor
-    rec("PASS" if off < 1e-6 and wall >= 1.2 and top >= 1.2 and ceil_skin >= 1.0 - 1e-9 and abs(D - (R + FULL + M.PWR_DISH_MARGIN)) < 1e-6 else "FAIL",
+    R, FULL, LATCH, TOL = g["recess"], M.PWR_SW_FULL, M.PWR_SW_LATCH, M.PWR_SW_TOL
+    D = g["dish_d"]                                         # the bore runs through the wall
+    ceil_skin = M.CASE_WALL - M.PWR_CB_T                    # wall left behind the counterbore floor: the stop the key block meets
+    play = (M.PWR_BORE_D - M.PWR_CAP_D) / 2
+    lead = 0.5                                              # the fillet on the face edge (wireless.button_cap): it leads the cap back into the bore
+    past = R + FULL + 2 * TOL - D                           # how far the face goes behind the wall's inner face at the deepest push
+    rec("PASS" if off < 1e-6 and wall >= 1.2 and top >= 1.2 and ceil_skin >= 1.0 - 1e-9 and play >= 0.25 and lead >= play + 0.1 and past <= 1.0 else "FAIL",
         "power button dish",
-        "round bore %.1f and button %.1f on the plunger axis; straight counterbore dia %.0f x %.1f deep then the straight bore to %.2f = recess %.2f + full push %.1f + margin %.1f (relation, "
-        "so a change of recess or stroke keeps the rule); %.2f mm solid wall to the USB-C relief (>= 1.2), %.2f under the wall top, wall left behind the counterbore floor %.2f (>= 1.0); no funnel, no ceiling step, nothing hangs over the cap"
-        % (M.PWR_BORE_D, M.PWR_CAP_D, M.PWR_DISH[0], M.PWR_CB_T, D, R, FULL, M.PWR_DISH_MARGIN, wall, top, ceil_skin))
-    # ---- the three states (and the drawing's tolerance corners): face depth, margins, clearances ----
+        "round bore %.1f through the %.1f wall and button %.1f on the plunger axis (%.2f radial play: the cap rides on the switch, not in the case); straight counterbore "
+        "dia %.0f x %.1f deep; cap face at full push %.2f deep: up to %.2f behind the wall's inner face at the deepest push (<= 1.0), it comes back in on its %.1f edge fillet (> the play); %.2f mm solid wall to the USB-C relief (>= 1.2), "
+        "%.2f under the wall top, wall left behind the counterbore floor %.2f (>= 1.0); no funnel, no ceiling step, nothing hangs over the cap"
+        % (M.PWR_BORE_D, M.CASE_WALL, M.PWR_CAP_D, play, M.PWR_DISH[0], M.PWR_CB_T, R + FULL, past, lead, wall, top, ceil_skin))
+    # ---- the socket against the drawing's actuator ----
+    pw, pl, ph = M.PWR_SW_PLUNGER
+    c = M.PWR_CAP_SOCKET_FIT
+    on_tip = vol(cap, plunger)
+    shoulder = g["t_guide"] - g["t_rear"]                         # cap rear to the stem's shoulder
+    turn_free = math.degrees(math.asin(min(1.0, (pw + 2 * c) / (pw * math.sqrt(2)))) - math.pi / 4)      # a square tip in a square socket
+    rec("PASS" if zero(on_tip) and 0 <= shoulder <= 0.5 and M.PWR_CAP_SOCKET >= 0.75 * pl and abs(g["t_tip"] - R - M.PWR_CAP_FACE_T) < 1e-6 else "FAIL",
+        "power button socket = XKB5858 actuator",
+        "drawing X-XKB5858-Z-F rev A1: tip %.2f x %.2f, %.2f long, on a %.2f x %.2f stem that moves with it; socket %.2f x %.2f, %.2f deep with a %.1f lead-in "
+        "(%.0f %% of the tip inside; was 0.2), tip end bottoms on the %.2f face, cap rear %.2f in front of the stem's shoulder; cap on the modelled tip overlaps %.3f mm3; "
+        "square on square: free turn +-%.1f deg at this fit (variants +0.1 / +0.2: wider)"
+        % (pw, ph, pl, M.PWR_SW_GUIDE[0], M.PWR_SW_GUIDE[2], pw + 2 * c, ph + 2 * c, M.PWR_CAP_SOCKET, M.PWR_CAP_SOCKET_LEAD, 100 * M.PWR_CAP_SOCKET / pl,
+           M.PWR_CAP_FACE_T, shoulder, on_tip, turn_free))
+    # ---- the states (and the drawing's tolerance corners): face depth, margins, clearances.  Cap and keystake move together ----
     face0 = g["yf"] - cb.max.Y                                   # released, nominal plunger
-    body_front = g["t_body"]
-    bush_front = g["yf"] - g["guide_end"]                        # depth of the bushing's front end
-    hollow = g["t_hollow"]
-    flange_rear = g["t_flange"] + M.PWR_CAP_FLANGE_T
     states = [("released", 0.0, 0.0), ("latched", LATCH, 0.0), ("full push", FULL, 0.0),
               ("latched, stroke +tol", LATCH + TOL, 0.0), ("full, stroke +tol, plunger -tol", FULL + TOL, TOL)]
     allok = abs(face0 - R) < 1e-3 and face0 - M.PWR_FLANGE_GAP > 0.2
     for name, d, short in states:
         f = face0 + d + short                                       # a shorter plunger sits deeper: the cap follows it
-        to_floor = D - f
-        body_gap = body_front - (flange_rear + d + short)
-        bush_gap = bush_front - (hollow + d + short)
+        body_gap = g["t_body"] - (g["t_rear"] + d)                  # cap rear to the body front (both on the switch: the plunger length does not enter)
+        cheek = g["t_cheek"] - (g["t_rear"] + d + short)            # the key block is still between the cheeks
         hit = max(vol(moved(d + short), case), vol(moved(d + short), body))
-        corner = short > 0
-        ok = zero(hit) and f - (0 if d else M.PWR_FLANGE_GAP) >= 0.2 and (corner or to_floor >= M.PWR_DISH_MARGIN - 1e-6) and \
-            body_gap >= (-0.001 if corner else M.PWR_BODY_CLEAR) and (corner or bush_gap >= 0.0)
+        ok = zero(hit) and f - (0 if d else M.PWR_FLANGE_GAP) >= 0.2 and body_gap >= M.PWR_BODY_CLEAR - 1e-9 and cheek >= -1e-9
         allok = allok and ok
-        rec("PASS" if ok else ("WARN" if corner else "FAIL"), "power button state: " + name,
-            "cap face %.2f behind the wall face (never proud, >= 0.2), %.2f above the dish bottom (%.2f deep), flange rear %.2f from the switch body, "
-            "hollow floor %.2f from the bushing end, socket %.1f engaged over the plunger tip; overlap with case / switch %.3f mm3%s"
-            % (f, to_floor, D, body_gap, bush_gap, M.PWR_CAP_SOCKET, hit,
-               "" if not corner else "  [worst-case stack of the drawing's tolerances: reported, not a design margin]"))
-    pin = g["yf"] - cb.max.Y - M.PWR_FLANGE_GAP                  # released with a plunger that is too long: the flange stops the cap here
-    nearest = pin
+        rec("PASS" if ok else "FAIL", "power button state: " + name,
+            "cap face %.2f behind the wall face (never proud, >= 0.2), cap rear %.2f from the switch body, key block %.2f inside the cheeks' end; "
+            "overlap with case / switch body %.3f mm3" % (f, body_gap, cheek, hit))
+    pin = g["yf"] - cb.max.Y - M.PWR_FLANGE_GAP                  # released with a plunger that is too long: the key block stops the cap here
     on = face0 + LATCH
     proud_case = vol(case, box_(g["X"] - 9, g["X"] + 9, g["yf"] + 1e-3, g["yf"] + 3, g["zc"] - 8, g["zc"] + 8))
     rec("PASS" if zero(proud_case) and pin >= 0.2 and abs(g["yf"] - cb.max.Y - R) < 1e-3 else "FAIL", "power button never proud",
         "nothing of the case (dish rim included) stands out of the wall face over the button area (%.3f mm3 beyond the plane); cap face %.2f behind "
-        "it released, %.2f at the flange stop (the plunger pushed out by a too-long plunger); a flat plate or soft surface on the whole back wall "
+        "it released, %.2f at the stop (key block on the wall's inner face, a too-long plunger); a flat plate or soft surface on the whole back wall "
         "stays %.2f from the cap in every state" % (proud_case, face0, pin, pin))
-    hits = []
     out = vol(moved(-(M.PWR_FLANGE_GAP + 0.2)), case)
-    turn = min(vol(cap.rotate(axis, a), case) + vol(cap.rotate(axis, a), plunger) for a in (-12, 12))
-    fit = max(vol(moved(d), case) for d in (0.5, 1.5, 2.5, 4.0))
-    rec("PASS" if out > EPS and turn > EPS and zero(fit) else "FAIL", "power button retained",
-        "flange stops it %.2f out (overlap %.2f mm3 if forced), flats stop it turning (%.2f mm3 at 12 deg), goes in from inside "
-        "before the board (%.3f mm3)" % (M.PWR_FLANGE_GAP, out, turn, fit))
+    turn_sw = min(vol(cap.rotate(axis, a), plunger) for a in (-12, 12))
+    turn_case = min(vol(cap.rotate(axis, a), case) for a in (-12, 12))
+    # as it is put in: the cap already on the switch, the board tilted and held s forward, then lowered and slid back
+    s_in = g["t_key"] - R + 0.1                                    # forward shift that brings the face 0.1 inside the wall's inner face... plus the block's gap
+    s_in = M.CASE_WALL - R + 0.1
+    drop = max(vol(moved(s_in, dz), case) for dz in (0.0, 1.0, 2.0, 4.0, 8.0))
+    slide = max(vol(moved(s_in * k / 6), case) for k in range(7))
+    tilt = math.degrees(math.acos(max(-1.0, 1 - s_in / m.BH)))
+    rec("PASS" if out > EPS and turn_sw > EPS and turn_case > EPS and zero(drop) and zero(slide) else "FAIL", "power button retained",
+        "the key block stops it %.2f out (overlap %.2f mm3 if forced); it cannot turn: at 12 deg it would cut the square tip (%.2f mm3) and the cheeks (%.2f mm3), "
+        "free play of the block between the cheeks %.2f per side; goes in ON the switch: board %.2f forward, lowered between the cheeks (%.3f mm3) and slid back "
+        "into the bore (%.3f mm3), i.e. the board tilted about %.0f deg, back edge first"
+        % (M.PWR_FLANGE_GAP, out, turn_sw, turn_case, M.PWR_KEY_FIT, s_in, drop, slide, tilt))
 
     reach = lambda r, dx=0.0, dz=0.0: W.probe_reach(M, m, r, dx, dz)       # noqa: E731
     toggle_at = R + LATCH - TOL                                   # face depth at which the weakest switch latches
@@ -243,6 +261,7 @@ def button(M, m, by, rec):
         "a soft fingertip pad (ball radius %.0f, 10 wide) gets %.2f behind the wall plane before the rigid model touches the dish; the cap face is "
         "%.2f released, %.2f latched, %.2f at full push: it reaches released and latched, and full push needs the pad to give %.2f (<= %.1f)"
         % (M.PWR_FINGER_R, fr, face0, on, full_face, max(full_face - fr, 0), M.PWR_FINGER_GIVE))
+    full_face = face0 + FULL
     lo, hi = cb.min, cb.max
     near = [(n, s) for n, s in by.items() if n not in ("button cap", "SW700", "case") and not n.startswith(("cap", "stem", "switch")) and
             s.bounding_box().max.X > lo.X - 0.5 and s.bounding_box().min.X < hi.X + 0.5 and s.bounding_box().max.Z > lo.Z - 0.5 and
@@ -266,7 +285,7 @@ def roof(M, m, case, rec):
     g = W.rx_geom(M, m)
     B = lambda *a: W.lbox(M, m, *a)                                                  # noqa: E731
     t = W.rx_roof_t(M, m)
-    post_end = m.L["plate_top"] - M.SW_POST_BELOW_SHOULDER
+    post_end = m.L["post_end"]
     x0, x1 = g["end"] - 0.5, g["face"] - M.CASE_WALL - 0.5                           # the length of the slot proper (ends before the wall's own mouth)
     plan = (x1 - x0) * 2 * g["half"]
     cov = []
@@ -431,7 +450,7 @@ def cell(M, m, by, inst, rec):
            swell_hit, d, who))
     pcb_bot, post_end = m.L["pcb_bot"], -3.7
     post = max((s.bounding_box().min.Z for n, grp, s, co, r, p in inst if grp == "switch"), default=post_end)
-    zpost = min(s.bounding_box().min.Z for n, grp, s, co, r, p in inst if grp == "switch")
+    zpost = min(min(s.bounding_box().min.Z for n, grp, s, co, r, p in inst if grp == "switch"), m.L["post_end"])     # seated as drawn, whatever the lift
     if M.BATT_LIPS:
         rec("PASS" if g["zs"] + M.CELL_POST_AIR <= zpost + 1e-6 else "FAIL", "cell swell margin",
             "cavity %.1f (floor to PCB underside); cell %.1f -> %.2f swollen (+%.2f); margin to the PCB underside %.2f, to the lowest switch post end "

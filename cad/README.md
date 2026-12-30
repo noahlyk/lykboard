@@ -41,7 +41,9 @@ make cad          # = build.py (about 45 s) then check.py (about 70 s); exit 1 o
 | `src/wireless.py` | the wireless case features (round power button and finger dish, YDL 403450 cell bay with swell margin, lips and a lead route of two R 7.8 turns into J700, receiver pocket in the BACK wall and its latch, USB-C funnel) and the stand-ins of SW700, J700, U800 |
 | `receiver/shell.py`, `receiver/walls.py`, `receiver/shell.json` | the printed shell of the receiver dongle (board v3): `shell.py` exports `pcb/receiver/receiver.kicad_pcb` with kicad-cli, measures it (size, plug, tallest and widest part, module overhang, SW1 and D1) and builds, checks and writes the two halves (STL, STEP) and `shell.json`; `walls.py` audits wall thickness on the STLs. After a placement change: run `shell.py`, then `make cad` (model.py reads `shell.json` for the pocket) |
 | `src/check.py`, `src/wireless_checks.py` | geometry checks (below); report also in `out/check-report.txt` |
-| `step/button-cap.step`, `stl/button-cap.stl` | printed power button |
+| `step/button-cap.step`, `stl/button-cap.stl` (+ `-socket-plus0.1`, `-socket-plus0.2`) | printed power button: square socket over the XKB5858 tip, key block behind the wall (`ASSEMBLY.md` "Power button") |
+| `stl/spacer-3.60-plate.stl` | optional printed upper spacers (30 rings, height = `PLATE_GAP`) |
+| `src/print_set.py` | writes the case, the button caps and the spacer plate into `fab/print-6mm/` in print orientation (run after `make cad`) |
 | `src/export_fab.py` | `make fabpack`: writes `fab/` (plate DXF/SVG/STEP, case STEP/STL halves, PCB and FR4-plate Gerber zips, `MANIFEST.md` with SHA-256, `BOM-CPL-NOTE.md`); never uploads anything |
 | `params.json` | shared parameters (wall, gap, floor, standoffs, tallest bottom part, screws, tape, USB, Z levels), generated |
 | `src/render.py`, `src/stepasm.py` | matplotlib renderer (no OpenGL), STEP assembly writer with instancing |
@@ -60,6 +62,7 @@ Coordinates: mm, X right, Y towards the back (USB-C side), Z up, origin at the f
 
 The **plate is the top surface**; the case is a tray (floor + walls). The plate sits on the wall tops and has the same outline as the case, so its edge is flush with the outer wall face all round (no lip, no seam to align).
 
+- **2026-12-29, as built:** the plate sits **3.60** above the PCB (measured; the drawing gives 1.30), so the case is 12.70 high and cap top to feet is 25.35; no upper spacers, no tape, top screws M2x8; the power button cap rides on the switch. Numbers in the bullets below that disagree (11.95, 1.30, M2x6, tape) are older: `ASSEMBLY.md` is current.
 - **Outline**: `plate-outline.json` = PCB outline grown by `CASE_GAP` 0.3 + `CASE_WALL` 2.0, true arcs. The case follows it (not a rounded rectangle); the inner face is that outline offset by 2.0, so the walls are exactly 2.0 mm and 0.3 mm from the PCB all round. 259.37 x 137.36 x 11.95 mm, about 69 cm3.
 - **Floor 1.6 mm**: 8 layers at 0.2 / 4 perimeters. It carries nothing but itself: the 22 posts hold the PCB, and a post every 40 mm or so stiffens it. The bottom screw heads sit flush in countersinks in the floor, with 1.0 mm feet under it. Thinner would warp on a 260 mm print; thicker only adds height.
 - **Floor height and posts**: Z levels, the post stack (8 mm variant: 8.0 mm stock M2 F-F hex lower standoff, 4.0 AF, 1.0 spacer + 0.3 washer = 1.30, M2x6 button top screw, M2x4 countersunk bottom screw, 0.6 mm feet) and the options: `ASSEMBLY.md`. 22 posts at the 22 M2 holes (two in the T1/T2 and T3/T4 gaps). The button top head was chosen because a countersunk head would need the whole 1.2 mm plate. `TOP_SCREW_MODE` / `BOTTOM_SCREW_MODE` / `FOOT_*` switch the alternatives. Tallest under the PCB: switch post 2.50 (spec: 3.70 below the case bottom minus the 1.2 PCB, 0.50 mm air, check >= 0.5), pegs 1.8, SOT-223 1.80 (U301 and the rev B U402), SOIC-16 1.75, LQFP-100 1.60, crystals 1.0, ESP32-S3 QFN-56 0.90, W25Q01JV WSON-8 0.80, 0402 caps 0.60 (rev B adds 23 parts under the PCB; none is taller than the posts, nearest case surface 1.20 mm, `ASSEMBLY.md` "Rev B brain parts"); the USB-C (3.31, UNVERIFIED) needs no floor pocket with the 8 mm standoff (`USB_FLOOR_POCKET` is then a no-op); the tallest are the rev C power switch (5.8) and cell connector (5.6). Heights for the checks are package maxima from `PART_HEIGHT` (the assembly STEP uses KiCad's real models, boxes stay for the checks). THT protrusion under the PCB is only the switch post and pegs; USB-C tails, if any, point up into the plate gap.
@@ -74,7 +77,7 @@ Dimensions marked [SPEC] in `src/model.py` come from that drawing (page 7, via `
 
 **Orientation.** The Hall sensor sits 4.30 from the switch centre on the logo side. All 76 switches are mounted the same way round, as drawn: sensor side south (toward the typist), LED window north; no key is turned. The KiCad switch footprint is symmetric and not turned, so the CAD reads each key's turn from where its sensor U<n> sits and rotates the switch instance. `SW_TURN_EXCEPT` is the expected list, and check.py fails on any mismatch.
 
-Spacer height: `ASSEMBLY.md` open question 2.
+Plate height: the build measures 3.60 between PCB and plate where this drawing gives 1.30 (2.50 - 1.20); the drawing does not support 3.6. `ASSEMBLY.md` "Stack-up" has the reading, the likely cause (pegs standing on their tapers) and what to look at. `PLATE_GAP` in `src/model.py` is the one constant.
 
 ## Checks (`src/check.py`)
 

@@ -42,8 +42,17 @@ SW_TOP_R = 0.8                    # UNVERIFIED corner radius of the top housing
 SW_ABOVE_PLATE = 3.35             # [SPEC] housing top to the shoulder (= plate top face)
 SW_BOTTOM_W = 13.95               # [SPEC] lower body 14.00 +-0.05 (the low tolerance is modelled) in the 14.00 plate window
 SW_BOTTOM_R = 0.6                 # UNVERIFIED corner radius (the plate cut-out has 0.5 mm corner reliefs)
-SW_SHOULDER_TO_CASE = 2.50        # [SPEC] shoulder to bottom of the lower case +-0.05 = plate top to PCB top (case rests on the PCB)
-SW_BELOW_PLATE_TOP = SW_SHOULDER_TO_CASE          # plate top face (= shoulder) down to the case bottom, which rests on the PCB top
+SW_SHOULDER_TO_CASE = 2.50        # [SPEC] shoulder to bottom of the lower case +-0.05 (the drawing's section shows that bottom ON the PCB: plate top 2.50 above the PCB top)
+SW_BELOW_PLATE_TOP = SW_SHOULDER_TO_CASE          # plate top face (= shoulder) down to the bottom of the lower case (housing geometry, not the seat)
+# THE ONE CONSTANT of the upper stack: PCB top face to plate underside AS BUILT.  Owner's build, 2026-12-29: plate top to PCB bottom = 6.0 (an M2x6 from
+# the plate top reached the PCB bottom and did not engage the lower standoff, an M2x8 did) = 1.2 plate + 3.6 + 1.2 PCB.  The Gateron drawing gives
+# 1.30 (= 2.50 - 1.20) and does NOT support 3.6: nothing on it is 3.6 or 4.8 (the 3.70 is the post below the case bottom, and by chance the
+# drawing's plate top to PCB BOTTOM, 2.50 + 1.20).  3.6 means the lower case stands SW_SEAT_LIFT = 2.30 above the PCB; the drawing's pegs are 3.00
+# long with a tip taper of about 0.8, so 2.30 is what a switch standing on its peg tapers in the line-to-line 1.70 holes would give (UNVERIFIED cause:
+# check.py WARN 'OPEN: switch seat').  Set PLATE_GAP = SW_SHOULDER_TO_CASE - PLATE_T (1.30) if the switches are ever seated as drawn: the spacer,
+# the wall height, the screws and every Z level follow.
+PLATE_GAP = 3.60
+SW_SEAT_LIFT = round(PLATE_GAP + PLATE_T - SW_SHOULDER_TO_CASE, 3)     # 2.30: bottom of the switch's lower case above the PCB top (0 = as drawn)
 SW_PEG_D = 1.70                   # [SPEC] two locating pegs, dia 1.70 +-0.05
 SW_PEG_X = 5.075                  # [SPEC] at x = +-5.075 from the switch centre, y = 0
 SW_PEG_LEN = 3.00                 # [SPEC] pegs below the case bottom
@@ -81,10 +90,9 @@ MIN_CAP_GAP = 0.99                # check: neighbouring caps at least this far a
 # -> PCB -> UPPER spacer (PCB top to plate underside) -> plate.  One M2 screw from the plate top goes through the
 # plate, the spacer and the PCB hole into the lower standoff; one M2 screw from under the case floor goes into the
 # same lower standoff from below.  The case floor therefore never touches the PCB: the posts carry everything.
-# STANDOFF_HEIGHT = distance from the PCB TOP face to the plate UNDERSIDE (the upper spacer).  It MUST equal
-# SW_BELOW_PLATE_TOP - PLATE_T of the real switch (the switch case rests on the PCB while its shoulder
-# sits on the plate).  check.py fails if they disagree.  Spec ambiguity: README.
-STANDOFF_HEIGHT = SW_BELOW_PLATE_TOP - PLATE_T     # 1.30 = 2.50 (shoulder to case bottom) - 1.20 plate (upper spacer; M2 washers 0.3 adjust)
+# STANDOFF_HEIGHT = distance from the PCB TOP face to the plate UNDERSIDE (the upper spacer) = PLATE_GAP, the measured one (see the switch block).
+# check.py fails if the levels disagree with it and WARNs while it differs from the drawing's 1.30.
+STANDOFF_HEIGHT = PLATE_GAP                        # 3.60 measured (drawing: 2.50 - 1.20 = 1.30)
 STANDOFF_LOW_H = 8.0 if DONGLE8 else 6.0   # lower standoff, M2 F-F hex length; floor top to PCB bottom (see BOTTOM_CLEARANCE_MIN).
                                   # slim 6.0: the switch posts end 3.5 above the floor, SW700 and J700 need the floor pockets below.
                                   # 8.0 = wireless rev C (docs/wireless.md): receiver pocket (5.6 slot), 4 mm cell, right-angle
@@ -103,10 +111,11 @@ STANDOFF_ROUND = {"H22": 3.0} if DONGLE8 else {}     # slim: no round one in the
                                   # the 3 mm one): the pad of U303 pin 3 (USB D+) is only 1.951 mm from the centre of H22, the 4.0 AF hex reaches 2.00 (it would sit on the pad)
 STANDOFF_PAD_MIN = 0.2            # check: a lower standoff stays this far from every copper pad on the PCB underside
 STANDOFF_L_TOL = 0.15             # check: the lower standoff may be this much longer / shorter than STANDOFF_LOW_H (DIN 6334 / catalog +-0.1..0.2)
-# Upper spacer = a STACK of standard parts, together STANDOFF_HEIGHT (1.30 = 2.50 - 1.20 of the Gateron drawing, +-0.05 wanted):
-# 1.0 mm round M2 spacer (bore 2.2, OD 4.0) + one ISO 7092 M2 washer 0.3 mm (2.2 x 4.5 x 0.3, small series: ISO 7089 would be OD 5.0)
-SPACER_H, SPACER_OD = 1.0, 4.0
-WASHER_T, WASHER_OD = 0.3, 4.5
+# Upper spacer: OPTIONAL (owner 2026-12-29: none fitted, the switches carry the plate).  One PRINTED ring per post, STANDOFF_HEIGHT tall, OD 4.0,
+# printed bore 2.3 (stl/spacer-3.60-plate.stl, 22 + 8 spares): it takes the clamp load of the top screw, so the plate is not pulled down between the
+# switches.  No washer (WASHER_T 0 = none; the older stack was a 1.0 spacer + a 0.3 ISO 7092 washer for the drawing's 1.30).
+SPACER_H, SPACER_OD = STANDOFF_HEIGHT, 4.0
+WASHER_T, WASHER_OD = 0.0, 4.5
 WASHER_SWITCH_MIN = 0.1           # check: the washer (widest part of the upper stack) stays this far from a switch bottom housing in plan view
 SPACER_STACK_TOL = 0.08           # stack tolerance quoted in the docs: spacer 1.0 +-0.05, washer 0.3 +-0.03
 STANDOFF_BORE = 1.6               # M2 thread minor diameter (the screw overlap here is the intended thread fit)
@@ -116,8 +125,8 @@ SCREW_HEAD_D = 3.5                # ISO 7380 M2 low button head: dk 3.5
 SCREW_HEAD_K = 1.1                # ISO 7380 M2: k 1.1
 SCREW_TIP_GAP = 0.2               # minimum gap left between the two screw tips inside the lower standoff
 ENGAGE_MIN = 1.2                  # minimum thread engagement per screw (3 threads at 0.4 pitch); loads here are tiny
-TOP_SCREW_L = 6 if DONGLE8 else 5   # M2x6: 2.3 mm in the 8 mm standoff.  None = longest stock length that leaves SCREW_TIP_GAP above the
-                                  # bottom screw (M2x10 here, which would need the long standoff tapped right through)
+TOP_SCREW_L = 8                   # M2x8: plate 1.2 + gap 3.6 + PCB 1.2 = 6.0, so 2.0 mm of thread in the lower standoff (owner's build: M2x6 reached the PCB
+                                  # bottom and did not engage, M2x8 holds).  None = longest stock length that leaves SCREW_TIP_GAP above the bottom screw
 SCREW_HEAD_EXTRA = 0.0 if DONGLE8 else 0.9   # the owner's screws are sold by the length WITHOUT the head: an "M2x4" is about 4.9 overall.  The model and
                                   # the overlap check use the long reading (L + this); engagement is checked with the short one.  k max 1.2
 BOTTOM_SCREW_L = None if DONGLE8 else 4     # None = shortest stock length with ENGAGE_MIN thread past the floor
@@ -188,8 +197,10 @@ SW_POCKET = 0.0 if DONGLE8 else 0.7     # under SW700 (5.8 below the PCB): 0.9 a
 CONN_POCKET = 0.0 if DONGLE8 else 0.5   # under J700 and its plug (5.6): 0.9 air, floor 1.5
 BATT_POCKET = 0.0 if DONGLE8 else 0.5   # the cell bay: floor 1.5 left; 0.55 over the swollen 3.0 cell to the post ends
 POCKET_FLOOR_MIN = 1.0                 # check: floor left under every pocket
-TAPE_T = 0.15                     # double-sided film tape between wall top and plate underside (edge fixing); wall top
-                                  # sits TAPE_T below the plate.  0 = no tape.  UNVERIFIED product, thickness is the knob
+TAPE_T = 0.0                      # double-sided film tape between wall top and plate underside.  0 = NO TAPE (owner 2026-12-29: the case is opened again and
+                                  # again, screws only, nothing bonded).  0.15 brings the tape strip back
+PLATE_WALL_GAP = 0.10             # without tape the wall top stays this far under the plate: the 22 posts (and the switches) carry the plate, never a wall
+                                  # that printed 0.1 tall
 GUIDE_W = 0.2                     # glue guide line on the plate underside (silk): width and print thickness
 GUIDE_T = 0.03
 TAPE_INSET = 0.3                  # tape strip kept this far from both wall faces (no ooze at the flush edge)
@@ -257,37 +268,40 @@ PLATE_LIGAMENT_MIN = 0.4          # check: plate material left between a counter
 # 5 / 6 have no pads (clip them): they would sit on standoff H2.
 PWR_SW_AT = (134.5, 4.5)
 PWR_SW_BODY = (5.8, 5.1, 5.8)     # width, depth, height below the PCB (drawing X-XKB5858-Z-F rev A1: 5.80 +-0.10 x 5.10 +-0.10 x 5.80)
-PWR_SW_GUIDE = (3.6, 2.45, 3.0)   # bushing in front of the body: width 3.60, height 3.00 [drawing], length 2.45 (scaled off the drawing: 2.36 in the plan view, 2.52 in the side view; not dimensioned)
+PWR_SW_GUIDE = (3.6, 2.45, 3.0)   # the keystake's thick stem in front of the body (MOVES with the tip; called "bushing" before): width 3.60, height 3.00 [drawing], length 2.45 (scaled off the drawing: 2.36 in the plan view, 2.52 in the side view; not dimensioned)
 PWR_SW_PLUNGER = (2.0, 2.65, 2.0) # plunger: 2.00 high [drawing], 2.0 wide (scaled), 2.65 long past the bushing (guide + plunger = 5.10 [drawing, +-0.2], the split is scaled)
 PWR_SW_AXIS = 2.9                 # plunger axis below the PCB bottom
 PWR_SW_LATCH = 1.5                # latched position, mm further in [drawing: lock stroke 1.5 +-0.2]
 PWR_SW_FULL = 2.0                 # full push [drawing: full stroke 2.0 +-0.2]
 PWR_SW_TOL = 0.2                  # the drawing's tolerance on both strokes and on the 5.10 plunger projection (X.xx +-0.20)
-# Button: a ROUND printed cap in a round bore, in a finger dish.  The cap goes into the case from inside before the board: its flange
-# stops it behind the bore's web (never comes out, never proud), flats on the flange stop it turning, and the plunger tip meets its rear
-# face.  Depths are from the wall face.  The switch is bought and the PCB is ordered: the plunger tip is only t_tip = 1.15 mm behind the wall
-# face, so the cap face can be recessed at most t_tip - PWR_CAP_FACE_T; the recess is DERIVED (PWR_CAP_RECESS None) and the dish depth is
-# a relation: dish_depth = recess + full push + PWR_DISH_MARGIN, so the cap face at full push always stays PWR_DISH_MARGIN above the dish bottom.
+# Button (redesigned 2026-12-29: the old cap sat on the plunger with a 0.2 mm dimple and a 0.55 flange, so it turned and fell off the part).
+# What the drawing X-XKB5858-Z-F rev A1 shows: the "keystake" (item 1) is ONE moving piece, a 3.60 x 3.00 stem that slides into the 5.8 x 5.8 body and a
+# 2.0 x 2.0 tip, 2.65 long, with two grooves (the detail view draws the tip's end about 2.4 wide over a 2.0 neck: caliper it, ASSEMBLY.md).  PWR_SW_GUIDE
+# above is that stem: it MOVES with the tip, so nothing of the cap has to clear it.
+# The cap is carried BY THE SWITCH: a square socket PWR_CAP_SOCKET deep goes over the whole tip (the tip end bottoms in it; a shorter tip lets the cap's rear
+# sit on the stem's shoulder instead), so the square tip keys it against turning and it cannot tip over.  It floats in the case: a round bore through the
+# plain 2.0 wall with PWR_BORE_D - PWR_CAP_D of play (board to case position error), and behind the wall a rectangular key block between two cheeks that
+# rise from the floor.  The block cannot pass the bore: the cap can neither come out nor stand proud, and with a loose socket the cheeks still stop it
+# turning.  Nothing is glued or snapped: push the cap onto the switch, then put the board in (it tilts in, back edge first; the cap enters the bore from inside).
+# Depths are from the wall face.  The plunger tip is t_tip = 1.15 behind the wall face (switch bought, PCB ordered): face recess = t_tip - PWR_CAP_FACE_T.
 PWR_CAP_D = 5.4                   # button diameter (limited by the PCB: the plunger axis is only 2.9 under it)
-PWR_CAP_FACE_T = 0.84             # face plate in front of the plunger tip: a LONGER button (was 0.6), so the face sits only 0.31 behind the wall face (was 0.55)
+PWR_CAP_FACE_T = 0.84             # solid face in front of the plunger tip (4 layers at 0.2): the face sits 0.31 behind the wall face
 PWR_CAP_RECESS = None             # face behind the wall face when released = t_tip - PWR_CAP_FACE_T (0.31); a number overrides
-PWR_CAP_SOCKET = 0.2              # depth of the socket over the plunger tip (short: the hollow floor must not meet the bushing at full push)
-PWR_CAP_SOCKET_FIT = 0.10         # per side
-PWR_CAP_HOLLOW = (3.9, 3.3)       # rear cavity, clears the switch bushing over the travel (W x H)
-PWR_CAP_FLANGE_R, PWR_CAP_FLANGE_X, PWR_CAP_FLANGE_T = 3.5, 3.4, 0.55     # flange radius, side flats at +-X, thickness (top flat = the button radius)
-PWR_FLANGE_GAP = 0.10             # flange to web when released (< recess, so the face can never be proud)
-PWR_FLANGE_FIT = 0.2             # per side, flange in its pocket
-PWR_BORE_D = 5.8                  # bore through the web
+PWR_CAP_SOCKET = 2.45             # socket depth over the 2.65 tip (0.2 short of the stem's shoulder: the tip end carries the push)
+PWR_CAP_SOCKET_FIT = 0.10         # per side on the 2.0 x 2.0 tip (the +0.1 / +0.2 variants: 0.20 / 0.30, the last one also takes a 2.4 tip end)
+PWR_CAP_SOCKET_LEAD = 0.3         # 45 degree lead-in at the socket mouth (also takes the first layer's elephant foot: the mouth is on the bed)
+PWR_KEY_W, PWR_KEY_UP, PWR_KEY_DOWN = 7.2, 2.2, 2.7      # key block behind the wall: width, height above / below the plunger axis (top 0.7 under the PCB)
+PWR_KEY_FIT = 0.3                 # per side, block to cheek (at least the bore's play: the cap follows the board, not the case)
+PWR_FLANGE_GAP = 0.10             # key block to the wall's inner face when released (< recess, so the face can never be proud)
+PWR_BORE_D = 5.9                  # round bore through the wall (0.25 radial play round the 5.4 button; under 6.0 so a 6 mm ball does not go down it)
 PWR_DISH = (8.0, 8.0)             # finger counterbore in the wall face: a straight round bore of this diameter (W x H, equal), centred on the button, PWR_CB_T deep, flat floor;
-PWR_CB_T = 1.0                    # ... then the straight 5.8 bore down to PWR_DISH_D.  No funnel, no ceiling step: nothing overhangs the cap (owner 2026-12-28)
-PWR_DISH_D = None                 # bore depth to the web = recess + full push + PWR_DISH_MARGIN (a number overrides)
-PWR_DISH_MARGIN = 0.3             # dish bottom below the cap face at full push (owner: 0.3 to 0.5)
-PWR_DISH_CEIL = (1.5, -1.3)       # UNUSED since 2026-12-28 (the dish with its ceiling step is gone)
-PWR_WEB_T = 0.55                  # wall left behind the dish floor (the flange stop); the flange must stay clear of the switch body at full push
-PWR_BODY_CLEAR = 0.1              # check: flange rear to the switch body front at full push + tolerance
-PWR_BOSS_BACK = 3.5               # the wall is thickened inward (below the PCB) to this depth ...
-PWR_BOSS_HALF = 4.6               # ... this far each side of the axis
-PWR_BOSS_TOP = -1.3               # boss top: 0.1 under the PCB
+PWR_CB_T = 1.0                    # ... then the straight bore through the rest of the wall.  No funnel, no ceiling step: nothing overhangs the cap (owner 2026-12-28)
+PWR_CHEEK_T = 1.2                 # the two cheeks beside the key block: thickness; they run from the wall to PWR_CHEEK_CLEAR past the block at full push + tolerance
+PWR_CHEEK_CLEAR = 0.1
+PWR_BODY_CLEAR = 0.1              # check: cap rear to the switch body front at full push + tolerance
+PWR_BOSS_BACK = 3.5               # the SW700 floor pocket starts this far behind the wall face
+PWR_BOSS_HALF = PWR_KEY_W / 2 + PWR_KEY_FIT + PWR_CHEEK_T     # outer faces of the cheeks, each side of the axis (5.1)
+PWR_BOSS_TOP = -1.3               # cheek tops: 0.1 under the PCB
 PWR_FINGER_R = 5.0                # check: a soft fingertip pad modelled as a ball of this radius (10 wide) reaches the button (the pad gives up to PWR_FINGER_GIVE)
 PWR_FINGER_GIVE = 0.5             # soft pad compression allowed at full push
 PWR_BALL_D, PWR_ROD_D = 6.0, 3.0  # anti-toggle probes: a 6 mm ball and a 3 mm rod pressed from outside
@@ -506,7 +520,9 @@ class Model:
         L = {}
         L["pcb_bot"], L["pcb_top"] = -PCB_T, 0.0
         L["plate_bot"], L["plate_top"] = SH, SH + PLATE_T
-        L["sw_foot"] = L["plate_top"] - SW_BELOW_PLATE_TOP
+        L["sw_foot"] = L["plate_top"] - SW_BELOW_PLATE_TOP          # bottom of the lower case: SW_SEAT_LIFT above the PCB top
+        L["post_end"] = L["pcb_top"] - (SW_POST_BELOW_SHOULDER - SW_BELOW_PLATE_TOP)     # switch post end with the switch SEATED as drawn (-3.70): the lowest
+                                                                    # it can be; everything under the board is designed against this, not against the lifted model
         L["sw_top"] = L["plate_top"] + SW_ABOVE_PLATE
         L["cap_bot"] = L["sw_top"] + SW_CAP_SEAT
         L["cap_top"] = L["cap_bot"] + CAP_H
@@ -515,7 +531,7 @@ class Model:
         self.floor_gap = STANDOFF_LOW_H                      # PCB bottom -> floor top = the lower standoff
         L["floor_top"] = L["pcb_bot"] - STANDOFF_LOW_H
         L["floor_bot"] = L["floor_top"] - CASE_FLOOR_T
-        L["wall_top"] = L["plate_bot"] - TAPE_T
+        L["wall_top"] = L["plate_bot"] - (TAPE_T if TAPE_T > 0 else PLATE_WALL_GAP)
         L["foot_bot"] = L["floor_bot"] + FOOT_RECESS - FOOT_H
         # floor pocket under the USB-C receptacle: its floor is BOTTOM_CLEARANCE_MIN below the receptacle body
         self.j1_h = getattr(self, "_j1_h", self.tallest[1])
@@ -559,6 +575,8 @@ class Model:
                    if self.pocket_z is None or n != self.tallest[0].split()[-1])
 
     def _tallest_bottom(self, skip_usb=False):
+        # AS DRAWN (switch seated on the PCB), whatever SW_SEAT_LIFT says: with the lift the post ends only 0.2 under the PCB and the pegs stay inside it,
+        # but every clearance under the board must still hold on the day the switches are seated
         peg_h = SW_PEG_LEN - PCB_T
         post_h = SW_POST_BELOW_SHOULDER - (SW_BELOW_PLATE_TOP + PCB_T)
         best = ("switch post", post_h)
@@ -865,7 +883,8 @@ class Model:
             up_shapes.setdefault(0, self.round_shape(SPACER_OD, SPACER_H, spacer_bore))
             lo_locs.setdefault(key, []).append((h["ref"], Location((h["X"], h["Y"], L["floor_top"]))))
             up_locs.setdefault(0, []).append((h["ref"], Location((h["X"], h["Y"], L["pcb_top"]))))
-            wa_locs.append(Location((h["X"], h["Y"], L["pcb_top"] + SPACER_H)))
+            if WASHER_T > 0:
+                wa_locs.append(Location((h["X"], h["Y"], L["pcb_top"] + SPACER_H)))
             ts_locs[h["ref"]] = Location((h["X"], h["Y"], L["plate_top"] - self.top_head_depth))
             bs_locs.append(Location((h["X"], h["Y"], L["floor_bot"] + (CSK_RECESS if BOTTOM_SCREW_MODE == "countersunk" else
                                                                        SCREW_HEAD_K if BOTTOM_SCREW_MODE == "counterbore" else 0.0))))
@@ -875,7 +894,8 @@ class Model:
         for rot, shp in up_shapes.items():
             self.add("spacer_%d" % rot, "spacer", shp, "spacer", [l for r, l in up_locs[rot]],
                      refs=[r for r, l in up_locs[rot]])
-        self.add("washer", "washer", self.round_shape(WASHER_OD, WASHER_T, SPACER_BORE), "washer", wa_locs, refs=[h["ref"] for h in self.holes])
+        if WASHER_T > 0:
+            self.add("washer", "washer", self.round_shape(WASHER_OD, WASHER_T, SPACER_BORE), "washer", wa_locs, refs=[h["ref"] for h in self.holes])
         if TOP_SCREW_MODE != "below":
             self.add("screw_top", "screw_top", self.screw_shape(self.top_screw_l + SCREW_HEAD_EXTRA, True, "csk" if TOP_SCREW_MODE == "countersunk" else "button"),
                      "screw", [ts_locs[h["ref"]] for h in self.holes], refs=[h["ref"] for h in self.holes])
@@ -913,7 +933,7 @@ class Model:
     def _upper_rot(self, h):
         """the upper stack is round (spacer OD 4.0, washer OD 4.5): no rotation; stores the plan-view clearance of the widest part (the washer)
         to the nearest switch bottom housing"""
-        r = max(SPACER_OD, WASHER_OD) / 2
+        r = max(SPACER_OD, WASHER_OD if WASHER_T > 0 else 0.0) / 2
         h["standoff_clear_2d"] = min(_square_dist((h["X"], h["Y"]), k, SW_BOTTOM_W / 2) for k in self.keys
                                      if math.hypot(k["X"] - h["X"], k["Y"] - h["Y"]) < 20) - r
         return 0
