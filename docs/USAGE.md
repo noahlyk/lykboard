@@ -409,8 +409,11 @@ game_mode: ( apps: { "steam_app_252950": (board_wasd: Rocket) } ),   // Rocket L
   gaming picks it up.
 - It ends when the game is not in front (alt-tab, the overview, Fn+top-left), when keymux stops, within 3 s of
   keymux's heartbeat stopping (a crash, an unplug, the PC asleep) and on a restart; keymux sets it again when the
-  board reconnects. **Fn+G** ends it too, for that time in front, and flips from what the keys did.
-- The W A S D keys show gold while it makes them analog, as with Fn+G; `keymux board` says `game WASD: ...`.
+  board reconnects. **Fn+G** ends it too, for that time in front, and flips from what the keys did; Fn + ROBGT makes
+  Rocket League mode the profile's own (RAM) and ends keymux's.
+- The keys show it as they show the profile's own (A and D purple for `Rocket`, gold W A S D for the plain pad);
+  `calib heartbeat` adds `(keymux's for the game in front, RAM only)` (`"host_wasd":true` with `--json`);
+  `keymux board` says `game WASD: ...`.
 
 ## Steno
 
