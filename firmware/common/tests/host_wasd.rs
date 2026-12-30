@@ -284,3 +284,32 @@ fn the_hosts_wasd_is_never_saved_nor_shown_as_the_slots_own() {
     s.recover();
     assert_eq!(s.engine.host_wasd(), None);
 }
+
+/// Rocket League (keymux's `board_wasd: Rocket`): A and D steer on the stick, W and S keep typing; the A/D purple and
+/// the chord see it as Rocket League mode, and the owner's Fn + ROBGT takes it over as the slot's own.
+#[test]
+fn the_hosts_rocket_steers_with_a_d_and_leaves_w_s_typing() {
+    let mut s = Sim::new(0);
+    let rocket = HostWasd {
+        slot: 0,
+        mode: WasdMode::Analog,
+        map: WasdMap::ROCKET,
+    };
+    s.e.set_host_wasd(Some(rocket)).unwrap();
+    let out = s.scan(&[(W_, 1000), (D_, 1000)]);
+    assert!(out[W_], "W types");
+    assert!(!out[D_], "D steers");
+    assert_eq!(s.e.gamepad().x, 32767);
+    assert!(s.e.rocket(), "what the indicators and the chord see");
+    assert!(s.e.extras_in_force(0).unwrap().is_rocket());
+    assert!(
+        !s.e.slot(0).unwrap().extras.is_rocket(),
+        "the slot's own is untouched"
+    );
+    // The chord on the board: the slot's own Rocket League mode from now on, the host's ends
+    s.e.enter_rocket();
+    assert_eq!(s.e.host_wasd(), None);
+    assert!(s.e.slot(0).unwrap().extras.is_rocket());
+    s.scan(&[(W_, 0), (D_, 0)]);
+    assert!(s.e.rocket());
+}
