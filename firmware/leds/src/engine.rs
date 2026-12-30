@@ -11,9 +11,10 @@
 //!    the brain is not answering), the active layer (keys that do something on it in the layer's colour, the rest dim;
 //!    the special keys of the layer, [`Hints`], each in a colour of their own)
 //! 2. Caps Lock (the Caps key, amber); game mode on (the game key, steady pink, [`GAME_ON`]; a short flash on the key
-//!    when game mode changes, [`game_flash`]); analog WASD on in the active slot (its keys on the pad, steady gold,
+//!    when game mode changes, [`game_flash`]); analog WASD on in the gaming slot (its keys on the pad, steady gold,
 //!    [`WASD_ON`]; in Rocket League mode only A and D, purple, [`ROCKET_ON`]; a short flash on them when it changes,
-//!    [`wasd_flash`], [`rocket_flash`]); calibration needed (no valid page): one key ([`Inputs::cal_keys`], T3) gives
+//!    [`wasd_flash`], [`rocket_flash`]), only where it is shown ([`wasd_shown`]: while the gaming slot is active, or
+//!    on the Fn layer in any slot); calibration needed (no valid page): one key ([`Inputs::cal_keys`], T3) gives
 //!    [`CAL_HARD_CYCLES`] rounds of the bright amber double blink once the LEDs are up (power-up, plug-in, `calib
 //!    reset`), then pulses softly to a dim amber every few seconds for as long as there is no page; the rest of the
 //!    board shows the normal mode throughout ([`cal_look`]; the bright blinks draw over 3 and 4)
@@ -178,6 +179,18 @@ pub const fn rocket_flash(on: bool, t: u32) -> Option<Rgb> {
     toggle_flash(on, t, HINT_ROCKET)
 }
 
+/// The gaming profile's slot: the only one whose WASD mode runs (`steno_common::profile::GAMING_SLOT`).
+pub const GAMING_SLOT: u8 = 0;
+
+/// Where the WASD indicator (the gaming slot's mode: [`Inputs::wasd_mode`], its keys and its flash) shows: in the
+/// normal view only while the gaming slot is active (its keys are the gamepad then); in any other slot only while a
+/// layer with the WASD mode key (Fn+G) on it is held, as a preview of what gaming will do, so that it can be seen and
+/// changed from typing or steno without colouring their keys.
+pub const fn wasd_shown(inp: &Inputs) -> bool {
+    inp.slot == GAMING_SLOT
+        || (!matches!(inp.layer, Layer::Base) && inp.layer_keys & inp.hints.wasd != 0)
+}
+
 /// What the WASD indicator shows: nothing (digital WASD), the pad's keys gold (analog) or A and D purple (Rocket).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WasdShow {
@@ -213,8 +226,8 @@ pub struct Hints {
     pub f12: Mask,
     /// The game mode key: [`HINT_GAME`] (game mode on) or [`HINT_GAME_OFF`].
     pub game: Mask,
-    /// The WASD mode key (Fn+G: off, analog, Rocket League): [`HINT_WASD`] (analog WASD on in the active slot),
-    /// [`HINT_ROCKET`] in Rocket League mode, or [`HINT_WASD_OFF`].
+    /// The WASD mode key (Fn+G: off, analog, Rocket League): [`HINT_WASD`] (analog WASD on in the gaming slot),
+    /// [`HINT_ROCKET`] in Rocket League mode, or [`HINT_WASD_OFF`], in every slot.
     pub wasd: Mask,
     /// Analog knob keys: [`HINT_KNOB`].
     pub knob: Mask,
@@ -322,11 +335,12 @@ pub struct Inputs<'a> {
     /// LEDs of the game mode indicator (the game key, R1C1; `steno_common::ledmap::GAME_KEY`): steady [`GAME_ON`]
     /// while [`Self::game_mode`], and the flash when it changes.
     pub game_keys: Mask,
-    /// Analog WASD is on in the active slot (`extras::WasdMode::Analog`: the four keys are a gamepad stick).
+    /// Analog WASD is on in the gaming slot (`extras::WasdMode::Analog`: the four keys are a gamepad stick while
+    /// gaming is active; the only WASD mode that runs). Shown where [`wasd_shown`] says.
     pub wasd_mode: bool,
-    /// LEDs of the four WASD keys of the active slot (`Extras::wasd`, the default W A S D): steady [`WASD_ON`] while
-    /// [`Self::wasd_mode`], and the flash when it is toggled. Only the keys on the gamepad: in Rocket League mode
-    /// A and D (`steno_common::ledsvc::wasd_pad_mask`).
+    /// LEDs of the four WASD keys of the gaming slot (`Extras::wasd`, the default W A S D): steady [`WASD_ON`] while
+    /// [`Self::wasd_mode`], and the flash when it is toggled, where [`wasd_shown`]. Only the keys on the gamepad: in
+    /// Rocket League mode A and D (`steno_common::ledsvc::wasd_pad_mask`).
     pub wasd_keys: Mask,
     /// Rocket League mode (`Extras::is_rocket`, with [`Self::wasd_mode`]): [`Self::wasd_keys`] steady [`ROCKET_ON`]
     /// instead of gold, the Fn+G hint [`HINT_ROCKET`], its own flash.
@@ -447,12 +461,16 @@ struct Ctx {
 }
 
 impl Ctx {
-    /// The confirmation flash LED `i` shows this frame, if any: the game key's, else the WASD keys'.
+    /// The confirmation flash LED `i` shows this frame, if any: the game key's, else the WASD keys' (where the WASD
+    /// indicator is shown, [`wasd_shown`]: a Fn+G press in typing flashes on the Fn layer, never on the typing keys).
     fn flash_on(&self, inp: &Inputs, i: usize) -> Option<Rgb> {
         let b = bit(i);
         self.game_flash
             .filter(|_| inp.game_keys & b != 0)
-            .or_else(|| self.wasd_flash.filter(|_| self.wasd_flash_keys & b != 0))
+            .or_else(|| {
+                self.wasd_flash
+                    .filter(|_| self.wasd_flash_keys & b != 0 && wasd_shown(inp))
+            })
     }
 }
 
@@ -475,8 +493,9 @@ pub struct Engine {
     game_prev: Option<bool>,
     /// The game key's flash: to which state, since when.
     game_since: Option<(bool, u32)>,
-    /// Analog WASD as of the last frame and the slot it was in (`None` before the first): a change in the same slot
-    /// starts the WASD keys' flash (a profile switch shows the new slot's state, steady, without a flash).
+    /// The gaming slot's analog WASD as of the last frame and the slot that was active (`None` before the first): a
+    /// change with the same slot active starts the WASD keys' flash (one that comes with a profile switch, as keymux's
+    /// WASD with its game window, shows steady, without a flash).
     /// What it showed, and on which keys.
     wasd_prev: Option<(u8, WasdShow, Mask)>,
     /// The WASD keys' flash: on (to which colour) or off, since when, on which keys (the new state's, or going off the
@@ -759,8 +778,9 @@ impl Engine {
         if game_flash.is_none() {
             self.game_since = None;
         }
-        // the WASD mode changed in this slot (Fn+G's step, `wasd toggle` or `set`, the host's WASD): its keys confirm it
-        // (gold on, Rocket on, off: from Rocket to plain analog the gold pulses, from analog to Rocket the purple)
+        // the gaming slot's WASD mode changed (Fn+G's step from any slot, `wasd toggle` or `set`, the host's WASD): its
+        // keys confirm it where they show it (`wasd_shown`: in gaming, or on the Fn layer of another slot; gold on,
+        // Rocket on, off: from Rocket to plain analog the gold pulses, from analog to Rocket the purple)
         let show = WasdShow::of(inp);
         match self.wasd_prev {
             Some((slot, was, keys)) if slot == inp.slot && was != show => {
@@ -914,7 +934,9 @@ impl Engine {
                     // the game mode and WASD indicators, while their keys are at rest: pressed, a key shows its
                     // travel like the rest (the WASD keys then show the stick's travel)
                     _ if game && inp.game_mode && d == 0 => Drawn::overlay(GAME_ON),
-                    _ if wasd && inp.wasd_mode && d == 0 => Drawn::overlay(wasd_on(inp)),
+                    _ if wasd && inp.wasd_mode && d == 0 && wasd_shown(inp) => {
+                        Drawn::overlay(wasd_on(inp))
+                    }
                     // the travel itself (the peak since the last frame, rest noise cut), not the glow's fading tail
                     _ => Drawn::overlay(depth_colour((inp.has_depth & bit(i) != 0).then_some(d))),
                 }
@@ -1279,10 +1301,11 @@ fn led_colour(
         base = AMBER.scale(200);
         lifted = true;
     }
-    // analog WASD on: its keys on the pad gold (A and D purple in Rocket League mode) on every layer and look (unless
-    // one is the toggle itself, hinted above)
+    // analog WASD on in gaming: its keys on the pad gold (A and D purple in Rocket League mode) on every layer and look
+    // while gaming is the slot, and on the Fn layer of every slot (`wasd_shown`; unless one is the toggle itself,
+    // hinted above)
     let wasd_hinted = inp.layer != Layer::Base && inp.layer_keys & inp.hints.wasd & b != 0;
-    if inp.wasd_mode && inp.wasd_keys & b != 0 && !wasd_hinted {
+    if inp.wasd_mode && inp.wasd_keys & b != 0 && !wasd_hinted && wasd_shown(inp) {
         base = wasd_on(inp);
         lifted = true;
     }

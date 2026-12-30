@@ -2663,6 +2663,13 @@ fn is_gold(c: steno_leds::color::Rgb16) -> bool {
     c.b == 0 && c.g > 0 && c.r > c.g && u32::from(c.g) * 10 > u32::from(c.r) * 4
 }
 
+/// Fn held with the WASD mode key (Fn+G) on the layer, as the default keymap has it in gaming, typing and steno.
+fn fn_layer(r: &mut Rig) {
+    r.layer = Layer::Fn;
+    r.layer_keys = bit(WASD_TOGGLE_LED);
+    r.hints.wasd = bit(WASD_TOGGLE_LED);
+}
+
 /// A rig and its twin with the same settings: one with analog WASD on, one off.
 fn wasd_rigs(mode: Mode, slot: u8, brightness: u8) -> (Rig, Rig) {
     let mk = |on| {
@@ -2677,8 +2684,10 @@ fn wasd_rigs(mode: Mode, slot: u8, brightness: u8) -> (Rig, Rig) {
     (mk(true), mk(false))
 }
 
+/// The gaming slot's analog WASD lights its four keys gold while gaming is the profile, in every look; in typing,
+/// steno and raw (no Fn held) it colours nothing, on or off.
 #[test]
-fn analog_wasd_on_lights_its_four_keys_gold_in_every_look_and_off_leaves_them_alone() {
+fn analog_wasd_on_lights_its_four_keys_gold_in_gaming_in_every_look_and_nowhere_else() {
     for brightness in [
         LedConfig::MIN_BRIGHTNESS,
         96,
@@ -2702,12 +2711,19 @@ fn analog_wasd_on_lights_its_four_keys_gold_in_every_look_and_off_leaves_them_al
                 );
                 let what = format!("{mode:?} slot {slot} brightness {brightness}");
                 for l in WASD_LEDS {
-                    assert!(is_gold(a.0[l]), "{what}: on, LED {l} {:?}", a.0[l]);
-                    assert_ne!(a.0[l], b.0[l], "{what}: LED {l}");
+                    if slot == GAMING_SLOT {
+                        assert!(is_gold(a.0[l]), "{what}: on, LED {l} {:?}", a.0[l]);
+                        assert_ne!(a.0[l], b.0[l], "{what}: LED {l}");
+                    } else {
+                        // the gaming slot's mode is not this profile's: its keys type, nothing shows
+                        assert_eq!(a.0[l], n.0[l], "{what}: not gaming, LED {l}");
+                    }
                     // off: no indicator, the key looks like any other
                     assert_eq!(b.0[l], n.0[l], "{what}: off, LED {l}");
                     // the four keys alike
-                    assert_eq!(a.0[l], a.0[WASD_LEDS[0]], "{what}: LED {l}");
+                    if slot == GAMING_SLOT {
+                        assert_eq!(a.0[l], a.0[WASD_LEDS[0]], "{what}: LED {l}");
+                    }
                 }
                 // only the four keys change
                 for i in 0..NUM_LEDS {
@@ -2732,9 +2748,12 @@ fn the_wasd_gold_is_no_profile_colour_nor_the_game_pink_and_as_bright_as_caps() 
     }
     assert_ne!(HINT_WASD, HINT_GAME);
     const { assert!(HINT_GAME.b > 100 && HINT_WASD.b == 0 && HINT_WASD.g >= 200 && HINT_GAME.g == 0) };
-    // as it comes out, beside each profile's own keys
+    // as it comes out, beside each profile's own keys (outside gaming: the preview while Fn is held)
     for slot in [0u8, 1, 3] {
         let (mut on, _) = wasd_rigs(Mode::Solid, slot, 160);
+        if slot != GAMING_SLOT {
+            fn_layer(&mut on);
+        }
         let f = settle16(&mut on, 80);
         let (w, bg) = (f.0[WASD_LEDS[0]], f.0[WASD_LEDS[0] + 1]);
         assert!(is_gold(w), "slot {slot}: {w:?}");
@@ -2989,28 +3008,122 @@ fn the_wasd_flash_covers_the_glow_of_a_held_key() {
 }
 
 #[test]
-fn a_profile_switch_shows_the_new_slots_wasd_state_without_a_flash() {
-    // analog in typing, digital in gaming (as the owner had it): switching shows the gaming keys plain at once
+fn a_profile_switch_shows_or_hides_the_gaming_wasd_without_a_flash() {
+    // the gaming slot analog, typing in front: typing's keys plain, as with it off
     let (mut r, _) = wasd_rigs(Mode::Solid, 1, 160);
+    let (_, mut twin) = wasd_rigs(Mode::Solid, 1, 160);
     settle16(&mut r, 80);
-    let (_, mut twin) = wasd_rigs(Mode::Solid, 0, 160);
     settle16(&mut twin, 80);
-    r.slot = 0;
-    r.wasd_mode = false;
+    let same = |r: &mut Rig, twin: &mut Rig, what: &str| {
+        for _ in 0..30 {
+            let (a, b) = (r.frame16(), twin.frame16());
+            assert_eq!(a.0[WASD_LEDS[0]], b.0[WASD_LEDS[0]], "{what}");
+        }
+    };
+    same(&mut r, &mut twin, "typing: no gold");
+    // to gaming (the game mode key, keymux's game window): gold at once, no pulses
+    r.slot = GAMING_SLOT;
     for _ in 0..30 {
-        let (a, b) = (r.frame16(), twin.frame16());
-        assert_eq!(a.0[WASD_LEDS[0]], b.0[WASD_LEDS[0]], "no white flash");
-    }
-    // and back: gold at once, no pulses
-    r.slot = 1;
-    r.wasd_mode = true;
-    for _ in 0..30 {
+        twin.frame16();
         assert!(is_gold(r.frame16().0[WASD_LEDS[0]]), "steady gold");
     }
-    // a toggle in the new slot still flashes
+    // and back: plain at once, no white flash
+    r.slot = 1;
+    same(&mut r, &mut twin, "back in typing: no white flash");
+    // a toggle in gaming still flashes
+    r.slot = GAMING_SLOT;
+    settle16(&mut r, 80);
     r.wasd_mode = false;
     let f = r.frame16().0[WASD_LEDS[0]];
     assert!(f.r > 0 && f.r == f.g && f.g == f.b, "{f:?}");
+}
+
+/// Fn+G pressed in typing, steno or raw (Fn held): the gaming slot's new mode flashes on the Fn layer (W A S D gold
+/// pulses) and G takes its colour; the same step without the Fn layer in front (`wasd toggle` from the host, Fn
+/// let go) shows nothing on the keys.
+#[test]
+fn outside_gaming_a_wasd_step_flashes_on_the_fn_layer_only() {
+    for slot in [1u8, 2, 3] {
+        for fn_held in [true, false] {
+            let (mut r, _) = wasd_rigs(Mode::Reactive, slot, 160);
+            let (_, mut twin) = wasd_rigs(Mode::Reactive, slot, 160);
+            if fn_held {
+                fn_layer(&mut r);
+                fn_layer(&mut twin);
+            }
+            // the twin had the gaming slot analog all along
+            r.wasd_mode = false;
+            twin.wasd_mode = true;
+            settle16(&mut r, 80);
+            settle16(&mut twin, 80);
+            r.wasd_mode = true;
+            let what = format!("slot {slot} Fn {fn_held}");
+            let (f, t) = (r.frame16(), twin.frame16());
+            if fn_held {
+                assert!(
+                    is_gold(f.0[WASD_LEDS[0]]),
+                    "{what}: the pulse {:?}",
+                    f.0[WASD_LEDS[0]]
+                );
+                assert!(is_gold(f.0[WASD_TOGGLE_LED]), "{what}: G gold");
+                // a pulse, brighter than the steady preview beside it
+                assert!(f.0[WASD_LEDS[0]].r > t.0[WASD_LEDS[0]].r, "{what}");
+                // Fn let go in the middle of the pulses: the flash is gone at once with the preview
+                for rig in [&mut r, &mut twin] {
+                    rig.layer = Layer::Base;
+                    rig.layer_keys = 0;
+                    rig.hints.wasd = 0;
+                }
+                let (f, t) = (r.frame16(), twin.frame16());
+                assert_eq!(f.0[WASD_LEDS[0]], t.0[WASD_LEDS[0]], "{what}: let go");
+                assert!(!is_gold(f.0[WASD_LEDS[0]]), "{what}: no gold without Fn");
+            } else {
+                assert_eq!(f, t, "{what}: nothing on the keys");
+            }
+        }
+    }
+}
+
+/// Outside gaming the other layers (without Fn+G), the depth view and the rescue light show no WASD colour either.
+#[test]
+fn outside_gaming_no_layer_look_or_view_shows_the_wasd_colour() {
+    for slot in [1u8, 2, 3] {
+        for layer in [Layer::Mouse, Layer::Nav, Layer::NoHrm, Layer::Cmd] {
+            let (mut on, mut off) = wasd_rigs(Mode::Reactive, slot, 160);
+            on.layer = layer;
+            off.layer = layer;
+            assert_eq!(
+                settle16(&mut on, 80),
+                settle16(&mut off, 80),
+                "slot {slot} {layer:?}"
+            );
+        }
+        let (mut on, mut off) = wasd_rigs(Mode::Reactive, slot, 160);
+        on.depth_view = true;
+        off.depth_view = true;
+        assert_eq!(
+            settle16(&mut on, 80),
+            settle16(&mut off, 80),
+            "slot {slot} depth view"
+        );
+        let (mut on, mut off) = wasd_rigs(Mode::Dark, slot, 160);
+        for r in [&mut on, &mut off] {
+            r.cfg.enabled = false;
+            r.rescue = true;
+            r.layer = Layer::Fn;
+        }
+        assert_eq!(
+            settle16(&mut on, 10),
+            settle16(&mut off, 10),
+            "slot {slot} rescue"
+        );
+    }
+    // the depth view with Fn held shows the preview (the keys at rest)
+    let (mut on, _) = wasd_rigs(Mode::Reactive, 1, 160);
+    on.depth_view = true;
+    fn_layer(&mut on);
+    let f = settle16(&mut on, 80);
+    assert!(is_gold(f.0[WASD_LEDS[0]]), "{:?}", f.0[WASD_LEDS[0]]);
 }
 
 #[test]
@@ -3129,7 +3242,7 @@ fn rocket_rigs(mode: Mode, slot: u8, brightness: u8) -> [Rig; 3] {
 }
 
 #[test]
-fn the_owners_rule_digital_no_colour_analog_wasd_gold_rocket_a_and_d_purple_in_every_look_and_profile()
+fn the_owners_rule_digital_no_colour_analog_wasd_gold_rocket_a_and_d_purple_in_every_look_in_gaming()
  {
     for brightness in [
         LedConfig::MIN_BRIGHTNESS,
@@ -3153,6 +3266,13 @@ fn the_owners_rule_digital_no_colour_analog_wasd_gold_rocket_a_and_d_purple_in_e
                     settle16(&mut none, 80),
                 );
                 let what = format!("{mode:?} slot {slot} brightness {brightness}");
+                if slot != GAMING_SLOT {
+                    // typing, steno, raw: the gaming slot's mode shows nowhere without Fn
+                    for f in [&d, &a, &r] {
+                        assert_eq!(*f, n, "{what}: not gaming");
+                    }
+                    continue;
+                }
                 for l in WASD_LEDS {
                     // digital WASD (plain game mode, no gamepad): no WASD colour at all
                     assert_eq!(d.0[l], n.0[l], "{what}: digital, LED {l}");
@@ -3201,10 +3321,13 @@ fn the_rocket_purple_is_no_profile_colour_nor_gold_nor_the_game_pink() {
         HINT_ROCKET.scale(200),
         "the other indicators' level"
     );
-    // as it comes out, beside each profile's own keys and the game key
+    // as it comes out, beside each profile's own keys and the game key (outside gaming: the Fn preview)
     for slot in 0..4u8 {
         let [.., mut roc] = rocket_rigs(Mode::Solid, slot, 160);
         roc.game_mode = true;
+        if slot != GAMING_SLOT {
+            fn_layer(&mut roc);
+        }
         let f = settle16(&mut roc, 80);
         let (a, bg) = (f.0[AD_LEDS[0]], f.0[AD_LEDS[0] - 1]);
         assert!(

@@ -847,6 +847,74 @@ fn analog_wasd_lights_its_four_keys_through_the_service() {
     assert!(w.r == w.g && w.g == w.b && w.r > 0, "off {w:?}");
 }
 
+/// Only the gaming profile's WASD mode runs, so the app gives the service the gaming slot's in every profile: in
+/// typing and steno it colours no key until Fn is held, and then (the slot's own Fn layer, from its default keymap)
+/// G and W A S D preview it: gold for analog, A and D purple for Rocket League.
+#[test]
+fn outside_gaming_the_wasd_mode_shows_only_on_the_fn_layer() {
+    use steno_common::extras::{DEFAULT_WASD_KEYS, WasdMap};
+    let gold = |c: steno_leds::color::Rgb| {
+        c.b == 0 && c.g > 0 && c.r > c.g && u32::from(c.g) * 10 > u32::from(c.r) * 4
+    };
+    let purple = |c: steno_leds::color::Rgb| c.g == 0 && c.b > c.r && c.r > 0;
+    let g = led("R4C6");
+    for slot in [1u8, 2] {
+        for rocket in [false, true] {
+            let map = if rocket {
+                WasdMap::ROCKET
+            } else {
+                WasdMap::STICK
+            };
+            let keys = wasd_pad_mask(&DEFAULT_WASD_KEYS, map);
+            let mk = |on: bool| {
+                let mut s = LedService::new(LedConfig::DEFAULT);
+                s.kb.usb = Usb::Configured;
+                s.kb.slot = slot;
+                s.kb.wasd = on;
+                s.kb.wasd_keys = keys;
+                s.kb.wasd_rocket = on && rocket;
+                s.cfg.brightness = 60;
+                s
+            };
+            let (mut on, mut off) = (mk(true), mk(false));
+            let mut now = 1000;
+            let (mut a, mut b) = (Frame::BLACK, Frame::BLACK);
+            for _ in 0..80 {
+                now += 16;
+                a = frame(&mut on, now).1;
+                b = frame(&mut off, now).1;
+            }
+            assert_eq!(a, b, "slot {slot} rocket {rocket}: nothing without Fn");
+            let km = KeymapSet::defaults().slots[slot as usize];
+            let fn_roles = roles(&km, &[LAYER_BASE, LAYER_FN]);
+            assert_ne!(
+                fn_roles.hints.wasd & bit(g),
+                0,
+                "slot {slot}: Fn + G is the WASD toggle"
+            );
+            on.kb.roles = fn_roles;
+            off.kb.roles = fn_roles;
+            for _ in 0..80 {
+                now += 16;
+                a = frame(&mut on, now).1;
+                b = frame(&mut off, now).1;
+            }
+            let lit = if rocket { purple } else { gold };
+            assert!(lit(a.0[g]), "slot {slot} rocket {rocket}: G {:?}", a.0[g]);
+            for l in 0..NUM_LEDS {
+                if keys & bit(l) != 0 {
+                    assert!(
+                        lit(a.0[l]),
+                        "slot {slot} rocket {rocket}: LED {l} {:?}",
+                        a.0[l]
+                    );
+                    assert!(!lit(b.0[l]), "slot {slot}: off, LED {l}");
+                }
+            }
+        }
+    }
+}
+
 /// Rocket League mode through the service, as the app sets it from the active slot's extras: `wasd_pad_mask` of the
 /// rocket map is A and D only, they light purple, W and S stay as without the feature, and Fn's G is purple too.
 #[test]

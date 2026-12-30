@@ -183,12 +183,14 @@ pub struct KeyboardState {
     pub caps: bool,
     /// Game mode is on (`ProfileService::game_mode`): the key, the host's game window or its flag.
     pub game: bool,
-    /// Analog WASD is on in the active slot (its `Extras::mode`; Fn+G's cycle, `wasd toggle`, `wasd set`).
+    /// Analog WASD is on in the gaming slot (`Engine::gaming_wasd`, the only WASD mode that runs; Fn+G's cycle,
+    /// `wasd toggle`, `wasd set gaming`, keymux's). Shown in the normal view only while the gaming slot is active, on
+    /// the Fn layer in every slot (`steno_leds::engine`).
     pub wasd: bool,
-    /// The active slot's WASD keys that are on the gamepad, as LEDs ([`wasd_pad_mask`]: all four, or A and D in
+    /// The gaming slot's WASD keys that are on the gamepad, as LEDs ([`wasd_pad_mask`]: all four, or A and D in
     /// Rocket League mode).
     pub wasd_keys: Mask,
-    /// The active slot is in Rocket League mode (`Extras::is_rocket`): its keys and Fn+G in the Rocket colour.
+    /// The gaming slot is in Rocket League mode (`Extras::is_rocket`): its keys and Fn+G in the Rocket colour.
     pub wasd_rocket: bool,
     pub brain: Brain,
     pub cal: CalState,

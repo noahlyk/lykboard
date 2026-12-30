@@ -383,13 +383,13 @@ fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
         st.slot = slot;
         // the game mode indicator (R1C1 pink), whichever way game mode came on
         st.game = s.profiles.game_mode();
-        // the analog WASD indicator (the keys on the pad gold, or A and D in the Rocket colour): the active slot's
-        // setting (keymux's for the game in front while it has one), read with the slot so a profile switch never
-        // shows one slot's keys with the other's mode
-        let extras = s.profiles.engine.extras_in_force(slot as usize);
-        st.wasd = extras.is_some_and(|e| e.mode == WasdMode::Analog);
-        st.wasd_keys = extras.map_or(0, |e| wasd_pad_mask(&e.wasd, e.map));
-        st.wasd_rocket = extras.is_some_and(|e| e.is_rocket());
+        // the analog WASD indicator (the keys on the pad gold, or A and D in the Rocket colour): the gaming slot's
+        // setting (keymux's for the game in front while it has one), the only one that runs; the LED engine shows
+        // it in the normal view while gaming is the slot, and as a preview on the Fn layer in every profile
+        let e = s.profiles.engine.gaming_wasd();
+        st.wasd = e.mode == WasdMode::Analog;
+        st.wasd_keys = wasd_pad_mask(&e.wasd, e.map);
+        st.wasd_rocket = e.is_rocket();
         let layers = s.kb.layers();
         let gen_ = s.profiles.keymap_gen();
         // new layers, slot or keymap: their roles are worked out in slices after this one (`roles_slice`)
