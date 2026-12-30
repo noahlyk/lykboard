@@ -710,6 +710,12 @@ impl keymaps::KeyLink for Board {
         let buf = self.exchange(&body)?;
         pk::Response::decode(body[0], &buf).ok_or_else(|| "bad answer".into())
     }
+
+    fn wasd_mode(&self, slot: u8) -> Option<steno_common::extras::WasdMode> {
+        profiles::read_extras(self, slot)
+            .ok()
+            .map(|(mode, ..)| mode)
+    }
 }
 
 impl<D: Hid> brain::Wire for Board<D> {

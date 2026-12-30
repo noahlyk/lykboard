@@ -23,6 +23,7 @@
 
 use std::fmt::Write as _;
 
+use steno_common::extras::WasdMode;
 use steno_common::hid::key as hk;
 use steno_common::keymap::{Action, Sub, legend};
 use steno_common::keymaps::{
@@ -38,6 +39,11 @@ use steno_common::protocol_keymap::{
 /// A connection that answers one protocol 5 request with one response.
 pub trait KeyLink {
     fn call5(&self, req: Request) -> Result<Response, String>;
+
+    /// Analog WASD in `slot` (protocol 4 `GetExtras`), when this link can read it: `heartbeat` shows it.
+    fn wasd_mode(&self, _slot: u8) -> Option<WasdMode> {
+        None
+    }
 }
 
 pub const USAGE: &str = "\
@@ -56,7 +62,7 @@ keymap commands (protocol 5; edits are RAM only until `profile save <slot>`, whi
   mode get <slot>                           per-key mode (normal, stream, raw)
   mode set <slot> <normal|stream|raw> --keys all|R3C4,R3C5,...
   taps                                      tap statistics of every key (average tap, samples, thresholds)
-  heartbeat                                 host heartbeat; prints the active slot, override and raw-key state
+  heartbeat                                 host heartbeat; prints the active slot, its analog WASD, override and raw-key state
 actions: a | ctrl+shift+t | trans | none | mo:N | tg:N | to:N | mt:tap/hold | lt:tap/layer | dt:tap/double | osm:mod | cmd:N |
          profile:N[/layer] | socd:key/opposing | game | led:toggle|up|down|mode|depth | knob:volup|voldown|briup|bridown|scrollup|scrolldown|scrollleft|scrollright|up|down|left|right|ledup|leddown | consumer:0xNN | mouse:left|right|up|down|wheelup|wheeldown|panleft|panright|btn1-5 | fn |
          mouselayer | boot | wasd
@@ -865,20 +871,28 @@ pub fn run(link: &dyn KeyLink, cmd: &Cmd, json: bool) -> Result<String, String> 
         }
         Cmd::Heartbeat => {
             let s = switch_state(link)?;
+            // analog WASD is per slot: the active one's (Fn+G flips it, `profile save` keeps it)
+            let wasd = link.wasd_mode(s.active);
             o = if json {
                 format!(
-                    "{{\"ok\":true,\"active\":{},\"override\":{},\"raw_on\":{},\"pending\":{},\"keymap_page\":{}}}",
+                    "{{\"ok\":true,\"active\":{},\"override\":{},\"raw_on\":{},\"pending\":{},\"keymap_page\":{},\"analog_wasd\":{}}}",
                     s.active,
                     s.override_on,
                     s.raw_on,
                     s.pending.map_or_else(|| "null".into(), |p| p.to_string()),
-                    s.keymap_page
+                    s.keymap_page,
+                    wasd.map_or_else(|| "null".into(), |m| (m == WasdMode::Analog).to_string())
                 )
             } else {
                 format!(
-                    "active slot {} ({}){}{}{}, keymap page {}",
+                    "active slot {} ({}){}{}{}{}, keymap page {}",
                     s.active,
                     SLOT_NAMES.get(s.active as usize).unwrap_or(&"?"),
+                    match wasd {
+                        Some(WasdMode::Analog) => ", analog WASD on (W A S D are a gamepad stick)",
+                        Some(WasdMode::Digital) => ", analog WASD off",
+                        None => "",
+                    },
                     if s.override_on {
                         ", on-board override"
                     } else {
@@ -941,6 +955,19 @@ mod tests {
                 },
             };
             Response::decode(raw[0], &r.encode()).ok_or_else(|| "bad response".into())
+        }
+
+        fn wasd_mode(&self, slot: u8) -> Option<WasdMode> {
+            use steno_common::protocol as p4;
+            use steno_common::service::Handled;
+            match self
+                .svc
+                .borrow_mut()
+                .handle(&p4::Request::GetExtras { slot })
+            {
+                Handled::Reply(p4::Response::Extras { mode, .. }) => Some(mode),
+                _ => None,
+            }
         }
     }
 
@@ -1058,6 +1085,22 @@ mod tests {
         assert_eq!(md, "R3C3 raw\nR3C4 raw\n");
         let hb = go(&f, "heartbeat", "", false).unwrap();
         assert!(hb.starts_with("active slot 1 (typing)"), "{hb}");
+        // analog WASD of the active slot: off by default, on after Fn+G (the toggle the board runs)
+        assert!(hb.contains(", analog WASD off"), "{hb}");
+        assert!(
+            go(&f, "heartbeat", "", true)
+                .unwrap()
+                .contains("\"analog_wasd\":false")
+        );
+        f.svc.borrow_mut().engine.toggle_wasd();
+        let hb = go(&f, "heartbeat", "", false).unwrap();
+        assert!(hb.contains(", analog WASD on"), "{hb}");
+        assert!(
+            go(&f, "heartbeat", "", true)
+                .unwrap()
+                .contains("\"analog_wasd\":true")
+        );
+        f.svc.borrow_mut().engine.toggle_wasd();
         let t = go(&f, "taps", "", true).unwrap();
         assert!(t.contains("\"key\":\"R1C1\""), "{t}");
         go(&f, "keymap", "reset 1", false).unwrap();
