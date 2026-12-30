@@ -286,13 +286,26 @@ With keymux, which turns game mode on while a game window is in front:
 - **BIOS / boot menu** (boot protocol): a plain keyboard, so F1-F12 type, the key left of Q is Tab, no home-row mods, 6 keys at once.
 - Media and volume keys are standard consumer usages (any OS); NKRO in the OS.
 - macOS: Super is Cmd, Alt is Option. A non-US host layout moves characters, and right Alt may be AltGr.
-- Windows, macOS, Linux: one USB configuration (500 mA), a plain composite device, nothing to install.
-  **Bus-powered hub** (Linux): `lykboard-calib usb hubmode on` adds a second, 100 mA configuration (LEDs off) that
-  Linux can set there. **It breaks Windows**: with two configurations Windows loads no driver and the board stays dark.
-  Stored on the board, from the next plug-in; `usb hubmode off` (the default) before using it on Windows, `usb hubmode`
-  prints it.
+- Windows, macOS, Linux: one USB configuration asking 100 mA, a plain composite device, nothing to install. Works
+  through any hub, bus-powered ones too ([Hubs](#hubs)).
 - Needs a PC with keymux: command ids, window / game detection, solver offload. Steno characters US QWERTY lacks work
   without it, as far as the PC allows ([Unicode modes](#text-on-another-computer)).
+
+## Hubs
+
+- Any hub or port: the board asks 100 mA (one unit load), what every host grants a bus-powered hub's port, so Linux,
+  Windows and macOS configure it there. (At 500 mA, firmware before this, Linux rejected it there and Windows left it
+  unstarted: dark, no typing.)
+- **It draws more than it asks**: about 320 mA, 440 mA with the LEDs at their cap (estimates, not measured; plus up to
+  500 mA for a cell that charges). A hub does not cut a port at its budget; what runs short is the hub's own supply.
+- **Low-power profile, automatic:** if the supply sags under 3.10 V, or the brown-out guard trips (VDD under about 2.9 V,
+  the board resets itself), the board comes back with its **LEDs off** (their supply too) for the rest of that plug-in.
+  Typing, steno and the scan are unchanged. Unplug and plug in again to try full power. `lykboard-calib diag`, line
+  `usb power`: `LOW-POWER PROFILE since ...`, the brown-outs this plug-in, and VDD.
+- Keeps going low behind a hub: plug the hub's power supply in, or use a computer port.
+- **Firmware updates through a bus-powered hub do not work**: the bootloader still asks 500 mA (changing it needs the
+  ST-Link). Update from a computer port or a powered hub.
+- `lykboard-calib usb hubmode` (2026-12-29, two configurations) is gone; the stored flag is ignored.
 
 ## keymux on your own PC
 
@@ -1049,10 +1062,15 @@ brain that stops answering is reset up to three times.
 `cargo run -p lykboard-calib -- info` shows `scan errors` (0 is healthy). A scan that keeps failing releases every key and
 keeps USB up.
 
-**Dark and typing nothing on Windows** (works on Linux): the board offers two USB configurations, so Windows loads
-no driver and never sets one, and the board waits in its low-power state. Either hub mode is on (`calib usb hubmode`
-prints it; `usb hubmode off`, then replug) or the firmware is from 2026-12-29 before the fix (`5a93cce` to
-`6dec350`: flash the current one, from Linux).
+**Dark and typing nothing on Windows** (works on Linux): firmware from 2026-12-29 that offers two USB configurations
+(`5a93cce` to `6dec350`, or hub mode on up to `0450ee4`): Windows loads no driver, never sets one, and the board waits
+in its low-power state. Flash the current one, from Linux.
+
+**Dark behind a hub**: firmware that asks 500 mA (up to `0450ee4`): Linux logs `rejected 1 configuration due to
+insufficient available bus power`, Windows shows code 28. Flash the current one (asks 100 mA) from a computer port.
+
+**LEDs went off by themselves, keys still type**: the low-power profile ([Hubs](#hubs)); `calib diag` says why. Replug,
+and if it comes back, give the hub its power supply or use a computer port.
 
 ## If letters go missing
 

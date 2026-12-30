@@ -680,24 +680,52 @@ USB pins unused, VBUS open, VDDH = VDD = +3V3.
 #### Bus-powered hubs
 
 Until the host sets a configuration the board runs at half clock with the sensors and LEDs off and the brain in reset,
-then comes up in steps (`steno_common::usbpower`; `lykboard-calib diag`, line `usb power`). By default it has one
-configuration, 500 mA.
+then comes up in steps (`steno_common::usbpower`; `lykboard-calib diag`, line `usb power`).
 
-A bus-powered hub gives each port 100 mA, and Linux does not set a configuration that asks for more. **Hub mode**
-(`lykboard-calib usb hubmode on`, a stored board flag, off by default, from the next plug-in) makes the board offer two:
-500 mA first, 100 mA second (LEDs off). **Windows does not work in hub mode**: it takes a device as composite (the
-generic parent driver, then HID per interface) only with a single configuration (Microsoft, "Enumeration of USB
-composite devices"), so with two it loads no driver, never sets a configuration, and the board stays in the waiting
-state, dark. From `5a93cce` to `6dec350` (2026-12-29) the two configurations were always on, and the board was dead on
-Windows. Estimates, not measured: under 100 mA before configuration (87), about 320 mA in the 100 mA configuration, so
-in hub mode it declares far less than it draws and works only while the hub's other ports leave that much.
+**One configuration, bMaxPower 100 mA** (`usbpower::DECLARED_MA`), like most keyboards. The rule both hosts apply:
+
+- Linux (`drivers/usb/core/hub.c`, `hub_configure`): a hub that is not self-powered gets `hub->mA_per_port =
+  unit_load; /* 7.2.1 */` (100 mA for USB 2), and each child's `bus_mA` is that. `usb_choose_configuration`
+  (`generic.c`): `if (usb_get_max_power(udev, c) > udev->bus_mA) { insufficient_power++; continue; }`, then logs
+  "rejected %d configuration%s due to insufficient available bus power". With every configuration rejected the device
+  stays unconfigured.
+- Windows: "If the device is downstream of a bus-powered hub, the device can enumerate successfully but may not be able
+  to start due to insufficient power ... a bus-powered hub cannot supply more than 100mA to a port, whereas a
+  self-powered hub can supply 500mA. The device will have a code 28 in Device Manager" (Microsoft USB blog, "What to Try
+  When Your USB Device is an 'Unknown Device'"); the hub reports `DeviceNotEnoughPower` (`USB_CONNECTION_STATUS`,
+  usbioctl.h).
+- Windows also needs the single configuration (composite only with one: Microsoft, "Enumeration of USB composite
+  devices"); from `5a93cce` to `0450ee4` a second, 100 mA configuration (hub mode, opt-in at the end) made Windows load
+  no driver. It is gone (`store::flag::RETIRED_HUB_MODE`, vendor `0xED` retired).
+
+**The board draws more than it declares** (estimates, not measured): 87 mA before configuration, about 320 mA with the
+LEDs off, 440 mA with them at their 120 mA cap. A hub does not limit a port to its budget: the limit is its upstream
+port (500 mA for a USB 2 hub, shared with the hub itself and its other ports) and the voltage lost on the way. Risks:
+the hub's supply sags and the board browns out, or the upstream port's current limit cuts the hub (every device on it
+drops). Not USB-compliant behind a bus-powered hub; harmless on a computer port or a powered hub (500 mA or more each).
+
+**Low-power profile** (`usbpower::Session`, automatic): after a trip of the brown-out guard (`pvd`, VDD under about
+2.9 V; the board resets itself), a brown-out reset (BOR without power-on), or VDD (VREFINT, one reading every 0.5 s)
+under 3.10 V twice in a row while running, the LEDs stay off, their supply too (76 chips idle at about 1 mA each, so
+a dimmer cap would still cost 76 mA), for the rest of the plug-in. Saves 120 mA at the cap. Sensors, scan rate, the
+216 MHz clock and the brain stay (the brain has no slower clock to ask for over the link; half the F723's clock would
+cost scan time). The session word is RTC backup register 1 (VBAT is on +3V3): it survives the board's own resets (the
+guard's, a crash, a DFU detach) and is cleared at the first boot on the cell (the cable went) or lost with every supply
+(no cell): the next plug-in tries full power. `lykboard-calib diag` shows the profile, the brown-outs this plug-in
+and VDD. Not handled: a hub that cuts power altogether (no cell) looks like a replug, so the board comes back at full
+power each time.
+
+Already low with no change: the LED supply is off whenever every LED is dark (`steno_leds::engine`), and the
+sensors are gated only in suspend (gating them while typing would cost the scan).
 
 Firmware cannot change what the charger takes: USB500 is strapped, so with a cell that wants charge the input takes up
 to 500 mA from plug-in (the charger backs off only once its input sags to 4.5 V, VIN-DPM). Hardware change: EN1
 (U700.6, off R703) and CE (U700.4, off ground) to two MCU pins that are low at reset: USB100 until configured, then
-USB500 on a 500 mA grant only, charging off on a 100 mA one. Inrush is not the suspect: VBUS carries 2 uF (C330, C700;
-USB allows 10 uF) and the rest sits behind the charger's limited input (not measured). The bootloader still asks for
-500 mA only: update the board from a direct or powered port.
+USB500 after configuration, USB100 or charging off in the low-power profile. Inrush is not the suspect: VBUS carries
+2 uF (C330, C700; USB allows 10 uF) and the rest sits behind the charger's limited input (not measured). The bootloader
+still asks for 500 mA (one configuration): behind a bus-powered hub Linux and Windows do not configure it, so update the
+board from a computer port or a powered hub. Changing it to 100 mA is safe (the same descriptor change) but needs the
+bootloader flashed over SWD.
 
 ### 9.3 Power
 
