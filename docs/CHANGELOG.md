@@ -2,6 +2,14 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits, from `private/purchased.md` and from re-running the checks on the dates named; current status and open items are in `STATUS.md`. The keyboard PCB and the FR4 plate are ordered and shipped (12-13, 12-16); nothing has been assembled and no firmware has run on a board. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-30 (keymux sets the game's WASD: Rocket League mode while Rocket League is in front)
+
+- **Why:** the owner wants Rocket League mode on by itself when the game's window is in front, and the board's own setting back when it is not.
+- **Protocol:** vendor `0x6F HostWasd` (`protocol_keymap`): `[1]` 0 clear, 1 set, 2 ask; a set names a slot, a WASD mode and a map. While that slot is active its WASD keys run with them in place of the slot's own (`Engine::extras_in_force`, compiled at the next scan, keys handed over as by Fn+G). RAM only and never part of the slot: `GetExtras` and `SaveProfile` see the slot's own. A set counts as a heartbeat; it ends on a clear, 3 s without a heartbeat (`ProfileService::host_tick` each scan), Fn+G on that slot (which flips from the host's mode), Fn + ROBGT (Rocket League mode becomes the slot's own), the recovery combo or a restart. Older firmware answers `UnknownCommand`.
+- **keymux:** `game_mode.apps: { "steam_app_252950": (board_wasd: Rocket) }` in `config.ron`; keymux sends it for the gaming slot while that game is in front in game mode, clears it when it is not, on its way out and once on every connect (keymux branch `feat/per-game-board-mode`).
+- **Shows:** the LEDs read the extras in force (A/D purple for Rocket); `calib heartbeat` adds `(keymux's for the game in front, RAM only)`, `"host_wasd"` in `--json`.
+- **Tests:** `common/tests/host_wasd.rs` (in place of the slot's own and the hand-over, only its slot, Fn+G, Fn + ROBGT, the wire both ways and refusals, the heartbeat lapse and a set before any heartbeat, never saved, recovery, Rocket: A/D steer and W/S type), calib heartbeat. Not flashed.
+
 ## 2026-12-30 (Rocket League mode: Fn + ROBGT, A/D analog, W/S typing)
 
 - **Why:** Rocket League takes keyboard and controller at once; the owner wants W/S to drive as keys and only A/D to steer analog, entered with one chord and left with Fn+G, and the LEDs to say which game mode is on.
