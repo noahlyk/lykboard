@@ -9,8 +9,8 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering::R
 use embassy_stm32::pac;
 use steno_common::diag::{
     self, DiagBus, DiagEdge, DiagFaults, DiagPass, DiagRest, DiagSampler, DiagScan, FIFO_HIST_US,
-    ResetCause, STACK_PAINT, SelfTest, SelfTestInput, StopReason, cpu_flags, edge_stage, latency,
-    pass_phase, rest_part, sat16, scan_phase,
+    ResetCause, STACK_PAINT, SelfTest, SelfTestInput, StopReason, cpu_flags, edge_split,
+    edge_stage, latency, pass_phase, rest_part, sat16, scan_phase,
 };
 use steno_common::flash_layout::RESET_CAUSE_ADDR;
 
@@ -508,14 +508,17 @@ static EDGE_MAX: [AtomicU32; edge_stage::COUNT] = [const { AtomicU32::new(0) }; 
 static EDGE_AVG: [AtomicU32; edge_stage::COUNT] = [const { AtomicU32::new(0) }; edge_stage::COUNT];
 static FIFO_HIST: [AtomicU16; FIFO_HIST_US.len() + 1] =
     [const { AtomicU16::new(0) }; FIFO_HIST_US.len() + 1];
+static SPLIT_MAX: [AtomicU32; edge_split::COUNT] = [const { AtomicU32::new(0) }; edge_split::COUNT];
+static SPLIT_AVG: [AtomicU32; edge_split::COUNT] = [const { AtomicU32::new(0) }; edge_split::COUNT];
 static AGE: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static WOKE: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 
 /// A keyboard report is handed to the USB task by the pass of the scan that started at `t0` (cycle counter).
 /// `t_adc`: the scan's last key through the filter; `marks`: the gate, the end of the stages before the keymap, the
-/// end of the keymap's (all three the gate's on a pass that rested: the report is the typer's, and is not timed).
+/// end of the keymap's (all three the gate's on a pass that rested: the report is the typer's, and is not timed);
+/// then the two marks inside those stages (`edge_split`): the gestures done, the reports built.
 #[inline(never)]
-pub fn report_given(t0: u32, t_adc: u32, marks: &[u32; 3]) {
+pub fn report_given(t0: u32, t_adc: u32, marks: &[u32; 5]) {
     let now = cortex_m::peripheral::DWT::cycle_count();
     let keyed = marks[2] != marks[0];
     LAT_KEYED.store(keyed, Relaxed);
@@ -532,6 +535,14 @@ pub fn report_given(t0: u32, t_adc: u32, marks: &[u32; 3]) {
         EDGE_MAX[n].fetch_max(c, Relaxed);
         average(&EDGE_AVG[n], c);
         from = end;
+    }
+    let splits = [
+        marks[3].wrapping_sub(marks[0]),
+        marks[4].wrapping_sub(marks[1]),
+    ];
+    for (n, c) in splits.into_iter().enumerate() {
+        SPLIT_MAX[n].fetch_max(c, Relaxed);
+        average(&SPLIT_AVG[n], c);
     }
 }
 
@@ -585,6 +596,8 @@ pub fn edge() -> DiagEdge {
         age_mean_q4: sat(AGE[1].load(Relaxed) / per_us),
         wake_max_us: sat(WOKE[0].load(Relaxed) / per_us),
         wake_mean_q4: sat(WOKE[1].load(Relaxed) / per_us),
+        split_max_us: core::array::from_fn(|n| sat(SPLIT_MAX[n].load(Relaxed) / per_us)),
+        split_mean_q4: core::array::from_fn(|n| sat(SPLIT_AVG[n].load(Relaxed) / per_us)),
     }
 }
 

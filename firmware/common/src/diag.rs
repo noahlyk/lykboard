@@ -820,6 +820,17 @@ pub mod edge_stage {
     pub const NAMES: [&str; COUNT] = ["sample", "engine", "keys", "keymap", "out"];
 }
 
+/// The parts of [`DiagEdge::split_max_us`]: where inside two of the stages the time goes (the next cut's map).
+pub mod edge_split {
+    /// Of `KEYS`, its first part: the range learner's note, the Fn + Space gesture, the radio's chords. The rest of
+    /// the stage is the keyboard's clock and the steno capture.
+    pub const GESTURES: usize = 0;
+    /// Of `KEYMAP`, its first part: key modes, the Fn light, the presses and releases, profile keys, the reports
+    /// built. The rest of the stage is the host's key status, mouse, knobs and the calm check.
+    pub const REPORTS: usize = 1;
+    pub const COUNT: usize = 2;
+}
+
 /// The upper edges of [`DiagEdge::fifo_hist`]'s buckets but the last, microseconds.
 ///
 /// From the start of the scan that saw the key to its report in the endpoint's FIFO. The last bucket is everything
@@ -857,6 +868,11 @@ pub struct DiagEdge {
     /// mean, 1/16 us.
     pub wake_max_us: u16,
     pub wake_mean_q4: u16,
+    /// Per [`edge_split`], over the same passes as the stages: the first part of the keys stage and of the keymap
+    /// stage, the longest, microseconds, and the recent mean in 1/16 microseconds. After everything an older host
+    /// reads (zeros from an older board).
+    pub split_max_us: [u16; edge_split::COUNT],
+    pub split_mean_q4: [u16; edge_split::COUNT],
 }
 
 impl DiagEdge {

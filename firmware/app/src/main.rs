@@ -1546,6 +1546,10 @@ struct FullOut {
     /// The cycle counter at the end of the stages before the keymap and at the end of the keymap's (`diag`).
     t_keys: u32,
     t_keymap: u32,
+    /// And inside those two: the gestures done (before the keyboard's clock and the steno capture), the reports
+    /// built (before mouse, knobs and the calm check) (`diag::edge_split`).
+    t_gestures: u32,
+    t_reports: u32,
 }
 
 /// What a full pass is given by the part of the pass before it (`scan_pass`).
@@ -1635,6 +1639,7 @@ fn full_stages(
     let _ = &stroke_keys;
     // the keys the fingers hold, whatever the profile does with them (a key's mode is latched at key-down)
     let fingers = scanned;
+    let t_gestures = dwt();
     // `any_down` feeds the wireless power plan and the dry-mode hold-off
     let steno::Scan {
         keys: mut down,
@@ -1754,6 +1759,7 @@ fn full_stages(
     let rebuild = edges || busy || *was_busy || kb.next_deadline().is_some();
     *was_busy = busy;
     let reports = rebuild.then(|| kb.reports());
+    let t_reports = dwt();
     // The key status's "down" is what the fingers hold, so a raw key (test mode: the board sends nothing for it)
     // still shows as pressed to the host.
     s.pressed = fingers;
@@ -1816,6 +1822,8 @@ fn full_stages(
         knob,
         t_keys,
         t_keymap,
+        t_gestures,
+        t_reports,
     }
 }
 
@@ -1938,7 +1946,7 @@ fn scan_pass(
     let mut rested = false;
     // A full pass's marks for the report's latency (`diag::report_given`): the gate, the stages before the keymap,
     // the keymap. All the same on a rest pass.
-    let mut edge = [0u32; 3];
+    let mut edge = [0u32; 5];
     let (calibrating, reports, unsettled, gesture_keys) = scan_shared(|s| {
         let dwt = cortex_m::peripheral::DWT::cycle_count;
         let t_in = dwt();
@@ -2033,7 +2041,13 @@ fn scan_pass(
             );
             mouse_input = full.mouse_input;
             knob = full.knob;
-            edge = [t_gate, full.t_keys, full.t_keymap];
+            edge = [
+                t_gate,
+                full.t_keys,
+                full.t_keymap,
+                full.t_gestures,
+                full.t_reports,
+            ];
             (full.reports, full.any_down, full.gesture_keys)
         };
         let t_stages = dwt();

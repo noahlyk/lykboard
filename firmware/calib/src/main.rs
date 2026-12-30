@@ -1204,6 +1204,17 @@ fn format_diag_edge(d: &steno_common::diag::DiagEdge) -> String {
         "              the pass that made one, in order, longest / mean us: {}   (sample: scan start to the last key filtered; the means add up to \"pass done\")",
         stages.join("  ")
     );
+    {
+        use steno_common::diag::edge_split as sp;
+        let _ = writeln!(
+            s,
+            "              of keys, before the keyboard's clock and the steno capture (learner, gesture, radio keys): {} / {:.1}   of keymap, to the reports built (before mouse, knobs, calm): {} / {:.1}   (0 from firmware before 2026-12-30)",
+            d.split_max_us[sp::GESTURES],
+            q4(d.split_mean_q4[sp::GESTURES]),
+            d.split_max_us[sp::REPORTS],
+            q4(d.split_mean_q4[sp::REPORTS])
+        );
+    }
     let _ = writeln!(
         s,
         "              every timer scan: its age when its last key is filtered {} / {:.1}   the scan task running after the timer's word {} / {:.1}",
@@ -3474,6 +3485,8 @@ mod tests {
                 age_mean_q4: 16 * 48,
                 wake_max_us: 86,
                 wake_mean_q4: 16 * 3 + 8,
+                split_max_us: [41, 77],
+                split_mean_q4: [16 * 12, 16 * 20 + 4],
             };
             let es = format_diag_edge(&e);
             assert!(
@@ -3493,6 +3506,10 @@ mod tests {
             );
             assert!(
                 es.contains("is filtered 131 / 48.0") && es.contains("timer's word 86 / 3.5"),
+                "{es}"
+            );
+            assert!(
+                es.contains("radio keys): 41 / 12.0") && es.contains("calm): 77 / 20.2"),
                 "{es}"
             );
             let slow = steno_common::diag::DiagEdge {

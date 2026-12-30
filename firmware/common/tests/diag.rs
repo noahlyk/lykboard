@@ -182,13 +182,18 @@ fn the_edge_page_round_trips_and_its_histogram_finds_the_median() {
         age_mean_q4: 1050,
         wake_max_us: 95,
         wake_mean_q4: 52,
+        split_max_us: [90, 130],
+        split_mean_q4: [700, 911],
     };
     let p = Response::DiagEdge(d);
     let b = p.encode();
     assert_eq!(b[3], 9);
     assert_eq!(Response::decode(cmd::DIAG, &b), Some(p));
+    // what a host from before the splits reads is where it was; the splits follow it
     assert_eq!(&b[46..48], 52u16.to_le_bytes());
-    assert!(b[48..].iter().all(|&x| x == 0));
+    assert_eq!(&b[48..50], 90u16.to_le_bytes());
+    assert_eq!(&b[54..56], 911u16.to_le_bytes());
+    assert!(b[56..].iter().all(|&x| x == 0));
     assert_eq!(edge_stage::NAMES.len(), edge_stage::COUNT);
     assert_eq!(
         Request::decode(&Request::Diag { page: 9 }.encode()),

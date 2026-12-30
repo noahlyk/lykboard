@@ -1517,6 +1517,10 @@ impl Response {
                 put16(&mut b, at + 2, d.age_mean_q4);
                 put16(&mut b, at + 4, d.wake_max_us);
                 put16(&mut b, at + 6, d.wake_mean_q4);
+                for (n, (m, a)) in d.split_max_us.iter().zip(&d.split_mean_q4).enumerate() {
+                    put16(&mut b, at + 8 + 4 * n, *m);
+                    put16(&mut b, at + 10 + 4 * n, *a);
+                }
             }
             Self::DiagPass(d) => {
                 b[0] = cmd::DIAG;
@@ -1856,6 +1860,8 @@ impl Response {
                             age_mean_q4: get16(b, at + 2),
                             wake_max_us: get16(b, at + 4),
                             wake_mean_q4: get16(b, at + 6),
+                            split_max_us: core::array::from_fn(|n| get16(b, at + 8 + 4 * n)),
+                            split_mean_q4: core::array::from_fn(|n| get16(b, at + 10 + 4 * n)),
                         })
                     }
                     8 => Self::DiagSampler(DiagSampler {
