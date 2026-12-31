@@ -372,13 +372,13 @@ fn sof_follow() -> bool {
     }
 }
 
-/// The bench switch (`radio_link::vendor::bench::NO_LEAD`): the filtered travel alone decides
-/// (`Frontend::set_lead`).
+/// The bench switch (`radio_link::vendor::bench::LEAD`): a moving key's newest reading decides
+/// (`Frontend::set_lead`). Off unless set.
 #[cfg_attr(not(feature = "wireless"), allow(clippy::missing_const_for_fn))]
-fn lead_off() -> bool {
+fn lead_on() -> bool {
     #[cfg(feature = "wireless")]
     {
-        wireless::no_lead()
+        wireless::lead()
     }
     #[cfg(not(feature = "wireless"))]
     {
@@ -1576,9 +1576,12 @@ async fn scan_task(
         }
         // The timer's scan follows the host's frames when the bench flag asks; the flag's fall puts it back
         #[cfg(feature = "sof_follow")]
-        if in_steps && timed {
-            follow.step(sof_follow(), t0, diag::first_fifo_cycles());
-        }
+        // (and so does a pass of anything but the timer's scan: the loop, a gated scan, a fault)
+        follow.step(
+            sof_follow() && in_steps && timed,
+            t0,
+            diag::first_fifo_cycles(),
+        );
         #[cfg(not(feature = "sof_lock"))]
         let _ = reported;
     }
@@ -1691,11 +1694,11 @@ fn full_stages(
     rest: &mut Rest,
     given: FullIn,
 ) -> FullOut {
-    // The newest reading decides from the next scan on (`Frontend::set_lead`), outside the steno profile: a
-    // stroke's keys are judged by depth and speed as they were tuned, on the filtered travel. (A profile switch and
-    // the bench switch both make a pass run in full, so this is always up to date.)
+    // The newest reading decides from the next scan on (`Frontend::set_lead`) when the bench switch asks, outside
+    // the steno profile: a stroke's keys are judged by depth and speed as they were tuned, on the filtered travel.
+    // (A profile switch and the bench switch both make a pass run in full, so this is always up to date.)
     s.front
-        .set_lead(!lead_off() && given.steno_slot != steno::STENO_SLOT);
+        .set_lead(lead_on() && given.steno_slot != steno::STENO_SLOT);
     // The keys' report first, when nothing but the keymap makes it; the walk below then runs on a keyboard that
     // already has the keys
     let pre = if given.first {

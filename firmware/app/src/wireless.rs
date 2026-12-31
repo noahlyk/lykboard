@@ -239,9 +239,9 @@ pub fn sof_follow() -> bool {
     BENCH.load(Ordering::Relaxed) & u32::from(bench::SOF_FOLLOW) != 0
 }
 
-/// The bench flag `NO_LEAD`: the filtered travel alone decides (`Frontend::set_lead`).
-pub fn no_lead() -> bool {
-    BENCH.load(Ordering::Relaxed) & u32::from(bench::NO_LEAD) != 0
+/// The bench flag `LEAD`: a moving key's newest reading decides (`Frontend::set_lead`). Off unless set.
+pub fn lead() -> bool {
+    BENCH.load(Ordering::Relaxed) & u32::from(bench::LEAD) != 0
 }
 
 /// The bench flag `FULL_PASSES`: the scan runs every pass in full (`steno_common::rest`).

@@ -86,14 +86,16 @@ pub mod bench {
     /// No key edge's report goes first: the pass's walk hands it over at its end, as before
     /// (`steno_common::early`; `lykboard-calib diag first off`).
     pub const WALK_FIRST: u8 = 16;
-    /// The filtered travel alone decides, as before: no key's newest reading is taken as it came
-    /// (`steno_common::frontend::Frontend::set_lead`; `lykboard-calib diag lead off`).
-    pub const NO_LEAD: u8 = 32;
+    /// A key moving faster than its noise is read where it is, outside steno (`lykboard-calib diag lead on`).
+    ///
+    /// `steno_common::frontend::Frontend::set_lead`. Off unless set: a key that rebounds after a fast press may be
+    /// let go and pressed again by rapid trigger (review of 2026-12-30).
+    pub const LEAD: u8 = 32;
     /// The timer's scan follows the host's start of frame, so a key's report is in the endpoint just before the
     /// host asks (`lykboard-calib diag sof on`). Off unless set: never run on a board when written.
     pub const SOF_FOLLOW: u8 = 64;
     pub const ALL: u8 =
-        RADIO_WHILE_WIRED | BLANKING | FULL_PASSES | LOOP_SCAN | WALK_FIRST | NO_LEAD | SOF_FOLLOW;
+        RADIO_WHILE_WIRED | BLANKING | FULL_PASSES | LOOP_SCAN | WALK_FIRST | LEAD | SOF_FOLLOW;
 }
 
 pub mod result {

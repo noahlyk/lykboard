@@ -1303,7 +1303,7 @@ fn format_diag_first(d: &steno_common::diag::DiagFirst) -> String {
     );
     let _ = writeln!(
         s,
-        "newest reading {}: a key moving faster than its noise is read where it is, not a scan behind; {} key visits found one (0 while every key is still: noise alone does not do it)   (`diag lead off`: the filtered travel alone; always off in steno)",
+        "newest reading {}: a key moving faster than its noise is read where it is, not a scan behind; {} key visits found one (0 while every key is still: noise alone does not do it)   (off by default: `diag lead on`, RAM only; always off in steno)",
         on(first_flags::LEAD),
         d.lead_visits
     );
@@ -2474,7 +2474,7 @@ fn run(cmd_: Command) -> Result<(), String> {
         Command::Passes(set) => print!("{}", radio::full_passes(&b, set)?),
         Command::Sampler(set) => print!("{}", radio::loop_scan(&b, set)?),
         Command::First(set) => print!("{}", radio::bench_switch(&b, &radio::FIRST, set)?),
-        Command::Lead(set) => print!("{}", radio::bench_switch(&b, &radio::LEAD, set)?),
+        Command::Lead(set) => print!("{}", radio::lead(&b, set)?),
         Command::Sof(set) => print!("{}", radio::sof_follow(&b, set)?),
         Command::Suspend(policy) => match b.call(Request::SuspendPolicy { policy })? {
             Response::Ack {

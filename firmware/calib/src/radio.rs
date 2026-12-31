@@ -448,25 +448,42 @@ pub const FIRST: BenchSwitch = BenchSwitch {
     off_text: "Every report is handed over at its pass's end, as before (until the next power-up, or `diag first on`).\n",
 };
 
-/// `diag lead [on|off]`: a moving key's newest reading decides (`Frontend::set_lead`).
-pub const LEAD: BenchSwitch = BenchSwitch {
-    off: radio_link::vendor::bench::NO_LEAD,
-    on_text: "A key moving faster than its noise is read where it is (the default; never in steno).\n",
-    off_text: "The filtered travel alone decides, a scan behind a moving key, as before (until the next power-up, or `diag lead on`).\n",
-};
+/// `diag lead [on|off]`: a moving key's newest reading decides (`Frontend::set_lead`; the bench flag `LEAD`, set when
+/// it is **on**; RAM only, off at every power-up).
+pub fn lead(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
+    on_flag(
+        k,
+        radio_link::vendor::bench::LEAD,
+        set,
+        "A key moving faster than its noise is read where it is, outside steno (until the next power-up, or `diag lead off`). Watch for doubled keys after hard presses.\n",
+        "The filtered travel alone decides, a scan behind a moving key (the default).\n",
+    )
+}
 
 /// `diag sof [on|off]`: the timer's scan follows the host's start of frame (the bench flag `SOF_FOLLOW`, set when
 /// it is **on**; RAM only, off at every power-up).
 pub fn sof_follow(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
-    use radio_link::vendor::bench;
+    on_flag(
+        k,
+        radio_link::vendor::bench::SOF_FOLLOW,
+        set,
+        "The scan follows the host's start of frame (until the next power-up, or `diag sof off`); `lykboard-calib diag`, \"host's frames\", says whether it is in lock and where the report lands.\n",
+        "The scan runs on its own clock (the default).\n",
+    )
+}
+
+/// Reads (`None`) or sets a bench flag that is set when its thing is on.
+fn on_flag(
+    k: &dyn Device,
+    flag: u8,
+    set: Option<bool>,
+    on_text: &str,
+    off_text: &str,
+) -> Result<String, String> {
     let status = k.exchange(&Request::Status.encode())?;
     let mut flags = status[17];
     if let Some(on) = set {
-        flags = if on {
-            flags | bench::SOF_FOLLOW
-        } else {
-            flags & !bench::SOF_FOLLOW
-        };
+        flags = if on { flags | flag } else { flags & !flag };
         let a = k.exchange(&Request::Bench(flags).encode())?;
         if (a[1] != result::OK && a[1] != result::NO_RADIO) || a[17] != flags {
             return Err(
@@ -475,12 +492,7 @@ pub fn sof_follow(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
             );
         }
     }
-    Ok(if flags & bench::SOF_FOLLOW != 0 {
-        "The scan follows the host's start of frame (until the next power-up, or `diag sof off`); `lykboard-calib diag`, \"host's frames\", says whether it is in lock and where the report lands.\n"
-    } else {
-        "The scan runs on its own clock (the default).\n"
-    }
-    .into())
+    Ok(if flags & flag != 0 { on_text } else { off_text }.into())
 }
 
 /// Reads (`None`) or sets a [`BenchSwitch`].
@@ -632,8 +644,8 @@ mod tests {
         }
     }
 
-    /// The report-first and newest-reading switches are bench flags that are set when the thing is off; the
-    /// start-of-frame one is set when it is on. Each leaves the other flags.
+    /// The report-first switch is a bench flag that is set when the thing is off; the newest-reading and
+    /// start-of-frame ones are set when on. Each leaves the other flags.
     #[test]
     fn the_latency_switches_are_one_bench_flag_each() {
         use radio_link::vendor::bench;
@@ -649,21 +661,18 @@ mod tests {
                 .contains("at its pass's end")
         );
         assert_eq!(k.0.get(), bench::FULL_PASSES | bench::WALK_FIRST);
-        assert!(
-            bench_switch(&k, &LEAD, Some(false))
-                .unwrap()
-                .contains("filtered travel alone")
-        );
+        assert!(lead(&k, None).unwrap().contains("the default"));
+        assert!(lead(&k, Some(true)).unwrap().contains("read where it is"));
         assert_eq!(
             k.0.get(),
-            bench::FULL_PASSES | bench::WALK_FIRST | bench::NO_LEAD
+            bench::FULL_PASSES | bench::WALK_FIRST | bench::LEAD
         );
         assert!(
             bench_switch(&k, &FIRST, Some(true))
                 .unwrap()
                 .contains("the default")
         );
-        assert_eq!(k.0.get(), bench::FULL_PASSES | bench::NO_LEAD);
+        assert_eq!(k.0.get(), bench::FULL_PASSES | bench::LEAD);
         assert!(sof_follow(&k, None).unwrap().contains("its own clock"));
         assert!(
             sof_follow(&k, Some(true))
@@ -672,18 +681,14 @@ mod tests {
         );
         assert_eq!(
             k.0.get(),
-            bench::FULL_PASSES | bench::NO_LEAD | bench::SOF_FOLLOW
+            bench::FULL_PASSES | bench::LEAD | bench::SOF_FOLLOW
         );
         assert!(
             sof_follow(&k, Some(false))
                 .unwrap()
                 .contains("its own clock")
         );
-        assert!(
-            bench_switch(&k, &LEAD, Some(true))
-                .unwrap()
-                .contains("the default")
-        );
+        assert!(lead(&k, Some(false)).unwrap().contains("the default"));
         assert_eq!(k.0.get(), bench::FULL_PASSES);
     }
 
