@@ -58,6 +58,11 @@ const fn steady_cfg(c: &RtConfig) -> bool {
     c.release_hysteresis != 0 && c.rt_press_sensitivity != 0 && c.rt_release_sensitivity != 0
 }
 
+/// A key at `depth` (before the dead zones) is up by `c`: at or above its release point.
+const fn at_rest(c: &RtConfig, depth: u16) -> bool {
+    c.scale(depth) <= c.reset_point()
+}
+
 /// The host's WASD for one slot (`protocol_keymap::Request::HostWasd`): keymux's, for the game in front.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostWasd {
@@ -85,9 +90,9 @@ pub struct Engine {
     stroke_reset: bool,
     /// A window takes typed text (`set_text_keys`): in the steno slot the keys run on the typing slot's parameters.
     text_keys: bool,
-    /// `text_keys` changed since the running configuration was compiled: a key not at rest keeps what it has until
-    /// it is up (`compile`).
-    text_changed: bool,
+    /// `text_keys` or a key's tuning mark changed since the running configuration was compiled: a key not at rest
+    /// keeps what it has until it is up (`compile`).
+    gentle: bool,
     // Running configuration, precomputed by `compile`.
     cfg: [RtConfig; NUM_KEYS],
     scaler: [Scaler; NUM_KEYS],
@@ -131,6 +136,8 @@ pub struct Engine {
     /// Keys still on the thresholds of the slot they went down in (see the module), and whether any is.
     held_over: [bool; NUM_KEYS],
     any_held_over: bool,
+    /// `tuned_keys()`, from the last `compile`.
+    tuned_keys: u128,
     /// Pressed and confirmed (confirm mode), what SOCD sees.
     conf: [bool; NUM_KEYS],
     /// The depths the last `process` ran on, valid while `memo`: a key whose depth is the same is not looked at again
@@ -158,7 +165,7 @@ impl Engine {
             dirty: false,
             stroke_reset: false,
             text_keys: false,
-            text_changed: false,
+            gentle: false,
             cfg: [typing; NUM_KEYS],
             scaler: [Scaler::new(&typing); NUM_KEYS],
             rt_allow: [true; NUM_KEYS],
@@ -188,6 +195,7 @@ impl Engine {
             conf: [false; NUM_KEYS],
             held_over: [false; NUM_KEYS],
             any_held_over: false,
+            tuned_keys: 0,
             last_depths: [0; NUM_KEYS],
             memo: false,
             steady: false,
@@ -495,6 +503,8 @@ impl Engine {
                 "only the gaming slot's keys are tuned",
             ));
         }
+        // before the edit: a mark that goes away counts too
+        self.gentle |= mask & field::TUNE != 0 && n == self.keys_slot();
         let slot = self.slots.get_mut(n).ok_or(ProfileError::BadSlot)?;
         let changed = match target {
             KeyTarget::One(k) => slot.set_keys(&[k], mask, params)?,
@@ -517,6 +527,7 @@ impl Engine {
 
     /// Resets slot `n` to its named default (SOCD off). RAM only.
     pub fn load_defaults(&mut self, n: usize) -> Result<(), ProfileError> {
+        self.gentle |= n == self.keys_slot() && self.tuned_keys != 0;
         *self.slots.get_mut(n).ok_or(ProfileError::BadSlot)? = Profile::default_for_slot(n);
         self.touched(n);
         Ok(())
@@ -560,7 +571,7 @@ impl Engine {
         if on != self.text_keys {
             self.text_keys = on;
             if self.active_or_pending() == STENO_SLOT {
-                self.text_changed = true;
+                self.gentle = true;
                 self.dirty = true;
             }
         }
@@ -588,6 +599,8 @@ impl Engine {
     }
 
     /// Returns whether any key's rapid trigger was switched.
+    #[cold]
+    #[inline(never)]
     fn apply_allow(&mut self) -> bool {
         let mut left = false;
         let mut changed = false;
@@ -618,20 +631,29 @@ impl Engine {
     /// Key `i`'s configuration in the active slot as things are now: its parameters, the noise floor, its rapid
     /// trigger mode.
     fn key_cfg(&self, i: usize) -> RtConfig {
+        let c = self.plain_cfg(i);
+        match &self.noise {
+            Some(floor) if self.tuned(i) => floor.tuned(i, c),
+            _ => c,
+        }
+    }
+
+    /// `key_cfg` without the tuning to the key's noise (`gametune`).
+    fn plain_cfg(&self, i: usize) -> RtConfig {
         let k = self.slots[self.keys_slot()].keys[i].to_rt();
         let mut c = self.noise.as_ref().map_or(k, |floor| floor.apply(i, k));
         c.rapid_trigger = self.rt_wanted(i);
-        if self.tuned(i)
-            && let Some(floor) = &self.noise
-        {
-            c = floor.tuned(i, c);
-        }
         c
     }
 
     /// Key `i` is marked for tuning to its own noise (`gametune`), in the slot whose parameters run.
     const fn tuned(&self, i: usize) -> bool {
         self.keys_slot() == GAMING_SLOT && self.slots[GAMING_SLOT].keys[i].tune
+    }
+
+    /// The keys that are tuned in the running configuration, bit k = key k (`Frontend::set_shallow`).
+    pub const fn tuned_keys(&self) -> u128 {
+        self.tuned_keys
     }
 
     /// Whether key `i` still runs on the thresholds of the slot it went down in (see the module).
@@ -641,7 +663,10 @@ impl Engine {
 
     /// The held-over keys that are up again, and back above the active slot's release point, take its
     /// configuration (so the new thresholds cannot press a key on its way up). Before the scan's samples.
-    /// Returns whether any key took the active slot's configuration.
+    /// A key marked for tuning that is up but has a finger resting on it past the tuned point has the slot's plain
+    /// thresholds meanwhile. Returns whether any key took another configuration.
+    #[cold]
+    #[inline(never)]
     fn apply_held_over(&mut self, depths: &[u16; NUM_KEYS]) -> bool {
         let mut left = false;
         let mut changed = false;
@@ -649,23 +674,33 @@ impl Engine {
             if !self.held_over[i] {
                 continue;
             }
-            let new = self.key_cfg(i);
-            let scaler = Scaler::new(&new);
-            let d = scaler.apply(depths[i]);
-            if self.rt[i].idle() && d <= new.reset_point() {
-                self.held_over[i] = false;
-                self.steady &= steady_cfg(&new);
-                self.cfg[i] = new;
-                self.scaler[i] = scaler;
-                self.rt[i].resync(&new, d);
-                changed = true;
-            } else {
-                left = true;
+            if self.rt[i].idle() {
+                let new = self.key_cfg(i);
+                if at_rest(&new, depths[i]) {
+                    self.held_over[i] = false;
+                    self.take(i, new, depths[i]);
+                    changed = true;
+                    continue;
+                }
+                let plain = self.plain_cfg(i);
+                if self.tuned(i) && self.cfg[i] != plain && at_rest(&plain, depths[i]) {
+                    self.take(i, plain, depths[i]);
+                    changed = true;
+                }
             }
+            left = true;
         }
         self.any_held_over = left;
         self.memo &= !changed;
         changed
+    }
+
+    /// Key `i` runs on `new` from here on, its state re-seeded from its depth.
+    const fn take(&mut self, i: usize, new: RtConfig, depth: u16) {
+        self.steady &= steady_cfg(&new);
+        self.cfg[i] = new;
+        self.scaler[i] = Scaler::new(&new);
+        self.rt[i].resync(&new, self.scaler[i].apply(depth));
     }
 
     /// Compiles the active slot into the running configuration. With `reseed = Some((depths, all))`, keys and pairs
@@ -675,26 +710,37 @@ impl Engine {
         self.allow_dirty = false;
         let switched = reseed.is_some_and(|(_, all)| all);
         self.any_held_over = false;
+        self.tuned_keys = 0;
         for i in 0..NUM_KEYS {
-            let new = self.key_cfg(i);
+            let mut new = self.key_cfg(i);
+            let idle = self.rt[i].idle();
+            // A key tuned to its noise takes its thresholds at rest only: a finger may rest on it past the new
+            // actuation point. Until then a key that is up runs on the slot's plain ones, a key that is down on what
+            // it has.
+            let wait = self.tuned(i)
+                && new != self.cfg[i]
+                && reseed.is_some_and(|(depths, _)| !(idle && at_rest(&new, depths[i])));
+            if wait && idle {
+                new = self.plain_cfg(i);
+            }
+            self.tuned_keys |= u128::from(self.tuned(i)) << i;
             let changed = new != self.cfg[i];
             // A key that is down when the slot changes stays on what it went down with, until it is up; so does a key
             // not at rest when the typed-text parameters come or go (`set_text_keys`: typing's shallower actuation
-            // must not press a key that is on its way up from a stroke), and a key tuned to its noise: a finger
-            // may rest on it past its new actuation point
-            let resting = !(self.text_changed || self.tuned(i))
-                || reseed.is_none_or(|(depths, _)| {
-                    self.rt[i].idle() && Scaler::new(&new).apply(depths[i]) <= new.reset_point()
-                });
+            // must not press a key that is on its way up from a stroke) or when the tuning is taken off (its plain
+            // release point may lie under the finger that holds it)
+            let resting =
+                !self.gentle || reseed.is_none_or(|(depths, _)| idle && at_rest(&new, depths[i]));
             if reseed.is_some()
                 && changed
-                && (!resting || !self.rt[i].idle() && (switched || self.held_over[i]))
+                && (!resting || !idle && (switched || self.held_over[i] || wait))
             {
                 self.held_over[i] = true;
                 self.any_held_over = true;
                 continue;
             }
-            self.held_over[i] = false;
+            self.any_held_over |= wait;
+            self.held_over[i] = wait;
             self.cfg[i] = new;
             self.scaler[i] = Scaler::new(&new);
             if let Some((depths, all)) = reseed
@@ -992,6 +1038,6 @@ impl Engine {
         };
         self.dirty = false;
         self.compile(Some((depths, switched)));
-        self.text_changed = false;
+        self.gentle = false;
     }
 }

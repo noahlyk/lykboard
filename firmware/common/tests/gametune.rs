@@ -233,6 +233,79 @@ fn rapid_trigger_auto_takes_the_tuning_with_it() {
     assert!(e.rt_active(K) && e.running_config(K).unwrap().actuation < 60);
 }
 
+/// The gaming profile is entered from typing with a finger resting on a tuned key: until it is up the key runs on
+/// gaming's plain thresholds, not on typing's (40 % down).
+#[test]
+fn a_finger_resting_on_entry_gets_the_plain_gaming_thresholds() {
+    for rested in [50, 80, 100, 130] {
+        let (mut e, mut plain) = (gaming(20, 25), gaming(20, 25));
+        mark(&mut e, true);
+        for e in [&mut e, &mut plain] {
+            e.activate(TYPING_SLOT).unwrap();
+            e.process(&at(0));
+            e.process(&at(rested));
+            e.activate(GAMING_SLOT).unwrap();
+        }
+        for d in [rested, rested + 5, 140, 200, 150, 160, 220, 130] {
+            assert_eq!(
+                e.process(&at(d))[K],
+                plain.process(&at(d))[K],
+                "{rested}: {d}"
+            );
+            assert_eq!(e.running_config(K), plain.running_config(K));
+        }
+        e.process(&at(0));
+        e.process(&at(0));
+        assert!(e.running_config(K).unwrap().actuation < 60, "up: tuned");
+    }
+    // held down in typing when gaming comes: typing's until it is up, then plain while the finger still rests on it
+    let mut e = gaming(20, 25);
+    mark(&mut e, true);
+    e.activate(TYPING_SLOT).unwrap();
+    e.process(&at(0));
+    assert!(e.process(&at(900))[K]);
+    e.activate(GAMING_SLOT).unwrap();
+    assert!(e.process(&at(900))[K]);
+    assert!(!e.process(&at(70))[K]);
+    e.process(&at(70));
+    assert_eq!(e.running_config(K).unwrap().actuation, 120);
+}
+
+/// The tuning taken off (by the mark, by the profile's defaults) with a tuned key held lightly: it stays down until
+/// the finger lifts, and nothing presses a key that is up.
+#[test]
+fn off_with_a_key_held_neither_releases_nor_presses_it() {
+    for depth in [70u16, 90, 110, 125, 600] {
+        for defaults in [false, true] {
+            let mut e = gaming(20, 25);
+            mark(&mut e, true);
+            e.process(&at(0));
+            assert!(e.process(&at(depth))[K]);
+            if defaults {
+                e.load_defaults(GAMING_SLOT).unwrap();
+            } else {
+                mark(&mut e, false);
+            }
+            for _ in 0..10 {
+                assert!(e.process(&at(depth))[K], "{depth} let go");
+            }
+            assert!(!e.process(&at(20))[K]);
+            e.process(&at(20));
+            assert_eq!(e.running_config(K).unwrap().actuation, 120);
+        }
+    }
+    // up, but resting past the plain actuation point after rapid trigger let go of it: not pressed again
+    let mut e = gaming(20, 25);
+    mark(&mut e, true);
+    e.process(&at(0));
+    e.process(&at(250));
+    assert!(!e.process(&at(160))[K]);
+    mark(&mut e, false);
+    for _ in 0..10 {
+        assert!(!e.process(&at(160))[K]);
+    }
+}
+
 #[test]
 fn the_mark_is_stored_and_a_write_of_the_numbers_leaves_it() {
     let mut set = ProfileSet::defaults();
