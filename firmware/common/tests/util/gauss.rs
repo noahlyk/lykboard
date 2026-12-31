@@ -18,7 +18,7 @@ fn edges() -> Vec<f32> {
         let m = x + step / 2.0;
         p += step * (-m * m / 2.0).exp() / (2.0 * std::f64::consts::PI).sqrt();
         x += step;
-        while next < BINS && p >= want {
+        if p >= want {
             e[next] = x as f32;
             e[BINS - next] = -x as f32;
             next += 1;

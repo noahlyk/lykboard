@@ -387,7 +387,7 @@ impl Board {
 fn a_light_hold_is_not_taken_for_a_rest_that_moved() {
     for depth in [66, 80, 110, 150] {
         let mut b = Board::new();
-        for s in 0..60 {
+        for s in 0..50 {
             assert!(b.run(depth, 1.0), "{depth} let go after {s} s");
         }
         assert_eq!(b.front.drift(K), 0);
@@ -396,7 +396,7 @@ fn a_light_hold_is_not_taken_for_a_rest_that_moved() {
 }
 
 /// A rest that really moved past the tuned point holds the key down: a tap lets go of it at once and the new rest is
-/// then followed; without a tap it is after five minutes.
+/// then followed; without a tap it is after a minute.
 #[test]
 fn a_moved_rest_does_not_hold_a_key_for_ever() {
     let mut b = Board::new();
@@ -411,8 +411,8 @@ fn a_moved_rest_does_not_hold_a_key_for_ever() {
     assert!(b.run(180, 0.1), "it presses from there");
 
     let mut b = Board::new();
-    assert!(b.run(90, 280.0));
-    assert!(!b.run(90, 60.0));
+    assert!(b.run(90, 50.0));
+    assert!(!b.run(90, 25.0));
 }
 
 /// A firmware from before the marks reads the page up to its CRC only (`b[..page_len]` of its `deserialize`) and
@@ -532,6 +532,32 @@ fn waiting_keys_are_looked_at_in_time() {
         calm += u32::from(waits && a.settled());
     }
     assert!(waited > 100_000 && calm > 5000, "{waited} {calm}");
+}
+
+/// The simulated noise is what it says: spread 1, and the tails of a normal distribution. (Its table was once all but
+/// zero, and every simulation passed.)
+#[test]
+fn the_simulated_noise_is_gaussian() {
+    let mut noise = gauss::Gauss::new(77);
+    let n = 20_000_000u32;
+    let (mut sum, mut square, mut beyond) = (0f64, 0f64, [0u32; 4]);
+    for _ in 0..n {
+        let x = f64::from(noise.next());
+        sum += x;
+        square += x * x;
+        for (sigma, b) in beyond.iter_mut().enumerate() {
+            *b += u32::from(x.abs() > sigma as f64 + 1.0);
+        }
+    }
+    let n = f64::from(n);
+    assert!((sum / n).abs() < 0.002 && (square / n - 1.0).abs() < 0.005);
+    for (b, p) in beyond
+        .into_iter()
+        .zip([0.317_31, 0.045_500, 0.002_699_8, 6.334e-5])
+    {
+        let share = f64::from(b) / n;
+        assert!((share / p - 1.0).abs() < 0.1, "{share} against {p}");
+    }
 }
 
 /// Ten seconds a noise level, hands off: no key of 76 presses, at up to twice the stored noise, filtered or not.
