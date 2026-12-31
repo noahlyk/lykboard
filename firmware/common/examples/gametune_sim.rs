@@ -430,6 +430,79 @@ fn light_holds() {
     });
 }
 
+/// W held for two minutes by a finger that is alive: a 9 Hz tremor, a slow wander (a random walk pulled back with 8 s)
+/// and a creep to one side, each key its own. Whether the front end ever takes the reading for the rest under it.
+fn living_finger() {
+    println!(
+        "\nheld in the band for 120 s by a finger that trembles, wanders and creeps, 10 x 76 keys: holds cut off by the\n\
+         rest being taken from under the finger; keys that moved out of their own press zone at some point (present held\n\
+         at 155; tuned at 110). Wander: standard deviation, thousandths, mm by the field at 150, mm linear"
+    );
+    // wander, tremor (amplitude), creep over the two minutes (at most, either way)
+    let grades = [
+        (0.0f64, 0.0f64, 0.0f64),
+        (3.0, 2.0, 5.0),
+        (5.0, 2.0, 10.0),
+        (8.0, 3.0, 10.0),
+        (12.0, 5.0, 20.0),
+        (18.0, 6.0, 30.0),
+        (25.0, 8.0, 30.0),
+    ];
+    let mm = f64::from(magnet_mm100(200) - magnet_mm100(100)) / 1e4;
+    each_of(&grades, |(wander, tremor, creep)| {
+        let mut line = format!(
+            "  wander {wander:>4} ({:.2}, {:.2}), tremor {tremor}, creep {creep:>2}:",
+            wander * mm,
+            wander * 0.0035
+        );
+        for (n, base) in [(0usize, 155.0f64), (1, 110.0)] {
+            for scale in [1.0, 2.0] {
+                let (mut cut, mut out) = (0, 0);
+                for round in 0..10 {
+                    let mut b = Bench::new(scale, true, 30 + round);
+                    b.apart = true;
+                    let mut rng = Gauss::new(77 + round);
+                    let side: Vec<f64> = (0..NUM_KEYS)
+                        .map(|_| f64::from(rng.unit()) * 2.0 - 1.0)
+                        .collect();
+                    let mut walk = [0f64; NUM_KEYS];
+                    b.ramp(0.0, base as f32, 20.0);
+                    let (mut taken, mut left) = ([false; NUM_KEYS], [false; NUM_KEYS]);
+                    // the rest when the key last went down: it moving while the key stays down is the cut
+                    let mut since = [None::<i16>; NUM_KEYS];
+                    for ms in 0..120_000u32 {
+                        let t = f64::from(ms) / 1000.0;
+                        for w in &mut walk {
+                            let pull = 0.001 / 8.0;
+                            *w += -*w * pull + wander * (2.0 * pull).sqrt() * f64::from(rng.next());
+                        }
+                        let shake = tremor * (t * 9.0 * std::f64::consts::TAU).sin();
+                        for _ in 0..8 {
+                            b.scan(|k| {
+                                (base + walk[k] + creep * side[k] * t / 120.0 + shake) as f32
+                            });
+                        }
+                        for k in 0..NUM_KEYS {
+                            let rest = b.fronts[n].drift(k);
+                            if !b.down[n][k] {
+                                left[k] = true;
+                                since[k] = None;
+                            } else if (*since[k].get_or_insert(rest) - rest).abs() > 3 {
+                                taken[k] = true;
+                            }
+                        }
+                    }
+                    cut += taken.iter().filter(|&&x| x).count();
+                    out += left.iter().filter(|&&x| x).count();
+                }
+                line += &format!("  {scale:.0}x {cut:>3}, {out:>3}");
+            }
+            line += if n == 0 { ";" } else { "" };
+        }
+        line
+    });
+}
+
 /// Every profile as it comes, and with a press point of 12 % (what an owner may set) with rapid trigger and without:
 /// the rule from before (a still reading just past rest is followed after 10 s, whoever holds it) against the one that
 /// asks whether the key is down.
@@ -502,7 +575,7 @@ fn profiles() {
     });
     println!(
         "\neach profile, the rest level jumps with no finger on the key, 76 keys: down after 1 s, after 20 s; 0.1 s and\n\
-         15 s after a tap; after 330 s without one (before; now)"
+         15 s after a tap; after 90 s without one (before; now)"
     );
     let mut jumps = Vec::new();
     for &c in &cases {
@@ -527,7 +600,7 @@ fn profiles() {
         let tap = tapped.count();
         tapped.stay(step, 15.0);
         let after = tapped.count();
-        b.stay(step, 310.0);
+        b.stay(step, 70.0);
         let end = b.count();
         let row = |n: usize| {
             format!(
@@ -547,7 +620,7 @@ fn profiles() {
 fn rest_steps() {
     println!(
         "\nthe rest level jumps with no finger on the key, 76 keys: down after 0.1 s, after 20 s, after a tap, after\n\
-         330 s without one (present; tuned)"
+         90 s without one (present; tuned)"
     );
     let mut cases = Vec::new();
     for step in [40.0f32, 50.0, 60.0, 80.0, 100.0, 125.0, 150.0] {
@@ -569,7 +642,7 @@ fn rest_steps() {
                 b.ramp(900.0, step, 30.0);
                 b.stay(step, 0.1);
             } else {
-                b.stay(step, 310.0);
+                b.stay(step, 70.0);
             }
             (first, later, b.count())
         };
@@ -682,6 +755,7 @@ fn main() {
     drift_under_a_hold();
     light_holds();
     rest_steps();
+    living_finger();
     profiles();
     rebound();
     crosstalk(hours / 5.0);

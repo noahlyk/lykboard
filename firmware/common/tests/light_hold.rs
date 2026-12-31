@@ -28,6 +28,9 @@
     clippy::missing_const_for_fn
 )]
 
+#[path = "util/gauss.rs"]
+mod gauss;
+
 use steno_common::calib::{CalPage, Calibration, KeyCal};
 use steno_common::engine::{Engine, KeyTarget};
 use steno_common::frontend::Frontend;
@@ -62,6 +65,8 @@ struct Board {
     /// The front end is not told which keys are down: the rule from before.
     untold: bool,
     depths: [u16; NUM_KEYS],
+    /// Scans a second.
+    hz: f64,
 }
 
 impl Board {
@@ -76,6 +81,7 @@ impl Board {
             e,
             untold: false,
             depths: [0; NUM_KEYS],
+            hz: 8000.0,
         };
         b.stay(0, 0.1);
         b
@@ -107,7 +113,7 @@ impl Board {
     /// `depth` thousandths past the calibrated rest for `seconds`; whether the key is down then.
     fn stay(&mut self, depth: u16, seconds: f64) -> bool {
         let raw = [2100 - depth * 3 / 2; NUM_KEYS];
-        for _ in 0..(seconds * 8000.0) as u32 {
+        for _ in 0..(seconds * self.hz) as u32 {
             self.scan(&raw);
         }
         self.e.outputs()[K]
@@ -124,7 +130,7 @@ impl Board {
 
     #[track_caller]
     fn holds(&mut self, depth: u16, what: &str) {
-        for s in 0..60 {
+        for s in 0..50 {
             assert!(self.stay(depth, 1.0), "{what}: {depth} let go after {s} s");
         }
         assert_eq!(self.front.drift(K), 0);
@@ -187,7 +193,7 @@ fn eased_off_from_the_bottom_it_stays_down_without_rapid_trigger() {
 }
 
 /// The rest moved to where the key reads pressed. A tap ends it: at once with rapid trigger, when the reading has held
-/// still for the 10 s it always took without; with no tap, after five minutes.
+/// still for the 10 s it always took without; with no tap, after a minute.
 #[test]
 fn a_rest_that_moved_does_not_hold_a_key_for_ever() {
     for (name, mut b) in light_boards() {
@@ -201,8 +207,108 @@ fn a_rest_that_moved_does_not_hold_a_key_for_ever() {
         assert!(b.front.drift(K).unsigned_abs() > 180, "{name}: followed");
     }
     for (name, mut b) in light_boards() {
-        assert!(b.stay(150, 280.0), "{name}");
-        assert!(!b.stay(150, 60.0), "{name}: five minutes");
+        assert!(b.stay(150, 50.0), "{name}");
+        assert!(!b.stay(150, 25.0), "{name}: a minute");
+    }
+}
+
+/// A Shift that a moved rest holds down: an ordinary full press frees it too, however slowly the finger lifts. A press
+/// that is not a full one does not: a finger that holds the key lightly may do that.
+#[test]
+fn an_ordinary_full_press_frees_a_key_without_rapid_trigger() {
+    let off = KeyParams::gaming().with_mode(RtMode::Off);
+    for lift_ms in [10, 40, 100, 200, 400] {
+        let mut b = Board::with(GAMING_SLOT, field::RAPID_TRIGGER, off);
+        assert!(b.stay(150, 5.0));
+        b.go(150, 1000, 60);
+        b.stay(1000, 0.2);
+        assert!(b.go(1000, 150, lift_ms));
+        assert!(!b.stay(150, 15.0), "lifted in {lift_ms} ms");
+    }
+    let mut b = Board::with(GAMING_SLOT, field::RAPID_TRIGGER, off);
+    assert!(b.stay(150, 5.0));
+    b.go(150, 400, 60);
+    b.go(400, 150, 100);
+    assert!(b.stay(150, 50.0));
+    assert!(!b.stay(150, 25.0));
+}
+
+/// With the sensor's noise on top (sigma 5 LSB raw, a stored 20 LSB at the most it can mean): a finger that wanders by
+/// 0.03 to 0.05 mm, trembles and creeps keeps its key for two minutes and more; a rest that moved, as still as the
+/// noise, does not keep it for much over one.
+#[test]
+fn a_living_finger_is_not_a_moved_rest() {
+    for finger in [true, false] {
+        // without rapid trigger, which would let go of a wandering key by itself
+        let off = KeyParams::gaming().with_mode(RtMode::Off);
+        let mut b = Board::with(GAMING_SLOT, field::RAPID_TRIGGER, off);
+        let mut noise = gauss::Gauss::new(5);
+        let mut walk = [0f32; NUM_KEYS];
+        // the rest when a key last went down: it moving while the key stays down is what this is about
+        let mut since = [None::<i16>; NUM_KEYS];
+        let mut taken = [false; NUM_KEYS];
+        for scan in 0..150 * 8000u32 {
+            let t = scan as f32 / 8000.0;
+            if finger && scan % 8 == 0 {
+                for w in &mut walk {
+                    *w += -*w / 8000.0 + 10.0 * (2.0f32 / 8000.0).sqrt() * noise.next();
+                }
+            }
+            let shake = if finger { 3.0 * (t * 56.5).sin() } else { 0.0 };
+            let depth = 130.0 + 24.0 * f32::from(u8::from(scan < 800));
+            let raw = core::array::from_fn(|k| {
+                let creep = if finger {
+                    (k as f32 / 38.0 - 1.0) * 10.0 * t / 150.0
+                } else {
+                    0.0
+                };
+                let d = depth + walk[k] + shake + creep;
+                (2100.0 - d * 1.5 + 7.0 * noise.next()) as u16
+            });
+            b.scan(&raw);
+            for k in 0..NUM_KEYS {
+                let rest = b.front.drift(k);
+                if b.e.outputs()[k] {
+                    taken[k] |= (*since[k].get_or_insert(rest) - rest).abs() > 3;
+                } else {
+                    since[k] = None;
+                }
+            }
+        }
+        let let_go = taken.iter().filter(|&&x| x).count();
+        if finger {
+            assert!(let_go <= 2, "{let_go} of 76 taken from under the finger");
+        } else {
+            assert!(let_go >= 74, "{let_go} of 76 followed");
+        }
+    }
+}
+
+/// On battery a scan is 1 ms and slower: the times are the same.
+#[test]
+fn the_times_do_not_depend_on_the_scan_rate() {
+    for slower in [1u8, 3, 5] {
+        let slow = |mut b: Board| {
+            b.front.set_rate(slower);
+            b.hz /= f64::from(1u32 << slower);
+            b
+        };
+        let mut b = slow(Board::new(GAMING_SLOT));
+        assert!(b.stay(150, 50.0), "{slower}: held");
+        assert!(!b.stay(150, 30.0), "{slower}: a minute");
+        // not down: ten seconds
+        let mut b = slow(Board::new(GAMING_SLOT));
+        b.stay(100, 7.0);
+        assert_eq!(b.front.drift(K), 0, "{slower}");
+        b.stay(100, 8.0);
+        assert_ne!(b.front.drift(K), 0, "{slower}");
+        // and a full press frees a key without rapid trigger
+        let off = KeyParams::gaming().with_mode(RtMode::Off);
+        let mut b = slow(Board::with(GAMING_SLOT, field::RAPID_TRIGGER, off));
+        assert!(b.stay(150, 5.0));
+        b.stay(1000, 0.3);
+        assert!(b.stay(150, 1.0));
+        assert!(!b.stay(150, 18.0), "{slower}: pressed");
     }
 }
 

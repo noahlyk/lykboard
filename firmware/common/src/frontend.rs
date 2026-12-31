@@ -24,8 +24,8 @@
 //! side of rest, inside that limit, for `STUCK_VISITS` (about 10 s) is followed as rest after all: a rest a field
 //! dragged to the limit reads as a shallow press once the field is gone, and this lets it go. A key that the
 //! engine has down there is held by a finger more likely than by a field (a gaming press point lies inside the band):
-//! `HELD_STILL_VISITS` (about 5 min), unless it reads its calibrated rest there (the
-//! field has gone) or sprang back there from a full press, as a tap leaves it. One key
+//! `HELD_STILL_VISITS` (about a minute), unless it reads its calibrated rest there (the field has gone) or came back
+//! there from a full press as a key that was let go. These times are the same at every scan rate. One key
 //! is visited per scan, round robin (each key every 76 scans = 9.5 ms), so tracking costs the hot path a constant
 //! handful of instructions, not a pass over the keys. At power-up the offset starts from the rest reading taken
 //! during boot when that is within the limit. Every constant here is a starting point to tune on the bench.
@@ -120,10 +120,16 @@ const PIN_UNLOCK: u16 = 3000;
 /// Visits (about 9.5 s) a reading must hold still just on the pressed side of rest, inside the drift limit, before it
 /// is taken as rest after all (see `KeyFront::track`).
 const STUCK_VISITS: u16 = 1000;
-/// The same (about 5 min) while the engine has the key down: that still reading is most likely a finger that holds it
-/// lightly. If it is a rest that moved after all, a tap ends it: with rapid trigger the key is up at once, without it
-/// the reading is followed after `STUCK_VISITS`, as ever.
-const HELD_STILL_VISITS: u16 = 31_600;
+/// The same (about a minute) while the engine has the key down: that still reading is most likely a finger that holds it
+/// lightly, and a finger is seldom that still for so long (`KeyFront::held_still`). If it is a rest that moved after all, a full press
+/// ends it: with rapid trigger the key is up at once, without it the reading is followed after `STUCK_VISITS`. A key
+/// noisier than its window is not freed by time, only by a press.
+const HELD_STILL_VISITS: u16 = 6300;
+/// Visits (about half a second) a key must hold still, down, for that reading to be its place: where a rest that moved
+/// brings it back to after a press, however slowly the finger lifts.
+const PLACE_VISITS: u16 = 50;
+/// `KeyFront::place` of a key that has none.
+const NO_PLACE: u16 = u16::MAX;
 /// A key that comes from past half its travel to just past its rest within so many visits (about 30 ms) was let go: the
 /// spring takes about 10 ms, a finger that eases off to hold it there takes longer.
 const FALL_VISITS: u8 = 3;
@@ -186,6 +192,14 @@ struct KeyFront {
     /// Visits left in which a key that was past half its travel may still arrive just past rest as one that sprang
     /// back; `SPRUNG`: it did (`KeyFront::moved_rest`).
     fall: u8,
+    /// Where the key held still, down, before a press that went past half its travel, and that such a press has been
+    /// (`KeyFront::moved_rest`).
+    place: u16,
+    pressed_from: bool,
+    /// Visits (at `SCAN_HZ`) the key has been down with every reading within one window, and the lowest and highest.
+    held: u16,
+    held_lo: u16,
+    held_hi: u16,
     still_at: u16,
     /// No switch fitted: the rest level stays where it is set (no rest tracking, no boot seed, no learner).
     fixed: bool,
@@ -251,6 +265,11 @@ impl KeyFront {
             pinned: 0,
             stuck: 0,
             fall: 0,
+            place: NO_PLACE,
+            pressed_from: false,
+            held: 0,
+            held_lo: rest,
+            held_hi: rest,
             still_at: rest,
             fixed: matches!(cal, KeyCalibration::NoSwitch(_)),
             down_seen: false,
@@ -448,20 +467,23 @@ impl KeyFront {
     /// that a magnetic field dragged to the limit reads as a shallow press once the field is gone, and is followed
     /// slowly from there. While the engine has the key down, that reading is a finger that holds it lightly, and the
     /// rest is not taken from under it (`HELD_STILL_VISITS`), unless it is the calibrated rest that it reads, or the key
-    /// sprang back there from a real press: the finger let go, and what still holds the key down is not the finger.
+    /// was let go there after a real press (it sprang back, or it is back where it held still before the press): what
+    /// still holds the key down is not the finger. `weight`: visits at the full scan rate that this one stands for.
     #[inline(never)]
-    const fn moved_rest(&mut self, toward_press: i32) -> bool {
+    const fn moved_rest(&mut self, toward_press: i32, weight: u16) -> bool {
         let now = self.filtered();
         if !self.down_seen {
-            self.fall = 0;
+            self.forget_press();
         }
         // the deepest reading since the last visit: a quick tap is not missed between two
         let (lo, hi) = (self.lo.abs_diff(self.rest), self.hi.abs_diff(self.rest));
         let far = if lo > hi { lo } else { hi };
         let inside = toward_press <= self.limit as i32 + self.window as i32;
         let deep = far > self.limit * (LIMIT_DIV / 2);
+        self.pressed_from |= deep && self.place != NO_PLACE;
         if inside {
-            if deep || self.fall > 0 {
+            let back = self.pressed_from && now.abs_diff(self.place) <= self.window / 2;
+            if deep || back || self.fall > 0 {
                 self.fall = SPRUNG;
             }
         } else if deep {
@@ -471,25 +493,54 @@ impl KeyFront {
         } else {
             self.fall = self.fall.saturating_sub(1);
         }
+        // back at the calibrated rest, which the rest in use was dragged away from: the field is gone
+        let home = now.abs_diff(self.rest0) <= self.window;
+        let held = self.down_seen && self.fall != SPRUNG && !home;
+        let long = self.held_still(now, held && inside, weight);
         if !inside || now.abs_diff(self.still_at) > self.window {
             self.stuck = 0;
             self.still_at = now;
             return false;
         }
-        self.stuck = self.stuck.saturating_add(1);
-        // back at the calibrated rest, which the rest in use was dragged away from: the field is gone
-        let home = now.abs_diff(self.rest0) <= self.window;
-        let held = self.down_seen && self.fall != SPRUNG && !home;
-        self.stuck
-            >= if held {
-                HELD_STILL_VISITS
-            } else {
-                STUCK_VISITS
-            }
+        self.stuck = self.stuck.saturating_add(weight);
+        if self.stuck >= PLACE_VISITS && !self.pressed_from {
+            self.place = self.still_at;
+        }
+        if held {
+            long
+        } else {
+            self.stuck >= STUCK_VISITS
+        }
+    }
+
+    /// Whether a key that is down has been too still for a finger, for `HELD_STILL_VISITS`: all its readings together
+    /// within one window (3 % of the range), which sensor noise fills most of. Twice as strict as the test for a key
+    /// that is up: a finger wanders a few hundredths of a millimetre in a minute.
+    const fn held_still(&mut self, now: u16, held: bool, weight: u16) -> bool {
+        if now < self.held_lo {
+            self.held_lo = now;
+        }
+        if now > self.held_hi {
+            self.held_hi = now;
+        }
+        if !held || self.held_hi - self.held_lo > self.window {
+            self.held = 0;
+            (self.held_lo, self.held_hi) = (now, now);
+            return false;
+        }
+        self.held = self.held.saturating_add(weight);
+        self.held >= HELD_STILL_VISITS
+    }
+
+    /// The key is up: nothing of its last press counts for the next.
+    const fn forget_press(&mut self) {
+        self.fall = 0;
+        self.place = NO_PLACE;
+        self.pressed_from = false;
     }
 
     /// One rest-tracking step from the current filtered reading (none for a key without a switch).
-    fn track(&mut self, slow: u8, fast: u8) {
+    fn track(&mut self, slow: u8, fast: u8, weight: u16) {
         if self.fixed {
             return;
         }
@@ -503,11 +554,11 @@ impl KeyFront {
         let window = self.window as i32;
         if toward_press <= window {
             self.stuck = 0;
-            self.fall = 0;
+            self.forget_press();
             self.still_at = self.filtered();
         }
         let shift = if toward_press > window {
-            if !self.moved_rest(toward_press) {
+            if !self.moved_rest(toward_press, weight) {
                 return;
             }
             slow
@@ -645,6 +696,8 @@ pub struct Frontend {
     /// `FILTER_SHIFT` and the drift shifts at the present scan rate (`set_rate`).
     filter_shift: u8,
     slow_shift: u8,
+    /// Visits at `SCAN_HZ` that one visit stands for at the present rate.
+    weight: u16,
     fast_shift: u8,
     /// The newest reading decides (`set_lead`), and the stamp of the steps the keys' bands were made from.
     lead_on: bool,
@@ -687,6 +740,7 @@ impl Frontend {
             deepest: 0,
             filter_shift: FILTER_SHIFT,
             slow_shift: DRIFT_SLOW_SHIFT,
+            weight: 1,
             fast_shift: DRIFT_FAST_SHIFT,
             lead_on: false,
             lead_stamp: 0,
@@ -949,6 +1003,7 @@ impl Frontend {
         self.filter_shift = if slower == 0 { FILTER_SHIFT } else { 0 };
         self.slow_shift = DRIFT_SLOW_SHIFT.saturating_sub(slower);
         self.fast_shift = DRIFT_FAST_SHIFT.saturating_sub(slower);
+        self.weight = 1 << if slower > 9 { 9 } else { slower };
     }
 
     /// One scan: `raw[i]` is key i's ADC reading, `depths[i]` becomes its travel, 0..=`TRAVEL_FULL`.
@@ -1096,7 +1151,7 @@ impl Frontend {
                 k.learn(self.active > CROWD_KEYS, &self.median, typed);
             }
             if self.tracking {
-                k.track(self.slow_shift, self.fast_shift);
+                k.track(self.slow_shift, self.fast_shift, self.weight);
             }
         }
         k.down_seen = false;
