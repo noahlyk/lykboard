@@ -313,7 +313,11 @@ pub mod follow {
                 (lock.phase_of(stamp_to_time(now, now_raw, raw)) as u32).min(nominal - 1)
             };
             let (n, at) = usb::keyboard_sent();
-            self.token.taken(n, || Some(place(&self.lock, at)), nominal);
+            self.token.taken(
+                n,
+                || usb::keyboard_sent_sure().then(|| place(&self.lock, at)),
+                nominal,
+            );
             TAKEN_AT.store(self.token.place().map_or(0, |t| t as u16 + 1), Relaxed);
             let fifo = FIFO_N.load(Relaxed);
             if fifo != self.fifo {

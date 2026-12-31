@@ -82,6 +82,52 @@ static SOF_COUNT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32:
 #[cfg(feature = "sof")]
 use core::sync::atomic::Ordering;
 
+/// The start of frame that a visit of the scan's timer found pending ([`sof_look`]): its stamp, and that there is one.
+#[cfg(feature = "sof")]
+static SOF_SEEN_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(feature = "sof")]
+static SOF_SEEN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(feature = "sof")]
+static SOF_BEHIND: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// The cycle counter at the end of the last visit.
+#[cfg(feature = "sof")]
+static HELD_UNTIL: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// What is handled within so many cycles of a visit's end may have waited behind it (the two interrupts' exit and
+/// entry, with room for flash that is not in the cache).
+#[cfg(feature = "sof")]
+const HELD_TAIL: u32 = 400;
+/// A look's stamp is this old at most when the frame's own interrupt comes: 20 us, well over the longest visit.
+#[cfg(feature = "sof")]
+const SEEN_MAX: u32 = SYSCLK_HZ / 50_000;
+
+/// For an interrupt above this one that runs for microseconds (the WASD fast path's visit): a look for a start of frame.
+///
+/// Has a frame started since the last look, at `from`? Then it is stamped here, half way between the two looks, instead of when its interrupt
+/// gets its turn. Returns the time of this look. One register read.
+#[cfg(feature = "sof")]
+#[allow(clippy::inline_always)] // compiled into the visit, which is linked into the ITCM
+#[inline(always)]
+pub fn sof_look(from: u32) -> u32 {
+    let now = cortex_m::peripheral::DWT::cycle_count();
+    if regs().gintsts().read().sof() && !SOF_SEEN.load(Ordering::Relaxed) {
+        SOF_SEEN_AT.store(steno_common::sof::midway(from, now), Ordering::Relaxed);
+        SOF_SEEN.store(true, Ordering::Release);
+    }
+    now
+}
+
+/// The visit ends, at `now`.
+#[cfg(feature = "sof")]
+pub fn held_until(now: u32) {
+    HELD_UNTIL.store(now, Ordering::Relaxed);
+}
+
+/// Starts of frame that were stamped by a visit, since power-up (wrapping).
+#[cfg(feature = "sof")]
+pub fn sof_behind() -> u32 {
+    SOF_BEHIND.load(Ordering::Relaxed)
+}
+
 /// (count, cycle-counter stamp) of the latest start-of-frame; the count says whether it is a new one. Consistent:
 /// retried if a SOF came in between the two reads.
 #[cfg(feature = "sof")]
@@ -145,10 +191,22 @@ impl Handler<OTG_HS> for InterruptHandler {
             let r = regs();
             let ints = r.gintsts().read();
             if ints.sof() {
-                // stamp first: the latency to here is the same every time and sits in the scan's target phase
-                SOF_STAMP.store(cortex_m::peripheral::DWT::cycle_count(), Ordering::Relaxed);
+                // stamp first: the latency to here is the same every time and sits in the scan's target phase. Unless
+                // it waited behind a visit of the scan's timer, up to 8 us and more: then the visit has stamped it
+                let mut at = cortex_m::peripheral::DWT::cycle_count();
+                if SOF_SEEN.load(Ordering::Acquire) {
+                    let seen = SOF_SEEN_AT.load(Ordering::Relaxed);
+                    if at.wrapping_sub(seen) < SEEN_MAX {
+                        at = seen;
+                        SOF_BEHIND.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                SOF_STAMP.store(at, Ordering::Relaxed);
                 SOF_COUNT.fetch_add(1, Ordering::Release);
                 r.gintsts().write(|w| w.set_sof(true));
+                // (after the flag: a visit that cut in here saw this same frame. The write is posted: read it back)
+                let _ = r.gintsts().read();
+                SOF_SEEN.store(false, Ordering::Release);
                 if ints.0 & !SOF_BIT == 0 {
                     return;
                 }
@@ -168,6 +226,17 @@ pub const KEYBOARD_EP_IN: usize = 1;
 static KEYBOARD_SENT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static KEYBOARD_SENT_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
+/// The last one's stamp is not a visit of the scan's timer late.
+#[cfg(feature = "sof")]
+static KEYBOARD_SENT_SURE: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// The stamp of [`keyboard_sent`] may be used for the token's place in the microframe.
+#[cfg(feature = "sof")]
+pub fn keyboard_sent_sure() -> bool {
+    KEYBOARD_SENT_SURE.load(Ordering::Relaxed)
+}
+
 /// `(count, cycle counter at the last)` of the keyboard reports the host has taken.
 pub fn keyboard_sent() -> (u32, u32) {
     use core::sync::atomic::Ordering::Relaxed;
@@ -183,7 +252,13 @@ fn stamp_keyboard_sent() {
         && r.diepint(KEYBOARD_EP_IN).read().xfrc()
     {
         use core::sync::atomic::Ordering::Relaxed;
-        KEYBOARD_SENT_AT.store(cortex_m::peripheral::DWT::cycle_count(), Relaxed);
+        let now = cortex_m::peripheral::DWT::cycle_count();
+        KEYBOARD_SENT_AT.store(now, Relaxed);
+        #[cfg(feature = "sof")]
+        KEYBOARD_SENT_SURE.store(
+            now.wrapping_sub(HELD_UNTIL.load(Relaxed)) >= HELD_TAIL,
+            Relaxed,
+        );
         KEYBOARD_SENT.fetch_add(1, Relaxed);
     }
 }

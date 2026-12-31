@@ -29,7 +29,7 @@
     clippy::cognitive_complexity
 )]
 
-use steno_common::sof::{Config, SofLock, State, Steer, Token, report_age, ticks};
+use steno_common::sof::{Config, SofLock, State, Steer, Token, midway, report_age, ticks};
 
 const HZ: u32 = 216_000_000;
 const NOM: i64 = 27_000;
@@ -515,10 +515,10 @@ fn stats_report_the_loop() {
 /// about 100 us after its scan's start with the fast path on, one in twenty is a full pass of 330 us (the scans under
 /// it get no pass), now and then 700 us. Host 60 ppm fast, the board 40 ppm slow. `late`: how much later than the
 /// frame's start the interrupt takes the stamp, by the scan's own time (us).
-fn steered(late: impl Fn(f64) -> f64, passes: &[f64]) -> (f64, f64, bool, u32) {
+fn steered(late: impl Fn(f64) -> f64, passes: &[f64], places: [u32; 2]) -> (f64, f64, bool, u32) {
     let mut rng = Rng(77);
     let mut lock = SofLock::new(Config {
-        offset: 9_000,
+        offset: places[0],
         ..cfg()
     });
     let mut steer = Steer::new();
@@ -532,7 +532,7 @@ fn steered(late: impl Fn(f64) -> f64, passes: &[f64]) -> (f64, f64, bool, u32) {
     // half way the reports' work changes and with it the place
     for scan in 0..60_000usize {
         if scan == 30_000 {
-            lock.set_offset(21_000);
+            lock.set_offset(places[1]);
         }
         let start = starts[scan];
         let period = NOM + i64::from(steer.take(scan as u32, 270));
@@ -571,7 +571,7 @@ fn steered(late: impl Fn(f64) -> f64, passes: &[f64]) -> (f64, f64, bool, u32) {
         starts.push(end);
         let last_sof = next_sof - host;
         let place = (start as f64 - last_sof).rem_euclid(host);
-        let want = if scan < 30_000 { 9_000.0 } else { 21_000.0 };
+        let want = f64::from(places[usize::from(scan >= 30_000)]);
         let err = ((place - want + host / 2.0).rem_euclid(host) - host / 2.0).abs();
         if (2_000..30_000).contains(&scan) || scan > 30_200 {
             worst = worst.max(err);
@@ -588,6 +588,7 @@ fn steered(late: impl Fn(f64) -> f64, passes: &[f64]) -> (f64, f64, bool, u32) {
     )
 }
 
+const PLACES: [u32; 2] = [9_000, 21_000];
 const REAL: [f64; 20] = [
     100.0, 97.0, 104.0, 99.0, 330.0, 100.0, 98.0, 101.0, 112.0, 100.0, 100.0, 95.0, 700.0, 100.0,
     101.0, 250.0, 100.0, 100.0, 99.0, 102.0,
@@ -595,15 +596,70 @@ const REAL: [f64; 20] = [
 
 #[test]
 fn the_timer_is_steered_at_the_times_a_pass_really_ends() {
-    let (worst, settled, active, skipped) = steered(|_| 0.0, &REAL);
+    let (worst, settled, active, skipped) = steered(|_| 0.0, &REAL, PLACES);
     eprintln!("worst {worst:.2} us, a new place reached in {settled} periods, {skipped} skipped");
     assert!(active && skipped == 0);
     assert!(worst <= 1.0, "the scan was {worst:.2} us off its place");
     // 55 us at 1.25 us a period
     assert!(settled < 60.0, "{settled} periods");
     // passes that never end within the time their scan is remembered steer nothing and say so
-    let (.., active, skipped) = steered(|_| 0.0, &[1_300.0]);
+    let (.., active, skipped) = steered(|_| 0.0, &[1_300.0], PLACES);
     assert!(!active && skipped > 1_000, "{active} {skipped}");
+}
+
+/// The visit of the WASD fast path, 46 to 54 us into a scan, holds the start-of-frame interrupt off. Stamped when that
+/// gets its turn, a frame that starts in it is up to 8 us late, and the lock takes the host's timing for jumped as the
+/// scan is steered through there. Stamped by the visit's own looks for it, 2.7 us apart and at its end, it holds, also
+/// when the scan's place has every frame start in the visit.
+#[test]
+fn a_frame_start_behind_a_visit_is_stamped_by_the_visit() {
+    let (from, to) = (46.0, 54.0);
+    let behind = |into: f64| {
+        if (from..to).contains(&into) {
+            to - into
+        } else {
+            0.0
+        }
+    };
+    let looked = |into: f64| {
+        if !(from..to).contains(&into) {
+            return 0.0;
+        }
+        let every = 2.7;
+        let n = ((into - from) / every).floor();
+        let (a, b) = (from + n * every, (from + (n + 1.0) * every).min(to));
+        let us = |t: f64| (t * US) as u32;
+        f64::from(midway(us(a), us(b))) / US - into
+    };
+    let losses = |late: &dyn Fn(f64) -> f64| {
+        let mut lock = SofLock::new(cfg());
+        // the frame's start 60 us into the scan, moving to 40 us in half the most a period is steered, and back
+        let mut t = 0f64;
+        for n in 0..3_200u32 {
+            let k = f64::from(n % 32);
+            let into = if n / 32 % 2 == 0 {
+                60.0 - 0.625 * k
+            } else {
+                40.0 + 0.625 * k
+            };
+            let l = if n > 100 { late(into) } else { 0.0 };
+            lock.on_sof((t + l * US) as i64);
+            t += NOM as f64;
+            lock.poll(t as i64);
+        }
+        lock.stats().losses
+    };
+    let (late, seen) = (losses(&behind), losses(&looked));
+    eprintln!("lock lost {late} times stamping behind the visit, {seen} with the visit's looks");
+    assert!(late > 0, "the late stamps did no harm: nothing is tested");
+    assert_eq!(seen, 0);
+    // with the steering in the loop: a place that passes the frame's start through the visit, and one that keeps it
+    // there (50 us into the scan)
+    for places in [PLACES, [9_000, 16_200]] {
+        let (worst, _, active, _) = steered(looked, &REAL, places);
+        eprintln!("places {places:?}: worst {worst:.2} us");
+        assert!(active && worst <= 2.5, "{worst:.2} us");
+    }
 }
 
 /// An interrupt so late that the period's length can no longer be written leaves that period alone: nothing is lost from

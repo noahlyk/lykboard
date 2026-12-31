@@ -555,6 +555,12 @@ impl TickExtender {
     }
 }
 
+/// The stamp of an event found pending at `now` that was not there at `from` (the 32-bit counter): half way, so wrong by
+/// half the time between the two looks at most.
+pub const fn midway(from: u32, now: u32) -> u32 {
+    now.wrapping_sub(now.wrapping_sub(from) / 2)
+}
+
 /// Time of a stamp taken `age = now_raw - stamp_raw` ticks ago (the stamp must be less than one counter wrap old).
 pub const fn stamp_to_time(now: i64, now_raw: u32, stamp_raw: u32) -> i64 {
     now - now_raw.wrapping_sub(stamp_raw) as i64
