@@ -227,7 +227,7 @@ pub fn rapid_trigger(s: &mut Shared, last: &mut Reports, last_pad: &mut GamepadR
     heal();
     let engine = &mut s.profiles.engine;
     let said = (usable() && engine.settled() && !CLOSING.load(Relaxed))
-        .then(|| with(|f| f.follow(engine, &s.front).then(|| (f.lanes(), f.said()))))
+        .then(|| with(|f| f.follow(engine, &s.front).then(|| (f.lanes(), f.tell()))))
         .flatten();
     if let Some((lanes, said)) = said {
         let led = wasd::feed(

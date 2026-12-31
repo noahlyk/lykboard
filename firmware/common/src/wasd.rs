@@ -608,6 +608,14 @@ fn typed(kb: &Keyboard, map: &Keymap, raw: &[bool; NUM_KEYS], i: usize) -> Optio
 }
 
 impl Plan {
+    fn pairs(&self) -> &[SocdPair] {
+        &self.pairs[..usize::from(self.n_pairs).min(2)]
+    }
+
+    fn keymap_pairs(&self) -> &[SocdPair] {
+        &self.keymap_pairs[..usize::from(self.n_keymap_pairs).min(2)]
+    }
+
     /// Some of the four keys are on the pad: the gamepad report is the fast path's.
     pub const fn has_pad(&self) -> bool {
         self.pad
@@ -661,6 +669,53 @@ fn may_type(a: Action, ours: &impl Fn(u8) -> bool) -> bool {
         Action::Socd(u, v) => ours(u) || ours(v),
         Action::Knob(code) => crate::knob::usage(code).is_some_and(ours),
         _ => false,
+    }
+}
+
+/// The places of a pair's keys among the four.
+fn pair_of(pair: &SocdPair) -> (usize, usize) {
+    (
+        usize::from(pair.key_a) % KEYS,
+        usize::from(pair.key_b) % KEYS,
+    )
+}
+
+/// From the keys that are down to the usages in the report: the profile's SOCD pairs, the keys on the pad out, the
+/// keymap's `Socd` pairs, as the engine and then the keymap do it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Socd {
+    pairs: [PairState; 2],
+    keymap: [PairState; 2],
+}
+
+impl Socd {
+    pub(crate) const fn new() -> Self {
+        Self {
+            pairs: [PairState::new(); 2],
+            keymap: [PairState::new(); 2],
+        }
+    }
+
+    /// What the keymap gets, and what is typed. `depth` decides between two that go down at once.
+    pub(crate) fn resolve(
+        &mut self,
+        plan: &Plan,
+        down: [bool; KEYS],
+        depth: [u16; KEYS],
+    ) -> ([bool; KEYS], [bool; KEYS]) {
+        let through = |pairs: &[SocdPair], state: &mut [PairState], down: [bool; KEYS]| {
+            let mut out = down;
+            for (pair, s) in pairs.iter().zip(state) {
+                let (a, b) = pair_of(pair);
+                (out[a], out[b]) = s.resolve(pair, down[a], down[b], depth[a], depth[b]);
+            }
+            out
+        };
+        let mut out = through(plan.pairs(), &mut self.pairs, down);
+        for (o, k) in out.iter_mut().zip(&plan.keys) {
+            *o &= !k.pad;
+        }
+        (out, through(plan.keymap_pairs(), &mut self.keymap, out))
     }
 }
 
@@ -720,10 +775,12 @@ pub struct Fast {
     armed: bool,
     flags: u8,
     plan: Plan,
-    pair_state: [PairState; 2],
-    keymap_state: [PairState; 2],
+    socd: Socd,
     axis: [AxisState; 2],
     said: Said,
+    /// The keys the pass has been told are down (`tell`), and when each last went down (`edges`).
+    told: [bool; KEYS],
+    went: [u32; KEYS],
     /// The pass's half of the keyboard report, and the reports sent last.
     base: NkroReport,
     sent: NkroReport,
@@ -783,14 +840,15 @@ impl Fast {
                 stamp: 0,
                 keymap_gen: 0,
             },
-            pair_state: [PairState::new(); 2],
-            keymap_state: [PairState::new(); 2],
+            socd: Socd::new(),
             axis: [AxisState::new(); 2],
             said: Said {
                 down: [false; KEYS],
                 out: [false; KEYS],
                 typed: [false; KEYS],
             },
+            told: [false; KEYS],
+            went: [0; KEYS],
             base: NkroReport([0; crate::hid::NKRO_REPORT_LEN]),
             sent: NkroReport([0; crate::hid::NKRO_REPORT_LEN]),
             sent_pad: GamepadReport::ZERO,
@@ -873,6 +931,41 @@ impl Fast {
 
     pub const fn said(&self) -> Said {
         self.said
+    }
+
+    /// What the pass's engine is to be told now.
+    ///
+    /// Two opposing keys that went down since the pass before are told one after the other, a pass apart, in the order
+    /// they came: the engine's SOCD and the keymap's would otherwise see them at once and settle it by the depth or by
+    /// the keys' places on the board, and a hand-back would change the direction under the fingers.
+    pub fn tell(&mut self) -> Said {
+        let mut said = self.said;
+        for pair in self.plan.pairs().iter().chain(self.plan.keymap_pairs()) {
+            let (a, b) = pair_of(pair);
+            let new = |n: usize| self.said.down[n] && !self.told[n];
+            if !(new(a) && new(b)) {
+                continue;
+            }
+            // read in one visit: the one that wins is the later one, or under first input wins the earlier
+            let a_later = match self.went[a].wrapping_sub(self.went[b]) as i32 {
+                0 => {
+                    let first_wins = pair.mode == SocdMode::FirstInputWins;
+                    let won = if self.said.out[a] == self.said.out[b] {
+                        self.said.typed[a]
+                    } else {
+                        self.said.out[a]
+                    };
+                    won != first_wins
+                }
+                d => d > 0,
+            };
+            let (first, later) = if a_later { (b, a) } else { (a, b) };
+            said.down[later] = false;
+            said.out[later] = false;
+            said.out[first] = !self.plan.keys[first].pad;
+        }
+        self.told = said.down;
+        said
     }
 
     /// Whether the engine's thresholds and the keys' rest levels are the ones the fast path runs on. A rest level that
@@ -965,6 +1058,7 @@ impl Fast {
         mut again: impl FnMut(&Visit, u8) -> Option<u16>,
     ) -> Out {
         let mut out = Out::default();
+        let now = self.edges;
         let mut edge = false;
         let mut pad = false;
         for n in 0..KEYS {
@@ -999,11 +1093,15 @@ impl Fast {
                 }
             }
             k.rewindow();
+            if k.rt.pressed() && !self.said.down[n] {
+                self.went[n] = now;
+            }
             self.said.down[n] = k.rt.pressed();
             pad |= k.pad && (k.depth != depth || edge);
         }
         if edge {
-            self.resolve();
+            let depth = self.plan.keys.map(|k| k.rt.extreme());
+            (self.said.out, self.said.typed) = self.socd.resolve(&self.plan, self.said.down, depth);
             out.keyboard = self.keyboard();
         }
         if pad {
@@ -1014,37 +1112,6 @@ impl Fast {
             }
         }
         out
-    }
-
-    /// From the keys that are down to the usages in the report: the profile's SOCD pairs, the keys on the pad out, the
-    /// keymap's `Socd` pairs, as the engine and then the keymap do it.
-    fn resolve(&mut self) {
-        let keys = &self.plan.keys;
-        let through = |pairs: &[SocdPair], state: &mut [PairState], down: [bool; KEYS]| {
-            let mut out = down;
-            for (pair, s) in pairs.iter().zip(state) {
-                let (a, b) = (
-                    usize::from(pair.key_a) % KEYS,
-                    usize::from(pair.key_b) % KEYS,
-                );
-                (out[a], out[b]) = s.resolve(
-                    pair,
-                    down[a],
-                    down[b],
-                    keys[a].rt.extreme(),
-                    keys[b].rt.extreme(),
-                );
-            }
-            out
-        };
-        let pairs = &self.plan.pairs[..usize::from(self.plan.n_pairs).min(2)];
-        let mut out = through(pairs, &mut self.pair_state, self.said.down);
-        for (o, k) in out.iter_mut().zip(keys) {
-            *o &= !k.pad;
-        }
-        self.said.out = out;
-        let pairs = &self.plan.keymap_pairs[..usize::from(self.plan.n_keymap_pairs).min(2)];
-        self.said.typed = through(pairs, &mut self.keymap_state, out);
     }
 
     /// The stick and the triggers, as `Engine` makes them.

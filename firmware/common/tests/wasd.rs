@@ -297,7 +297,7 @@ impl Board {
                 && self.svc.engine.settled()
                 && self.fast.follow(&self.svc.engine, &self.front)
             {
-                said = Some((self.fast.lanes(), self.fast.said()));
+                said = Some((self.fast.lanes(), self.fast.tell()));
             } else {
                 self.release();
             }
@@ -1209,4 +1209,50 @@ fn an_arrow_knob_types_its_arrow() {
     assert_eq!(knob::usage(code("left")), Some(key::LEFT));
     let keyed = (0..=u8::MAX).filter_map(knob::usage).count();
     assert_eq!(keyed, 4, "the four arrows and no other end");
+}
+/// Two opposing keys that go down between two passes: the keymap ends with the winner the fast path reported, so a
+/// hand-back right after does not change the direction.
+#[test]
+fn both_keys_within_one_pass_have_the_same_winner_everywhere() {
+    for (mode, first, second) in [
+        (SocdMode::Off, D, A),
+        (SocdMode::Off, A, D),
+        (SocdMode::LastInputWins, D, A),
+        (SocdMode::LastInputWins, A, D),
+        (SocdMode::FirstInputWins, D, A),
+        (SocdMode::FirstInputWins, A, D),
+    ] {
+        let mut b = Board::new(flag::FAST, 12);
+        pairs(&mut b, mode);
+        let mut raw = [REST; NUM_KEYS];
+        let mut x = [REST; KEYS];
+        for _ in 0..60 {
+            b.period(&raw, x, x, 3);
+        }
+        assert!(b.fast.armed());
+        let down = |n: usize| (usize::from(DEFAULT_WASD_KEYS[n]), 1400.0);
+        // the first after this period's engine, the second before the next one's
+        x[first] = reading(down(first).0, 1400.0);
+        b.period(&raw, x, x, 3);
+        x[second] = reading(down(second).0, 1400.0);
+        for n in [first, second] {
+            raw[down(n).0] = reading(down(n).0, 1400.0);
+        }
+        b.period(&raw, x, x, 0);
+        let won = b.held();
+        for _ in 0..4 {
+            b.period(&raw, x, x, 3);
+        }
+        assert_eq!(b.held(), won);
+        b.unusable = true;
+        for _ in 0..40 {
+            b.period(&raw, x, x, 3);
+        }
+        assert_eq!(
+            b.held(),
+            won,
+            "{mode:?} {first} then {second}: {:?}",
+            b.edges()
+        );
+    }
 }
