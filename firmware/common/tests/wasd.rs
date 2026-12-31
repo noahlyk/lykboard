@@ -22,6 +22,7 @@ use steno_common::protocol::Request;
 use steno_common::service::ProfileService;
 use steno_common::socd::{SocdMode, SocdPair};
 use steno_common::wasd::{self, Fast, Hw, KEYS, Read, Stop, Visit, flag, plan};
+use steno_common::wasd_meter::Meter;
 
 const REST: u16 = 2000;
 const SPAN: u16 = 1500;
@@ -352,6 +353,7 @@ impl Board {
             self.closing = true;
         }
         let r = self.kb.reports().keyboard;
+        let mut visited = place != 4;
         if place == 2 {
             self.visit(x, again);
         }
@@ -365,10 +367,14 @@ impl Board {
                 }
                 if place == 4 {
                     self.visit(x, again);
+                    visited = true;
                 }
             } else {
                 self.send(r);
             }
+        }
+        if !visited {
+            self.visit(x, again);
         }
         let pad = self.svc.engine.gamepad();
         if pad != self.last_pad {
@@ -457,7 +463,7 @@ fn run_period(boards: &mut [Board], f: &mut [Finger; NUM_KEYS], sigma: f64, rng:
         DEFAULT_WASD_KEYS.map(|k| reading(k.into(), later[usize::from(k)].at + sigma * rng.gauss()))
     };
     let (x, again) = (take(rng), take(rng));
-    let place = rng.below(4);
+    let place = rng.below(5);
     for b in boards {
         b.period(&raw, x, again, place);
     }
@@ -1254,5 +1260,80 @@ fn both_keys_within_one_pass_have_the_same_winner_everywhere() {
             "{mode:?} {first} then {second}: {:?}",
             b.edges()
         );
+    }
+}
+/// A and D over each other, as in a strafe: the edges that SOCD makes, not the finger, are not timed.
+#[test]
+fn the_meter_leaves_out_what_socd_did() {
+    let mut b = Board::new(flag::FAST | flag::RC, 9);
+    let mut rng = Rng(9);
+    let mut f = [Finger::default(); NUM_KEYS];
+    let mut m = Meter::new(1000);
+    let us = |t: f64| (t * 1000.0) as u32;
+    let mut taken = 0;
+    for t in 0..160_000u32 {
+        // each key down for 370 periods of 700, D 350 after A: they overlap by 20 periods (2.5 ms) both ways
+        for (n, from) in [(A, 0), (D, 350)] {
+            let i = usize::from(DEFAULT_WASD_KEYS[n]);
+            let at = (t + 700 - from) % 700;
+            // (every other time A alone: a release of its own)
+            let there = n == A || (t + 700 - from) / 700 % 2 == 0;
+            f[i].target = if t > 200 && at < 370 && there {
+                1400.0
+            } else {
+                0.0
+            };
+            f[i].speed = 45.0;
+        }
+        let mut raw = [REST; NUM_KEYS];
+        for i in 0..NUM_KEYS {
+            raw[i] = reading(i, f[i].at + 1.5 * rng.gauss());
+        }
+        let x = DEFAULT_WASD_KEYS.map(|k| {
+            let g = f[usize::from(k)];
+            let step = (g.target - g.at).clamp(-0.2 * g.speed, 0.2 * g.speed);
+            reading(k.into(), g.at + step + 1.5 * rng.gauss())
+        });
+        b.period(&raw, x, x, 3);
+        let start = f64::from(t) * 125.0;
+        if !m.fits(b.svc.engine.steps_stamp(), b.svc.keymap_gen())
+            && let Some(p) = plan(
+                &b.svc.engine,
+                &b.front,
+                &b.kb,
+                b.svc.keymap_for(false),
+                b.svc.modes.raw(),
+                b.svc.keymap_gen(),
+            )
+        {
+            m.set(p);
+        }
+        m.scan(&raw, &b.front, |_| us(start));
+        while taken < b.sent.len() {
+            let r = b.sent[taken].1;
+            let bits = USAGE
+                .iter()
+                .enumerate()
+                .fold(0, |x, (n, &u)| x | u8::from(r.contains(u)) << n);
+            m.taken(bits, us(start + 60.0));
+            taken += 1;
+        }
+        for g in &mut f {
+            g.step();
+        }
+    }
+    eprintln!(
+        "{:?}\n{:?}\nalone {} socd {}",
+        m.press, m.release, m.alone, m.socd
+    );
+    assert!(
+        m.socd > 300 && m.alone < 10,
+        "alone {} socd {}",
+        m.alone,
+        m.socd
+    );
+    for t in [m.press, m.release] {
+        assert!(t.n > 90, "{t:?}");
+        assert!(t.min > -100 && t.max < 700, "{t:?}");
     }
 }

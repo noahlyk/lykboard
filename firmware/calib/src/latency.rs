@@ -278,13 +278,14 @@ fn table(rows: &[(&str, Row)]) -> String {
             path(&r.path)
         );
     }
+    let socd: u32 = rows.iter().map(|(_, r)| u32::from(r.meter.socd)).sum();
     let n: u32 = rows
         .iter()
         .map(|(_, r)| u32::from(r.meter.press.n) + u32::from(r.meter.release.n))
         .sum();
     let _ = writeln!(
         s,
-        "\n{n} edges timed. A row under about 50 presses says little: one press is good to about 50 us, the mean of many to a few."
+        "\n{n} edges timed; {socd} that SOCD made or took away are left out. A row under about 50 presses says little: one press is good to about 50 us, the mean of many to a few."
     );
     let _ = writeln!(
         s,
@@ -471,6 +472,7 @@ mod tests {
                 press: timed(80, 430),
                 release: timed(79, 410),
                 alone: 1,
+                socd: 7,
             },
             path: DiagWasd::default(),
         };
@@ -479,6 +481,7 @@ mod tests {
                 press: timed(80, 118),
                 release: Timed::default(),
                 alone: 0,
+                socd: 7,
             },
             path: DiagWasd {
                 flags: flag::FAST | flag::METER,

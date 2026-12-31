@@ -12,15 +12,22 @@
 //! truth). **The report's moment is the USB core's** transfer-complete stamp. Prediction shows as what it is: a
 //! report before the crossing counts as a negative time.
 //!
-//! A report edge with no crossing of its own (a key let go by SOCD, not by the finger) and a crossing no report came of
-//! are dropped after [`PAIR_US`] and counted.
+//! **SOCD is not timed.** The meter runs the profile's and the keymap's SOCD on the crossings too: a crossing that does
+//! not change its own key's letter (a key pressed under a held winner, a suppressed key let go) and the letter that
+//! another key's crossing takes away or gives back are counted apart (`socd`). Any other report edge with no crossing
+//! of its own, or a crossing no report came of, is dropped after [`PAIR_US`] and counted (`alone`).
 
 use crate::frontend::Frontend;
 use crate::rt::{Edge, KeyState};
-use crate::wasd::{KEYS, Key, Plan};
+use crate::wasd::{KEYS, Key, Plan, Socd};
 
 /// A crossing and a report further apart than this are not the same edge.
 pub const PAIR_US: u32 = 4_000;
+/// Nor are a report and a crossing that comes more than this after it.
+///
+/// Nothing decides that far ahead (the meter's own filter shows it a crossing up to a few hundred microseconds late,
+/// but dates it right).
+pub const AHEAD_US: i32 = 1_000;
 /// The upper edges of the histogram's buckets but the last, microseconds.
 pub const HIST_US: [i32; 7] = [50, 100, 150, 200, 300, 400, 600];
 
@@ -73,6 +80,8 @@ struct Lane {
     n: u8,
     crossed: Option<(bool, u32)>,
     sent: Option<(bool, u32)>,
+    /// An edge that SOCD makes for another key's crossing: its report is still to come.
+    due: Option<(bool, u32)>,
 }
 
 /// Times are the caller's ticks (the cycle counter), `per_us` of them a microsecond, wrapping.
@@ -80,12 +89,18 @@ struct Lane {
 pub struct Meter {
     plan: Option<Plan>,
     lanes: [Lane; KEYS],
+    /// The keys that are down by the crossings, and what SOCD lets them type.
+    socd_state: Socd,
+    down: [bool; KEYS],
+    typed: [bool; KEYS],
     /// The four keys' bits in the last report the host took.
     bits: u8,
     pub press: Timed,
     pub release: Timed,
     /// Report edges and crossings that found no partner.
     pub alone: u16,
+    /// Edges that SOCD made or took away.
+    pub socd: u16,
     per_us: u32,
 }
 
@@ -107,11 +122,16 @@ impl Meter {
                 n: 0,
                 crossed: None,
                 sent: None,
+                due: None,
             }; KEYS],
+            socd_state: Socd::new(),
+            down: [false; KEYS],
+            typed: [false; KEYS],
             bits: 0,
             press: NONE,
             release: NONE,
             alone: 0,
+            socd: 0,
             per_us,
         }
     }
@@ -120,6 +140,9 @@ impl Meter {
     pub fn set(&mut self, plan: Plan) {
         self.plan = Some(plan);
         self.lanes = [Lane::default(); KEYS];
+        self.socd_state = Socd::new();
+        self.down = [false; KEYS];
+        self.typed = [false; KEYS];
         self.bits = 0;
     }
 
@@ -140,6 +163,7 @@ impl Meter {
         self.press = none.press;
         self.release = none.release;
         self.alone = 0;
+        self.socd = 0;
     }
 
     /// The usages of the four keys (0: on the pad, not timed).
@@ -167,12 +191,49 @@ impl Meter {
                 done[n] = Some(press);
             }
         }
-        for (n, d) in done.into_iter().enumerate() {
-            if let Some((press, t)) = d {
-                if self.lanes[n].crossed.replace((press, t)).is_some() {
+        // in the order they happened: that is what SOCD goes by
+        while let Some((n, press, t)) = done
+            .iter()
+            .enumerate()
+            .filter_map(|(n, d)| d.map(|(press, t)| (n, press, t)))
+            .min_by_key(|&(_, _, t)| t.wrapping_sub(at(0)) as i32)
+        {
+            done[n] = None;
+            self.crossed(n, press, t);
+        }
+    }
+
+    /// Key `n` crossed its point at `t`: what SOCD makes of it, for it and for the others.
+    fn crossed(&mut self, n: usize, press: bool, t: u32) {
+        let Some(plan) = self.plan.as_ref() else {
+            return;
+        };
+        self.down[n] = press;
+        let before = self.typed;
+        (_, self.typed) = self.socd_state.resolve(plan, self.down, [0; KEYS]);
+        for m in 0..KEYS {
+            if self.typed[m] == before[m] {
+                if m == n {
+                    // no report will come of it
+                    self.socd = self.socd.saturating_add(1);
+                }
+                continue;
+            }
+            let edge = (self.typed[m], t);
+            let lane = &mut self.lanes[m];
+            if m == n {
+                if lane.crossed.replace(edge).is_some() {
                     self.alone = self.alone.saturating_add(1);
                 }
                 self.pair(n, t);
+            } else {
+                self.socd = self.socd.saturating_add(1);
+                // its report may have been here first
+                if lane.sent.is_some_and(|(kind, _)| kind == edge.0) {
+                    lane.sent = None;
+                } else {
+                    lane.due = Some(edge);
+                }
             }
         }
     }
@@ -185,6 +246,14 @@ impl Meter {
         for n in 0..KEYS {
             let bit = 1 << n;
             if (bits ^ self.bits) & bit != 0 {
+                let kind = bits & bit != 0;
+                let limit = (PAIR_US * self.per_us) as i32;
+                if let Some((due, since)) = self.lanes[n].due.take()
+                    && due == kind
+                    && (t.wrapping_sub(since) as i32) < limit
+                {
+                    continue;
+                }
                 if self.lanes[n].sent.replace((bits & bit != 0, t)).is_some() {
                     self.alone = self.alone.saturating_add(1);
                 }
@@ -225,6 +294,10 @@ impl Meter {
         lane.crossed = None;
         lane.sent = None;
         let us = to.wrapping_sub(from) as i32 / self.per_us as i32;
+        if us < -AHEAD_US {
+            self.alone = self.alone.saturating_add(2);
+            return;
+        }
         if c {
             self.press.add(us);
         } else {

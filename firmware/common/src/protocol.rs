@@ -1573,6 +1573,7 @@ impl Response {
                 b[2] = DIAG_VERSION;
                 b[3] = 12;
                 put16(&mut b, 4, d.alone);
+                put16(&mut b, 6 + 2 * TIMED_LEN, d.socd);
                 for (at, t) in [(6, &d.press), (6 + TIMED_LEN, &d.release)] {
                     put16(&mut b, at, t.n);
                     put32(&mut b, at + 2, t.sum as u32);
@@ -1967,6 +1968,7 @@ impl Response {
                         };
                         Self::DiagMeter(DiagMeter {
                             alone: get16(b, 4),
+                            socd: get16(b, 6 + 2 * TIMED_LEN),
                             press: timed(6),
                             release: timed(6 + TIMED_LEN),
                         })

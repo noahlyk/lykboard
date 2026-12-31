@@ -519,6 +519,7 @@ pub fn meter() -> DiagMeter {
                 press: m.press,
                 release: m.release,
                 alone: m.alone,
+                socd: m.socd,
             })
     })
 }

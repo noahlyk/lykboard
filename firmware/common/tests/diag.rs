@@ -551,6 +551,7 @@ fn the_wasd_pages_round_trip() {
         press: timed(300, -4_000, -61),
         release: timed(299, 80_000, 12),
         alone: 5,
+        socd: 41,
     });
     for (page, p) in [(11, w), (12, m)] {
         let b = p.encode();

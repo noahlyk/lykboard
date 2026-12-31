@@ -1033,6 +1033,8 @@ pub struct DiagMeter {
     pub press: crate::wasd_meter::Timed,
     pub release: crate::wasd_meter::Timed,
     pub alone: u16,
+    /// Edges that SOCD made, not a finger: not timed.
+    pub socd: u16,
 }
 
 /// A cache's size in KB from its CCSIDR (ARMv7-M: line size, associativity and sets), rounded down; 0 for none.

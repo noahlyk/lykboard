@@ -673,7 +673,7 @@ fn may_type(a: Action, ours: &impl Fn(u8) -> bool) -> bool {
 }
 
 /// The places of a pair's keys among the four.
-fn pair_of(pair: &SocdPair) -> (usize, usize) {
+fn pair_of(pair: SocdPair) -> (usize, usize) {
     (
         usize::from(pair.key_a) % KEYS,
         usize::from(pair.key_b) % KEYS,
@@ -706,7 +706,7 @@ impl Socd {
         let through = |pairs: &[SocdPair], state: &mut [PairState], down: [bool; KEYS]| {
             let mut out = down;
             for (pair, s) in pairs.iter().zip(state) {
-                let (a, b) = pair_of(pair);
+                let (a, b) = pair_of(*pair);
                 (out[a], out[b]) = s.resolve(pair, down[a], down[b], depth[a], depth[b]);
             }
             out
@@ -941,7 +941,7 @@ impl Fast {
     pub fn tell(&mut self) -> Said {
         let mut said = self.said;
         for pair in self.plan.pairs().iter().chain(self.plan.keymap_pairs()) {
-            let (a, b) = pair_of(pair);
+            let (a, b) = pair_of(*pair);
             let new = |n: usize| self.said.down[n] && !self.told[n];
             if !(new(a) && new(b)) {
                 continue;
