@@ -255,7 +255,9 @@ Interaction examples (last input wins, A deeper than B throughout):
 
 **Profile switch and live edits**: at the next scan boundary each key whose parameters changed takes them. On a **slot
 switch** a key that is down (or in its rapid trigger zone) is held over: it keeps the thresholds it went down with until
-it is up and back above the new release point (`Engine::held_over`), so the switch never releases or presses it. On an
+it is up and back above the new release point (`Engine::held_over`), so the switch never releases it or presses it again.
+A key that is up takes the new slot's thresholds at once: one already past the new actuation point goes down with the
+switch (typing to gaming, a finger past 12 %). On an
 **edit** of the active slot a changed key is re-seeded from its current depth (a key still beyond the new release point
 stays down, a key not beyond the new actuation point is up; no release or press is emitted just for the edit, but a key
 that no longer qualifies releases), a held-over key excepted; pairs whose

@@ -1029,7 +1029,9 @@ presses, and once it is sure it **locks in**: the values are saved and the key s
   after a replug) is never thrown away by presses: `calib learn` says "calibration no longer fits" instead; calibrate
   or `calib wipe` that key. When 3 of your last 8 presses go more than an eighth past a locked key's range (it was
   locked shallow), the range grows, an eighth at most per press, and is saved again. The rest level follows
-  temperature drift but never more than an eighth of the travel from the calibrated one.
+  temperature drift but never more than an eighth of the travel from the calibrated one. A key you hold down, however
+  lightly, is not taken for drift; one that a magnet holds down lets go after a tap (with rapid trigger at once,
+  without 10 s later), or by itself after about 5 minutes.
 - **Noise sets the thresholds.** Each calibrated key's measured rest noise raises its top dead zone, rapid-trigger
   sensitivity, release hysteresis and actuation to what its noise needs (never lowers them, wired and wireless), so
   noise cannot actuate or chatter.
@@ -1202,9 +1204,11 @@ calib gametune save                 # keep it: stores the gaming profile (what t
   you only rest on it: `calib gametune off --keys <key>`.
 - **A key that types twice** after a fast release may be bouncing at the top (from about 0.8 mm, estimated; not measured on
   this board): the same `off --keys` for it.
-- **On, off and entering the profile** take effect on a key when it is up: a held key is neither let go nor pressed.
+- **On and off** take effect on a key when it is up: a held key is neither let go nor pressed. Entering the profile, the
+  tuned points wait the same way, but a key that is already past gaming's **own** press point (about 1.5 mm, estimated;
+  0.50 linear) while it is still up in typing is pressed by the switch, tuned or not: gaming presses earlier than typing.
 - **A magnet put down next to the board** can hold a tuned key down where the present thresholds would not notice. Tap the
-  key: it lets go at once (without a tap, after about 5 minutes).
+  key: it lets go at once (without a tap, after about 5 minutes; a key without rapid trigger 10 s after the tap).
 
 ## Rapid trigger: auto mode
 

@@ -274,6 +274,20 @@ fn a_finger_resting_on_entry_gets_the_plain_gaming_thresholds() {
     assert_eq!(e.running_config(K).unwrap().actuation, 120);
 }
 
+/// Gaming presses earlier than typing: a key that is up in typing but already past gaming's own press point goes down
+/// with the switch, tuned or not.
+#[test]
+fn entering_gaming_past_its_plain_press_point_presses_tuned_or_not() {
+    for tuned in [false, true] {
+        let mut e = gaming(20, 25);
+        mark(&mut e, tuned);
+        e.activate(TYPING_SLOT).unwrap();
+        assert!(!e.process(&at(200))[K]);
+        e.activate(GAMING_SLOT).unwrap();
+        assert!(e.process(&at(200))[K]);
+    }
+}
+
 /// The tuning taken off (by the mark, by the profile's defaults) with a tuned key held lightly: it stays down until
 /// the finger lifts, and nothing presses a key that is up.
 #[test]
