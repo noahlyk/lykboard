@@ -18,7 +18,8 @@ use steno_common::protocol::{
 use steno_common::rt::RtConfig;
 
 use crate::profiles::{
-    KeySel, Link, ack, json_str, key_label, mm_text, parse_key, read_extras, read_keys, rt_status,
+    KeySel, Link, ack, info, json_str, key_label, mm_text, parse_key, read_extras, read_keys,
+    rt_status, slot_name,
 };
 
 const SLOT: u8 = GAMING_SLOT as u8;
@@ -45,7 +46,7 @@ gametune: the gaming profile's keys on the least travel their own noise allows (
   gametune [show] [--keys wasd|all|R3C3,...]   dry run: present and proposed per key, mm; changes nothing
   gametune on [--keys wasd|all|R3C3,...]       use them now (RAM only; default wasd). The profile's numbers stay
   gametune off [--keys wasd|all|R3C3,...]      back to the profile's numbers (RAM only; default all)
-  gametune save                                store the gaming profile, marks included (as `profile save gaming`)";
+  gametune save                                store the gaming profile, marks included (the boot profile is not made gaming)";
 
 pub fn parse(words: &[&str], flags: &[(&str, &str)]) -> Result<TuneCmd, String> {
     let mut keys = None;
@@ -194,8 +195,9 @@ fn rows(link: &dyn Link, keys: &Keys) -> Result<Vec<Row>, String> {
 
 fn table(rows: &[Row]) -> String {
     let mut s = String::from(
-        "gaming profile, mm of the key's 3.50 mm, present -> proposed (the scale is linear in the sensor's reading, as everywhere)\n\
-         key            on   noise rest/held   actuation      est. real *    zone ends      RT press       RT release\n",
+        "gaming profile, present -> proposed, mm. Press point: where the finger really is, by an ESTIMATED field curve (not\n\
+         measured). The other columns: the linear scale of `profile get` (3.50 mm = the sensor's whole range)\n\
+         key            on   press point    linear         zone ends      RT press       RT release     noise rest/held\n",
     );
     let pair = |a: u16, b: u16| format!("{} -> {}", mm_text(a), mm_text(b));
     for r in rows {
@@ -208,25 +210,22 @@ fn table(rows: &[Row]) -> String {
         };
         let _ = writeln!(
             s,
-            "{:<14} {:<4} {:<17} {:<14} {:<14} {:<14} {:<14} {:<14} {}",
+            "{:<14} {:<4} {:<14} {:<14} {:<14} {:<14} {:<14} {:<15} {}",
             key_label(r.key),
             if r.marked { "yes" } else { "no" },
-            format!("{}/{}", noise(r.noise.0), noise(r.noise.1)),
-            pair(a, b),
             format!(
                 "{:.2} -> {:.2}",
                 f64::from(magnet_mm100(a)) / 100.0,
                 f64::from(magnet_mm100(b)) / 100.0
             ),
+            pair(a, b),
             pair(zone(p), zone(q)),
             step(p.rt_press_sensitivity, q.rt_press_sensitivity),
             step(p.rt_release_sensitivity, q.rt_release_sensitivity),
+            format!("{}/{}", noise(r.noise.0), noise(r.noise.1)),
             r.why
         );
     }
-    s.push_str(
-        "* where the finger is by a magnet's field curve (an estimate: the curve is not measured)\n",
-    );
     let lowered: Vec<&Row> = rows.iter().filter(|r| r.lowered()).collect();
     if !lowered.is_empty() {
         let mean = |f: &dyn Fn(&Row) -> f64| {
@@ -241,9 +240,9 @@ fn table(rows: &[Row]) -> String {
         for (name, v) in SPEEDS {
             let _ = writeln!(
                 s,
-                "  {name:<7} {v:>4} mm/s: {:.1} ms on the linear scale, {:.1} ms by the field curve",
-                l / v * 1000.0,
-                m / v * 1000.0
+                "  {name:<7} {v:>4} mm/s: {:.1} ms by the estimated field curve ({:.1} ms if it were linear)",
+                m / v * 1000.0,
+                l / v * 1000.0
             );
         }
     }
@@ -344,11 +343,14 @@ pub fn run(link: &dyn Link, cmd: &TuneCmd, json: bool) -> Result<String, String>
         }
         TuneCmd::Save => {
             ack(link, Request::SaveProfile { slot: SLOT })?;
+            let boot = info(link)?.boot;
             Ok(if json {
-                "{\"ok\":true,\"saved\":0}\n".to_owned()
+                format!("{{\"ok\":true,\"saved\":{SLOT},\"boot\":{boot}}}\n")
             } else {
-                "gaming profile saved, tuning marks included; the board boots into the slot that is active now\n"
-                    .to_owned()
+                format!(
+                    "gaming profile saved, tuning marks included; the board boots into slot {boot} ({})\n",
+                    slot_name(boot)
+                )
             })
         }
     }
@@ -494,7 +496,7 @@ mod tests {
         let f = Fake::new();
         let t = f.go("", false).unwrap();
         println!("{t}");
-        assert!(t.contains("0.50 -> 0.22"), "{t}");
+        assert!(t.contains("1.52 -> 0.86   0.50 -> 0.22"), "{t}");
         assert!(t.contains("held-down noise not measured"), "{t}");
         assert!(t.contains("no longer fits"), "{t}");
         assert!(t.contains("nothing was changed"), "{t}");
@@ -533,7 +535,9 @@ mod tests {
         assert_eq!(*f.writes.borrow(), 0);
 
         f.go("on --keys all", false).unwrap();
-        f.go("save", false).unwrap();
+        // gaming is active, which boots as typing: the answer says so
+        let t = f.go("save", false).unwrap();
+        assert!(t.contains("boots into slot 1 (typing)"), "{t}");
         assert_eq!(*f.writes.borrow(), 1);
         assert!(f.flash.borrow().slots[GAMING_SLOT].keys[wasd()[W]].tune);
     }

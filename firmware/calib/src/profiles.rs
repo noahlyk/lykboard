@@ -609,7 +609,7 @@ pub fn ack(link: &dyn Link, req: Request) -> Result<u16, String> {
     }
 }
 
-fn info(link: &dyn Link) -> Result<ProfileInfo, String> {
+pub fn info(link: &dyn Link) -> Result<ProfileInfo, String> {
     match link.call(Request::ProfileInfo)? {
         Response::ProfileInfo(i) => Ok(i),
         Response::Ack { status, .. } => Err(format!(

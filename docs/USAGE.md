@@ -1189,20 +1189,20 @@ calib gametune                      # dry run for W A S D: present -> proposed p
 calib gametune --keys all           # the same for every key (or --keys R3C3,T1)
 calib gametune on [--keys ...]      # use them now (RAM only; without --keys: W A S D)
 calib gametune off                  # back to the profile's own numbers (a replug does the same until you save)
-calib gametune save                 # keep it: stores the gaming profile, and like every save the active slot as boot slot
+calib gametune save                 # keep it: stores the gaming profile (what the board boots into is said; never gaming)
 ```
 
-- **What it does.** A press in gaming counts at 12 % (0.50 mm with the dead zone). `on` lets each key count as early as
-  its own measured noise allows, usually 0.22 mm. The profile's numbers are not changed.
+- **What it does.** A press in gaming counts about 1.5 mm down. `on` lets each key count as early as its own measured
+  noise allows, usually about 0.9 mm down. Both are **estimates** from a magnet's field curve that nobody has measured on
+  this board; on the linear scale the other commands use they are 0.50 and 0.22 mm. The profile's numbers are not changed.
 - **Only lower, only when sure.** A key that is still learning, has no rest noise measured or a high one, or does not run
   rapid trigger (Shift, Ctrl, layer keys) keeps the present values; the table says why. Rapid trigger steps change only
   on keys whose held-down noise is measured, and at the board's noise they stay as they are.
 - **The limit is your finger, not the noise.** A finger that rests heavily on a key can press it. If a key fires while
   you only rest on it: `calib gametune off --keys <key>`.
-- **Real millimetres.** The scale is linear in the sensor's reading; a magnet's field is not. By an estimated field curve
-  the present point is about 1.5 mm down and the tuned one about 0.9.
-- Flashing a firmware from before this with the mark saved resets every profile: `gametune off` and `gametune save`
-  first.
+- **On, off and entering the profile** take effect on a key when it is up: a held key is neither let go nor pressed.
+- **A magnet put down next to the board** can hold a tuned key down where the present thresholds would not notice. Tap the
+  key: it lets go at once (without a tap, after about 5 minutes).
 
 ## Rapid trigger: auto mode
 
