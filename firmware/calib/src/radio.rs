@@ -662,7 +662,11 @@ mod tests {
         );
         assert_eq!(k.0.get(), bench::FULL_PASSES | bench::WALK_FIRST);
         assert!(lead(&k, None).unwrap().contains("the default"));
-        assert!(lead(&k, Some(true)).unwrap().contains("read where it is"));
+        assert!(
+            lead(&k, Some(true))
+                .unwrap()
+                .contains("read where the key is")
+        );
         assert_eq!(
             k.0.get(),
             bench::FULL_PASSES | bench::WALK_FIRST | bench::LEAD
