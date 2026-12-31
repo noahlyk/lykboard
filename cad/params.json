@@ -16,17 +16,17 @@
   "size": [
    259.37,
    137.364,
-   12.7
+   10.35
   ],
-  "wall_top_z": 3.5,
+  "wall_top_z": 1.15,
   "floor_top_z": -7.2,
   "floor_bottom_z": -9.2
  },
  "plate": {
   "thickness": 1.2,
-  "underside_z": 3.6,
-  "top_z": 4.8,
-  "fixing": "22 M2 screws into the lower standoffs; nothing bonded, 0.10 air over the wall tops"
+  "underside_z": 1.3,
+  "top_z": 2.5,
+  "fixing": "22 M2 screws into the lower standoffs; nothing bonded, 0.15 air over the wall tops"
  },
  "pcb": {
   "thickness": 1.2,
@@ -39,11 +39,11 @@
  },
  "standoff": {
   "lower_height": 6.0,
-  "upper_height": 3.6,
+  "upper_height": 1.3,
   "across_flats": 3.0,
   "round": {},
   "upper_stack": {
-   "spacer_h": 3.6,
+   "spacer_h": 1.3,
    "spacer_od": 4.0,
    "washer_t": 0.0,
    "washer_od": 4.5,
@@ -52,11 +52,11 @@
   "thread": "M2",
   "upper_bore": 2.2,
   "count": 22,
-  "floor_to_plate_underside": 10.8,
-  "plate_gap_measured": 3.6,
-  "switch_seat_lift": 2.3,
-  "upper_spacer": "optional, printed (stl/spacer-3.60-plate.stl)",
-  "note": "upper height = PLATE_GAP measured on the build (the drawing gives 2.50 shoulder-to-case - 1.20 plate = 1.30); lower height = stock M2 F-F hex standoff"
+  "floor_to_plate_underside": 8.5,
+  "plate_gap": 1.3,
+  "switch_seat_lift": 0.0,
+  "upper_spacer": "printed ring, one per post (stl/spacer-1.30-plate.stl)",
+  "note": "upper height = PLATE_GAP = 2.50 shoulder-to-case [SPEC KS-33CF10B030NW-D272] - 1.20 plate; lower height = stock M2 F-F hex standoff"
  },
  "tallest_bottom_part": {
   "name": "SW700 power switch",
@@ -98,7 +98,7 @@
    "head": "M2 flat head dk 3.8 k 1.2, 90 deg countersink dia 3.9",
    "head_d": 3.5,
    "head_k": 1.1,
-   "length": 8,
+   "length": 5,
    "from": "plate top",
    "into": "lower standoff"
   },
@@ -113,9 +113,9 @@
   }
  },
  "thin": {
-  "overall_height": 25.35,
-  "overall_height_before": 24.35,
-  "plate_top_to_feet": 14.6,
+  "overall_height": 23.05,
+  "overall_height_before": 22.05,
+  "plate_top_to_feet": 12.3,
   "foot_h": 0.6,
   "foot_recess": 0.0,
   "usb_floor_pocket_z": null
@@ -247,16 +247,16 @@
  "z_levels": {
   "pcb_bot": -1.2,
   "pcb_top": 0.0,
-  "plate_bot": 3.6,
-  "plate_top": 4.8,
-  "sw_foot": 2.3,
+  "plate_bot": 1.3,
+  "plate_top": 2.5,
+  "sw_foot": 0.0,
   "post_end": -3.7,
-  "sw_top": 8.15,
-  "cap_bot": 11.75,
-  "cap_top": 15.55,
+  "sw_top": 5.85,
+  "cap_bot": 9.45,
+  "cap_top": 13.25,
   "floor_top": -7.2,
   "floor_bot": -9.2,
-  "wall_top": 3.5,
+  "wall_top": 1.15,
   "foot_bot": -9.8
  },
  "pcb_source": {
@@ -280,8 +280,8 @@
   "dongle_pcb_sha256": null,
   "step_sha256": {
    "pcb.step": "1d5475ef610dacb6ad6f6da09d82762952140599f9c7f50a23e42e71afe54dfc",
-   "plate.step": "8cafe69e4193f969e0a3f05a1654f1de71fd0893a25bb6bcc8b534e50b8beaa9",
-   "lykboard-assembly.step": "96f9616a306c940fab06c7e865519870e3ec14520ac012b68c5c5f82b62b2bc4"
+   "plate.step": "2a7a45395710e0e8dc4e998db71b859117ecd491c953f9d7983ea1b813d675fd",
+   "lykboard-assembly.step": "eb1fb5e968ff04e615a2d8f62e51fc4ec919d980bb82edf625c12a1c227e54cd"
   }
  },
  "travel": 3.5,

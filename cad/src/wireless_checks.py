@@ -31,7 +31,7 @@ def run(M, m, inst, rec, cad_dir, closed):
     height = L["wall_top"] - L["floor_bot"]
     want = 8.0 if M.DONGLE8 else 6.0
     rec("PASS" if M.STANDOFF_LOW_H == want and abs(height - (want + M.PCB_T + M.PLATE_GAP - (M.TAPE_T or M.PLATE_WALL_GAP) + M.CASE_FLOOR_T)) < 1e-6 else "FAIL", "wireless case height",
-        "%s: %g mm standoffs, case %.2f mm high = floor %.1f + standoff + PCB %.1f + plate gap %.2f - %.2f under the plate (was 10.35 with the drawing's 1.30 gap), cavity under the PCB %.2f mm" % (M.CASE_VARIANT, M.STANDOFF_LOW_H, height, M.CASE_FLOOR_T, M.PCB_T, M.PLATE_GAP, M.TAPE_T or M.PLATE_WALL_GAP, M.STANDOFF_LOW_H))
+        "%s: %g mm standoffs, case %.2f mm high = floor %.1f + standoff + PCB %.1f + plate gap %.2f - %.2f under the plate, cavity under the PCB %.2f mm" % (M.CASE_VARIANT, M.STANDOFF_LOW_H, height, M.CASE_FLOOR_T, M.PCB_T, M.PLATE_GAP, M.TAPE_T or M.PLATE_WALL_GAP, M.STANDOFF_LOW_H))
     button(M, m, by, rec)
     if M.DONGLE8:
         pocket(M, m, by, inst, rec, cad_dir)

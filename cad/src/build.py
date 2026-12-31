@@ -106,8 +106,8 @@ def params(m):
                      "upper_stack": {"spacer_h": M.SPACER_H, "spacer_od": M.SPACER_OD, "washer_t": M.WASHER_T, "washer_od": M.WASHER_OD, "washer": "ISO 7092 M2"},
                      "thread": "M2", "upper_bore": M.SPACER_BORE, "count": len(m.holes),
                      "floor_to_plate_underside": r(L["plate_bot"] - L["floor_top"]),
-                     "plate_gap_measured": M.PLATE_GAP, "switch_seat_lift": M.SW_SEAT_LIFT, "upper_spacer": "optional, printed (stl/spacer-%.2f-plate.stl)" % M.STANDOFF_HEIGHT,
-                     "note": "upper height = PLATE_GAP measured on the build (the drawing gives 2.50 shoulder-to-case - 1.20 plate = 1.30); lower height = stock M2 F-F hex standoff"},
+                     "plate_gap": M.PLATE_GAP, "switch_seat_lift": M.SW_SEAT_LIFT, "upper_spacer": "printed ring, one per post (stl/spacer-%.2f-plate.stl)" % M.STANDOFF_HEIGHT,
+                     "note": "upper height = PLATE_GAP = 2.50 shoulder-to-case [SPEC KS-33CF10B030NW-D272] - 1.20 plate; lower height = stock M2 F-F hex standoff"},
         "tallest_bottom_part": {"name": m.tallest[0], "height": m.tallest[1], "floor_to_pcb": m.floor_gap,
                                 "clearance": r(m.least_air()[0]),
                                 "clearance_note": "to the tallest part outside the USB-C pocket (%s); the USB-C stands in a floor pocket" % m.tallest_open[0]
@@ -228,12 +228,12 @@ def main():
             export_step(shp, step(name + ".step"))
             stepasm.fix_timestamp(step(name + ".step"))
             export_stl(shp, stl(name + ".stl"), tolerance=0.02, angular_tolerance=0.2)
-    # OPTIONAL one-piece printed upper spacer (owner 2026-12-29: none fitted; it only takes the top screw's clamp load): STANDOFF_HEIGHT thick, OD 4.0, bore 2.3, 22 + 8 spares on one plate
+    # one-piece printed upper spacer, one per post (it takes the top screw's clamp load): STANDOFF_HEIGHT thick, OD 4.0, bore 2.3, 22 + 8 spares on one plate
     plate = Compound(children=[Pos(6.0 * (i % 6), 6.0 * (i // 6), 0) * (Cylinder(M.SPACER_OD / 2, M.STANDOFF_HEIGHT, align=(Align.CENTER, Align.CENTER, Align.MIN))
-                                                                       - Cylinder(1.15, 3 * M.STANDOFF_HEIGHT)) for i in range(30)])
+                                                                       - Cylinder(M.SPACER_PRINT_BORE / 2, 3 * M.STANDOFF_HEIGHT)) for i in range(30)])
     for old in os.listdir(os.path.join(OUTPUT, "stl")):
         if old.startswith("spacer-") and old.endswith("-plate.stl"):
-            os.remove(os.path.join(OUTPUT, "stl", old))            # the height is in the name: no stale 1.30 ring beside the current one
+            os.remove(os.path.join(OUTPUT, "stl", old))            # the height is in the name: no stale ring beside the current one
     export_stl(plate, stl("spacer-%.2f-plate.stl" % M.STANDOFF_HEIGHT), tolerance=0.01, angular_tolerance=0.1)
     # printed stand-ins for the lower standoffs: 24 tubes OD 4.0 + 3 of OD 3.0 (H22), bore 2.4, one plate
     tubes = Compound(children=[Pos(7.5 * (i % 6), 7.5 * (i // 6), 0) * (Cylinder((4.0 if i < 24 else 3.0) / 2, M.STANDOFF_LOW_H, align=(Align.CENTER, Align.CENTER, Align.MIN))

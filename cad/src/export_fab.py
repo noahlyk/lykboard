@@ -410,6 +410,8 @@ Do not send the whole folder: each vendor gets only the files listed for that pa
 Generated: %s by `cad/src/export_fab.py` (`make fabpack`), repo commit %s.
 Sources: pcb/kicad/plate.kicad_pcb, pcb/kicad/steno.kicad_pcb, cad/step, cad/stl (state of the last `make cad`; routing is finished, but regenerate with `make cad && make fabpack` after any board change and before ordering).
 
+**This folder is a snapshot for vendors, git-ignored and not refreshed by `make cad`: check the date above.** To print at home use `fab/print-6mm/` (tracked, with its README).
+
 ## Quantity note (3D print, one order)
 
 Case halves: 1 x `case-left`, 1 x `case-right`. Button caps: 5 pcs of EACH socket variant (nominal, +0.1, +0.2: 15 caps; the cap is tiny, the extra pieces are cheap), same material and same finish as the case (PA12, dyed black, smooth). Printed tolerance is about +-0.2 mm, so the socket for the switch plunger may need the larger variant; the cap diameter stays 5.4 mm (`PWR_CAP_D` in `cad/src/model.py`).

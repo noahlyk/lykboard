@@ -44,15 +44,13 @@ SW_BOTTOM_W = 13.95               # [SPEC] lower body 14.00 +-0.05 (the low tole
 SW_BOTTOM_R = 0.6                 # UNVERIFIED corner radius (the plate cut-out has 0.5 mm corner reliefs)
 SW_SHOULDER_TO_CASE = 2.50        # [SPEC] shoulder to bottom of the lower case +-0.05 (the drawing's section shows that bottom ON the PCB: plate top 2.50 above the PCB top)
 SW_BELOW_PLATE_TOP = SW_SHOULDER_TO_CASE          # plate top face (= shoulder) down to the bottom of the lower case (housing geometry, not the seat)
-# THE ONE CONSTANT of the upper stack: PCB top face to plate underside AS BUILT.  Owner's build, 2026-12-29: plate top to PCB bottom = 6.0 (an M2x6 from
-# the plate top reached the PCB bottom and did not engage the lower standoff, an M2x8 did) = 1.2 plate + 3.6 + 1.2 PCB.  The Gateron drawing gives
-# 1.30 (= 2.50 - 1.20) and does NOT support 3.6: nothing on it is 3.6 or 4.8 (the 3.70 is the post below the case bottom, and by chance the
-# drawing's plate top to PCB BOTTOM, 2.50 + 1.20).  3.6 means the lower case stands SW_SEAT_LIFT = 2.30 above the PCB; the drawing's pegs are 3.00
-# long with a tip taper of about 0.8, so 2.30 is what a switch standing on its peg tapers in the line-to-line 1.70 holes would give (UNVERIFIED cause:
-# check.py WARN 'OPEN: switch seat').  Set PLATE_GAP = SW_SHOULDER_TO_CASE - PLATE_T (1.30) if the switches are ever seated as drawn: the spacer,
-# the wall height, the screws and every Z level follow.
-PLATE_GAP = 3.60
-SW_SEAT_LIFT = round(PLATE_GAP + PLATE_T - SW_SHOULDER_TO_CASE, 3)     # 2.30: bottom of the switch's lower case above the PCB top (0 = as drawn)
+# THE ONE CONSTANT of the upper stack: PCB top face to plate underside, 1.30 = 2.50 - 1.20 [SPEC].  The switches are clipped INTO the plate from above first:
+# the 14.60 rim rests on the plate top, the 14.00 body goes through the window, the clips hold a 1.2 plate, and the lower case ends 2.50 below the rim, on
+# the PCB.  Two pegs locate it, nothing is soldered.  History: 3.60 from 2026-12-29 to 12-31, measured on a build whose plate lay on top of the switch rims
+# (switches already in the PCB); found and confirmed by the owner on 2026-12-31, one switch tried in the plate clicks in.  If a build ever measures more
+# than 1.30 again, look at how it was put together first.  The spacer, the wall height and every Z level follow this number; the top screw is TOP_SCREW_L.
+PLATE_GAP = round(SW_SHOULDER_TO_CASE - PLATE_T, 3)                    # 1.30
+SW_SEAT_LIFT = round(PLATE_GAP + PLATE_T - SW_SHOULDER_TO_CASE, 3)     # bottom of the switch's lower case above the PCB top: 0 = on the board, as drawn
 SW_PEG_D = 1.70                   # [SPEC] two locating pegs, dia 1.70 +-0.05
 SW_PEG_X = 5.075                  # [SPEC] at x = +-5.075 from the switch centre, y = 0
 SW_PEG_LEN = 3.00                 # [SPEC] pegs below the case bottom
@@ -90,9 +88,9 @@ MIN_CAP_GAP = 0.99                # check: neighbouring caps at least this far a
 # -> PCB -> UPPER spacer (PCB top to plate underside) -> plate.  One M2 screw from the plate top goes through the
 # plate, the spacer and the PCB hole into the lower standoff; one M2 screw from under the case floor goes into the
 # same lower standoff from below.  The case floor therefore never touches the PCB: the posts carry everything.
-# STANDOFF_HEIGHT = distance from the PCB TOP face to the plate UNDERSIDE (the upper spacer) = PLATE_GAP, the measured one (see the switch block).
-# check.py fails if the levels disagree with it and WARNs while it differs from the drawing's 1.30.
-STANDOFF_HEIGHT = PLATE_GAP                        # 3.60 measured (drawing: 2.50 - 1.20 = 1.30)
+# STANDOFF_HEIGHT = distance from the PCB TOP face to the plate UNDERSIDE (the upper spacer) = PLATE_GAP (see the switch block): the switch's lower case
+# rests on the PCB while its rim sits on the plate.  check.py fails if the levels disagree and WARNs if PLATE_GAP is not the drawing's 1.30.
+STANDOFF_HEIGHT = PLATE_GAP                        # 1.30 = 2.50 (shoulder to case bottom) - 1.20 plate
 STANDOFF_LOW_H = 8.0 if DONGLE8 else 6.0   # lower standoff, M2 F-F hex length; floor top to PCB bottom (see BOTTOM_CLEARANCE_MIN).
                                   # slim 6.0: the switch posts end 3.5 above the floor, SW700 and J700 need the floor pockets below.
                                   # 8.0 = wireless rev C (docs/wireless.md): receiver pocket (5.6 slot), 4 mm cell, right-angle
@@ -111,13 +109,15 @@ STANDOFF_ROUND = {"H22": 3.0} if DONGLE8 else {}     # slim: no round one in the
                                   # the 3 mm one): the pad of U303 pin 3 (USB D+) is only 1.951 mm from the centre of H22, the 4.0 AF hex reaches 2.00 (it would sit on the pad)
 STANDOFF_PAD_MIN = 0.2            # check: a lower standoff stays this far from every copper pad on the PCB underside
 STANDOFF_L_TOL = 0.15             # check: the lower standoff may be this much longer / shorter than STANDOFF_LOW_H (DIN 6334 / catalog +-0.1..0.2)
-# Upper spacer: OPTIONAL (owner 2026-12-29: none fitted, the switches carry the plate).  One PRINTED ring per post, STANDOFF_HEIGHT tall, OD 4.0,
-# printed bore 2.3 (stl/spacer-3.60-plate.stl, 22 + 8 spares): it takes the clamp load of the top screw, so the plate is not pulled down between the
-# switches.  No washer (WASHER_T 0 = none; the older stack was a 1.0 spacer + a 0.3 ISO 7092 washer for the drawing's 1.30).
+# Upper spacer: one PRINTED ring per post (22, all alike, H22 included), STANDOFF_HEIGHT tall, OD 4.0, printed bore 2.3 (stl/spacer-1.30-plate.stl, 22 + 8
+# spares), laid on the board round each screw hole before the plate goes down.  It takes the clamp load of the top screw; without it the screw pulls the
+# plate down on the clips of the nearest switches (their rims lie ON the plate and cannot hold it up): snug only until the rings are printed.
+# No washer (WASHER_T 0 = none; the older stack was a 1.0 spacer + a 0.3 ISO 7092 washer).
 SPACER_H, SPACER_OD = STANDOFF_HEIGHT, 4.0
 WASHER_T, WASHER_OD = 0.0, 4.5
 WASHER_SWITCH_MIN = 0.1           # check: the washer (widest part of the upper stack) stays this far from a switch bottom housing in plan view
-SPACER_STACK_TOL = 0.08           # stack tolerance quoted in the docs: spacer 1.0 +-0.05, washer 0.3 +-0.03
+SPACER_PRINT_BORE = 2.3            # bore in the STL (printed holes come out small); the model uses SPACER_BORE
+SPACER_STACK_TOL = 0.05           # print the ring this close to STANDOFF_HEIGHT, and all alike
 STANDOFF_BORE = 1.6               # M2 thread minor diameter (the screw overlap here is the intended thread fit)
 SPACER_BORE = 2.2                 # plain spacer bore (screw passes freely, same as the PCB / plate holes)
 SCREW_D = 2.0                     # M2
@@ -125,8 +125,9 @@ SCREW_HEAD_D = 3.5                # ISO 7380 M2 low button head: dk 3.5
 SCREW_HEAD_K = 1.1                # ISO 7380 M2: k 1.1
 SCREW_TIP_GAP = 0.2               # minimum gap left between the two screw tips inside the lower standoff
 ENGAGE_MIN = 1.2                  # minimum thread engagement per screw (3 threads at 0.4 pitch); loads here are tiny
-TOP_SCREW_L = 8                   # M2x8: plate 1.2 + gap 3.6 + PCB 1.2 = 6.0, so 2.0 mm of thread in the lower standoff (owner's build: M2x6 reached the PCB
-                                  # bottom and did not engage, M2x8 holds).  None = longest stock length that leaves SCREW_TIP_GAP above the bottom screw
+TOP_SCREW_L = 6 if DONGLE8 else 5   # plate 1.2 + gap 1.3 + PCB 1.2 = 3.7.  M2x5: 1.34 (length with the head) to 2.24 (head 0.9 extra) of thread in the 6.0
+                                  # standoff; M2x8 meets the bottom screw there, M2x6 does when it is sunk flush (check.py "screw lengths").  8 mm variant:
+                                  # M2x6, 2.3 mm.  None = longest stock length that leaves SCREW_TIP_GAP above the bottom screw
 SCREW_HEAD_EXTRA = 0.0 if DONGLE8 else 0.9   # the owner's screws are sold by the length WITHOUT the head: an "M2x4" is about 4.9 overall.  The model and
                                   # the overlap check use the long reading (L + this); engagement is checked with the short one.  k max 1.2
 BOTTOM_SCREW_L = None if DONGLE8 else 4     # None = shortest stock length with ENGAGE_MIN thread past the floor
@@ -199,8 +200,8 @@ BATT_POCKET = 0.0 if DONGLE8 else 0.5   # the cell bay: floor 1.5 left; 0.55 ove
 POCKET_FLOOR_MIN = 1.0                 # check: floor left under every pocket
 TAPE_T = 0.0                      # double-sided film tape between wall top and plate underside.  0 = NO TAPE (owner 2026-12-29: the case is opened again and
                                   # again, screws only, nothing bonded).  0.15 brings the tape strip back
-PLATE_WALL_GAP = 0.10             # without tape the wall top stays this far under the plate: the 22 posts (and the switches) carry the plate, never a wall
-                                  # that printed 0.1 tall
+PLATE_WALL_GAP = 0.15             # without tape the wall top stays this far under the plate: the 22 posts (and the switches) carry the plate, never a wall
+                                  # that printed 0.1 tall.  0.15 = where the tape was: the walls end at the same height as in the 2026-12-28 print set (10.35)
 GUIDE_W = 0.2                     # glue guide line on the plate underside (silk): width and print thickness
 GUIDE_T = 0.03
 TAPE_INSET = 0.3                  # tape strip kept this far from both wall faces (no ooze at the flush edge)
@@ -575,8 +576,8 @@ class Model:
                    if self.pocket_z is None or n != self.tallest[0].split()[-1])
 
     def _tallest_bottom(self, skip_usb=False):
-        # AS DRAWN (switch seated on the PCB), whatever SW_SEAT_LIFT says: with the lift the post ends only 0.2 under the PCB and the pegs stay inside it,
-        # but every clearance under the board must still hold on the day the switches are seated
+        # AS DRAWN (switch seated on the PCB), whatever SW_SEAT_LIFT says (0 now; with a lift the posts and pegs end higher,
+        # but every clearance under the board has to hold for seated switches)
         peg_h = SW_PEG_LEN - PCB_T
         post_h = SW_POST_BELOW_SHOULDER - (SW_BELOW_PLATE_TOP + PCB_T)
         best = ("switch post", post_h)

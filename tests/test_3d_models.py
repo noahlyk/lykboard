@@ -48,8 +48,7 @@ class Models(unittest.TestCase):
         def has(name, v):
             return any(abs(z - v) < 0.02 for z in zs(name))
         # a STEP keeps the placement (where the part sits) apart from its geometry (how tall it is): the cap sits at cap_bot and is 3.8 tall,
-        # the stem sits at sw_top and is 6.1 tall.  The levels are the CAD's (cad/params.json): 11.75 and 8.15 with the plate 3.60 above the PCB
-        # as built (9.45 and 5.85 with the drawing's 1.30)
+        # the stem sits at sw_top and is 6.1 tall.  The levels are the CAD's (cad/params.json): 9.45 and 5.85 with the plate 1.30 above the PCB
         import json
         lv = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cad", "params.json")))["z_levels"]
         self.assertTrue(has("cap.step", lv["cap_bot"]) and has("cap.step", 3.8))

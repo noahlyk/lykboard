@@ -1,8 +1,8 @@
 """fab/print-6mm: the printable parts of the default (6 mm) case, turned into print orientation.  Run after `make cad`:
     ~/.cache/steno-cad-venv/bin/python cad/src/print_set.py
 Rewrites only what model.py drives here: the case (one piece and halves, floor down as modelled), the three button caps (key block down,
-face up) and the optional upper spacer plate.  The latch parts and the dongle shell in fab/print-6mm are copied by hand from cad/stl and
-cad/receiver/slim when they change (they did not on 2026-12-29).  Every STL is checked: closed mesh."""
+face up) and the upper spacer plate (30 rings, 22 needed).  The latch parts and the dongle shell in fab/print-6mm are copied by hand from cad/stl and
+cad/receiver/slim when they change (they have not since 2026-12-28).  Every STL is checked: closed mesh."""
 import os, shutil, sys
 
 from build123d import Axis, Location, export_stl, import_step
