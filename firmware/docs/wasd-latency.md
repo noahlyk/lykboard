@@ -13,7 +13,7 @@ own RAM switch, default off; a held key must never be dropped.
 | Piece | Where | Default | Switch (`lykboard-calib diag ...`) |
 |---|---|---|---|
 | A key edge's report goes first | `common/src/early.rs`, `edge_first` and `full_stages` in `app/src/main.rs`, mirrored in `hands/tests/rest.rs` `Side::pass` | on | `first on|off` (bench flag `WALK_FIRST` = off) |
-| A moving key's newest reading decides | `Frontend::set_lead`, `KeyFront::sample` in `common/src/frontend.rs`; `common/tests/lead.rs` | **off** (see 1) | `lead on|off` (bench flag `LEAD`) |
+| A moving key's newest reading decides | `Frontend::set_lead`, `KeyFront::sample` in `common/src/frontend.rs`; `common/tests/lead.rs` | **off** (never run on a board) | `lead on|off` (bench flag `LEAD`) |
 | The timer's scan follows the host's frames | `app/src/sof.rs` `follow`, `sampler::set_period`; `common/tests/sof.rs` | off | `sof on|off` (bench flag `SOF_FOLLOW`) |
 | Diag page 10 | `DiagFirst` in `common/src/diag.rs`, `app/src/diag.rs` `first`, `format_diag_first` in `calib/src/main.rs` | - | `diag` |
 | The model | `common/examples/latency_model.rs` | - | `cargo run --release -p steno-common --example latency_model` |
@@ -22,43 +22,37 @@ Bench flags are one byte (`radio-link/src/vendor.rs` `bench`): bits 0 to 6 are t
 one**. The fast path needs several switches: give it its own vendor byte (a second flags byte in the `Bench`
 request, or a new request) before adding any.
 
-## 1. First job: make the lead safe (must be done before it is on by default)
+## 1. The lead made safe (done)
 
-Found by review, not covered by the tests:
+**What was wrong** (review, 2026-12-30): a fast press that led put rapid trigger's deepest point at the reading's; the
+key then rebounded, the travel fell back onto the filtered value, a release step below that point, and the key was
+let go and pressed again. And the band (up to 60 LSB) could exceed gaming's release step (about 53).
 
-- **Rebound doubles a key.** A fast press leads, so rapid trigger's deepest point (`rt[i]` in
-  `common/src/engine.rs`, fed by `Frontend`'s travel) is the raw reading's. The key hits the bottom and rebounds 60
-  to 100 LSB over a few scans; the reading is back within the band of the filtered value, so the travel switches to
-  the filtered one, which is lower: the travel has dropped by a release step from the raw peak, and the key is let
-  go and pressed again. A small model (1,400 LSB span, band 24, rebound over 2 to 8 scans at 40 LSB a scan) doubled
-  45 to 100 % of presses with the lead and none with the filter. The rebound's shape is **assumed**: record it
-  first (`lykboard-bench`, the depth stream at 8 kHz on a hard press) and put the recorded shapes in the test.
-- **The band can exceed the release step**: `lead_cfg` is `max(noise, noise_bottom)` clamped to 6..60 LSB; gaming's
-  release step is about 53 LSB (4 % of 1,400). Clamp the band to a fraction of the key's smallest step in force,
-  or leave such a key unled.
+**What it is now** (`Frontend::set_lead`, `Engine::lead_begin` / `lead_end`):
 
-The plan:
+- a reading only ever makes the **press at the actuation point** sooner, by a key on its way down, from the second
+  reading in a row beyond the band;
+- rapid trigger's deepest point is the filtered value's; releases, and presses again inside the zone, are the
+  filter's alone;
+- the band is the key's noise, at most a third of its smallest step in force (18 LSB on a 1,500 LSB key in gaming); a
+  key too noisy for that never leads, nor does one without a calibration.
 
-1. **Lead on the press side only.** The reading replaces the filtered value only while the key moves down
-   (reading above the filtered value in press direction, two readings in a row as now).
-2. **Rapid trigger's extremes stay filtered.** Either the front end hands the engine two travels (decide on the
-   led one, track the deepest and the highest point on the filtered one), or simpler: the led travel is never
-   deeper than `filtered + step` where it would move an extreme. The first is cleaner: `Engine::process` takes
-   `depths` and an optional `decide` array; `rt.rs` uses `decide` for the threshold crossings and `depths` for the
-   extremes. Cost: 76 more `u16` in the DTCM (it is at 83.3 % of an 85 % limit: check
-   `tools/dtcm-budget.sh`) and a second scaler call for the keys that lead.
-3. **Releases on the filtered value** unless the upward motion is sustained (three readings beyond the band, or the
-   filtered value itself has moved by the band): a release is then at most one scan later than a led one, and a
-   rebound, which reverses within a few scans, never leads.
-4. Tests to add to `common/tests/lead.rs`: the rebound (assumed shapes over the whole grid of depth 40 to 120 LSB,
-   2 to 10 scans, and the recorded ones): **0 doubled presses** leading, as filtered; the existing five tests
-   unchanged (still key bit-identical, same edges, glitch margin equal to the filter's).
-5. **Share the gate.** The conditions for a report going first are written twice: `scan_pass` / `edge_first` in
-   `app/src/main.rs` and `Side::pass` in `hands/tests/rest.rs`. Move them into one function in `common/src/early.rs`
-   (a struct of the booleans in, `bool` out) that both call, so the test tests the firmware's own gate.
-6. **Count "replaced" at the pass's end.** `diag::first_wrong` compares the early report with the walk's
-   `Keyboard::reports`; dry mode, the typer and a knob step act after that. Compare against the final `r.keyboard`
-   in `scan_pass` instead (a few bytes of ITCM: 972 free, 512 must stay).
+**Simulated** (`common/tests/lead.rs`, assumed half-sine rebounds of 40 to 130 LSB over 2 to 16 scans, at the bottom,
+at the top and in mid travel, arriving at 15 to 200 LSB a scan, both noises unequal either way): leading makes no
+edge that the filter alone does not. The filter's own doubled keys on the larger rebounds are the release step's to
+fix, not the lead's.
+
+**What it costs**: leading releases too was tried with 3, 4 and 5 readings in a row and margins up to 18 LSB. Every variant
+that kept any of the gain doubled some keys the filter does not: a rebound a little over the release step turns round
+inside the filter's lag. Without it a release at 10 to 40 LSB a scan (0.2 to 0.85 m/s) is let go one scan (125 us)
+later than the old lead did; from 80 LSB a scan on there is no difference, the filter lets go on the same scan.
+
+The gate of a report that goes first is one function (`early::Gate::open`), called by the firmware and by
+`hands/tests/rest.rs`. "Replaced" (page 10) is counted against the report the pass ends with, after dry mode, the
+typer and the knobs.
+
+Not done: the rebound's real shape. Record it on the board (`lykboard-bench`, the depth stream at 8 kHz, hard
+presses) and put it into the test.
 
 ## 2. The arithmetic that shapes the fast path
 

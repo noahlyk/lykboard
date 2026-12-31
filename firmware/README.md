@@ -816,18 +816,19 @@ from round seven's readings and from the host's counts.
   with. Outside steno and the boot protocol 82 % (typing) and 78 % (gaming) of the key edges' reports go first, 55 %
   with a mod-tap keymap; the rest are keys landing within a pass or two of another, keys under Fn, and whatever
   has a mod-tap or tap dance on the clock.
-- **A key moving faster than its noise is read where it is** (`Frontend::set_lead`; **off by default** since the
-  review of the same day, `lykboard-calib diag lead on` turns it on in RAM: after a fast press that led, rapid
-  trigger's deepest point is the reading's own, and a key that stops and rebounds falls back onto the filtered
-  travel, possibly a release step below it: let go and pressed again. The rebound's shape is assumed, not measured;
-  the fix is planned in `firmware/docs/wasd-latency.md`, "First job"). The travel is the reading's own
-  when the reading is further from the filtered value than the key's whole noise band (`KeyCal::noise` or
-  `noise_bottom`, peak to peak, 6 to 60 LSB), the filtered one's otherwise. The filtered value holds half the
+- **A key moving faster than its noise is read where it is** (`Frontend::set_lead`; **off by default**, `lykboard-calib
+  diag lead on` turns it on in RAM). **Since the review of the same day only its press**: as first written a fast
+  press that led put rapid trigger's deepest point at the reading's own, and a key that stopped and rebounded could
+  be let go and pressed again. Releases, and every point rapid trigger measures from, are the filtered travel's now
+  (`firmware/docs/wasd-latency.md`, 1: what that costs a release, and the rebounds it was simulated on). The travel
+  is the reading's own when the reading is further from the filtered value than the key's noise band
+  (`KeyCal::noise` or `noise_bottom`, peak to peak, at most a third of the key's smallest step in force), the
+  filtered one's otherwise. The filtered value holds half the
   reading, so the two are half the reading's step apart: noise of the calibrated band puts them at most half a band
   apart, and a still key **is** the filtered key. `common/tests/lead.rs`: 400,000 scans of 76 keys at rest, at the
   bottom and at every depth in between, at 1 and 1.5 times the worst key's noise (24 LSB peak to peak, the owner's
   board): not one scan on which a travel or an output differs from the filtered board's, so nothing is added where
-  there is no chatter now. Presses and releases at 3 to 120 LSB a scan: the same edges, never later, 0.95 to 1.0
+  there is no chatter now. Presses and releases at 3 to 120 LSB a scan: the same edges, never later, the presses 0.85 to 1.0
   scan earlier once the key moves faster than its band a scan (the noisiest key: its travel in under 8 ms; the
   quietest, 9 LSB: under 20 ms), nothing below. A reading leads only when the one before it was beyond the band on
   the same side, so one reading that is off goes through the filter as ever: it takes the same glitch as before to

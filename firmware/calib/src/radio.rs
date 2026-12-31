@@ -455,7 +455,7 @@ pub fn lead(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
         k,
         radio_link::vendor::bench::LEAD,
         set,
-        "A key moving faster than its noise is read where it is, outside steno (until the next power-up, or `diag lead off`). Watch for doubled keys after hard presses.\n",
+        "The press of a key moving faster than its noise is read where the key is, outside steno; releases stay filtered (until the next power-up, or `diag lead off`).\n",
         "The filtered travel alone decides, a scan behind a moving key (the default).\n",
     )
 }

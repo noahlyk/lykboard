@@ -88,8 +88,7 @@ pub mod bench {
     pub const WALK_FIRST: u8 = 16;
     /// A key moving faster than its noise is read where it is, outside steno (`lykboard-calib diag lead on`).
     ///
-    /// `steno_common::frontend::Frontend::set_lead`. Off unless set: a key that rebounds after a fast press may be
-    /// let go and pressed again by rapid trigger (review of 2026-12-30).
+    /// `steno_common::frontend::Frontend::set_lead`: presses only. Off unless set: never run on a board.
     pub const LEAD: u8 = 32;
     /// The timer's scan follows the host's start of frame, so a key's report is in the endpoint just before the
     /// host asks (`lykboard-calib diag sof on`). Off unless set: never run on a board when written.

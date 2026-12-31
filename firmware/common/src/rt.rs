@@ -152,6 +152,25 @@ impl KeyState {
         !self.pressed && !self.in_zone
     }
 
+    /// Let go by rapid trigger and still inside its zone.
+    pub const fn lifted(&self) -> bool {
+        self.in_zone && !self.pressed
+    }
+
+    /// After a step on a reading that led (`frontend::Frontend::set_lead`): the deepest point of a key that is down
+    /// is the filtered depth's, `f` (scaled). `before`: the state before the step.
+    #[must_use]
+    pub const fn with_deepest(mut self, before: Self, f: u16) -> Self {
+        if self.pressed {
+            self.extreme = if before.pressed && before.extreme > f {
+                before.extreme
+            } else {
+                f
+            };
+        }
+        self
+    }
+
     /// Feeds one sample; returns the edge it caused, if any.
     pub const fn update(&mut self, cfg: &RtConfig, distance: u16) -> Option<Edge> {
         self.update_scaled(cfg, cfg.scale(distance))

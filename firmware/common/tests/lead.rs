@@ -4,7 +4,8 @@
 //! Two front ends get the same readings, one leading, one not, each with its own rapid-trigger engine in the gaming
 //! and the typing profile's default settings (gaming is the tighter one: rapid trigger steps of 4 % of the travel,
 //! 60 LSB on a 1,500 LSB key). The noise is Gaussian; the owner's board reads 9 to 24 LSB peak to peak at rest
-//! (`lykboard-calib status`, 2026-12-30), which is a sigma of 1.5 to 4.
+//! (`lykboard-calib status`, 2026-12-30), which is a sigma of 1.5 to 4. The rebounds' shapes are **assumed** (half
+//! sines over a grid of sizes and lengths): none has been recorded on the board yet.
 
 #![allow(clippy::pedantic, clippy::nursery)]
 
@@ -41,6 +42,7 @@ impl Rng {
 }
 
 struct Board {
+    lead: bool,
     front: Frontend,
     svc: ProfileService,
     depth: [u16; NUM_KEYS],
@@ -50,26 +52,26 @@ struct Board {
 
 impl Board {
     fn new(lead: bool, slot: u8) -> Self {
-        Self::with(lead, slot, NOISE_PP)
+        Self::with(lead, slot, NOISE_PP, NOISE_PP)
     }
 
-    /// Keys calibrated with a noise band of `noise` LSB peak to peak.
-    fn with(lead: bool, slot: u8, noise: u16) -> Self {
+    /// Keys calibrated with a noise band of `noise` LSB peak to peak at rest and `noise_bottom` held down.
+    fn with(lead: bool, slot: u8, noise: u16, noise_bottom: u16) -> Self {
         let page = CalPage {
             keys: [KeyCal {
                 rest: REST,
                 bottom: REST + SPAN,
                 noise,
-                noise_bottom: noise,
+                noise_bottom,
             }; NUM_KEYS],
             radio: false,
         };
         let cal = Calibration::from_page(&page);
-        let mut front = Frontend::new(&cal, Some(&[REST; NUM_KEYS]));
-        front.set_lead(lead);
+        let front = Frontend::new(&cal, Some(&[REST; NUM_KEYS]));
         let mut svc = ProfileService::from_pages(&[0xFF; 64], &[0xFF; 64]);
         let _ = svc.handle(&Request::ActivateProfile { slot, focus: true });
         Self {
+            lead,
             front,
             svc,
             depth: [0; NUM_KEYS],
@@ -79,8 +81,16 @@ impl Board {
     }
 
     fn scan(&mut self, raw: &[u16; NUM_KEYS]) {
+        // as `scan_pass` has it (`led_rapid_trigger`)
         self.front.process(raw, &mut self.depth);
-        let out = *self.svc.engine.process(&self.depth);
+        let engine = &mut self.svc.engine;
+        let leads = self.front.leads();
+        assert!(self.lead || leads.is_empty());
+        let before = engine.lead_begin(leads, &mut self.depth);
+        let out = *engine.process(&self.depth);
+        engine.lead_end(leads, &before);
+        self.front
+            .set_lead(self.lead, engine.steps_stamp(), |i| engine.least_step(i));
         for k in 0..NUM_KEYS {
             self.edges[k] += u32::from(out[k] != self.out[k]);
         }
@@ -165,11 +175,12 @@ fn the_same_edges_and_earlier() {
         let mut rng = Rng(5 + u64::from(slot));
         for speed in [3u32, 6, 10, 15, 25, 40, 80, 120] {
             let (mut lead, mut filt) = (
-                Board::with(true, slot, band),
-                Board::with(false, slot, band),
+                Board::with(true, slot, band, band),
+                Board::with(false, slot, band, band),
             );
             let mut raw = [REST; NUM_KEYS];
-            let (mut gain, mut n, mut later) = (0i64, 0i64, 0u32);
+            // press and release
+            let (mut gain, mut n, mut later) = ([0i64; 2], 0i64, 0u32);
             let key = 10;
             for press in 0..400 {
                 // down, hold, up, rest: the ramp starts anywhere within a scan
@@ -198,28 +209,30 @@ fn the_same_edges_and_earlier() {
                     (2 * (press + 1), 2 * (press + 1)),
                     "slot {slot} speed {speed} press {press}: one press and one release each"
                 );
-                for i in [0, 2] {
-                    let (l, f) = (at[i].unwrap(), at[i + 1].unwrap());
-                    gain += i64::from(f) - i64::from(l);
+                for i in [0, 1] {
+                    let (l, f) = (at[2 * i].unwrap(), at[2 * i + 1].unwrap());
+                    gain[i] += i64::from(f) - i64::from(l);
                     later += u32::from(l > f);
-                    n += 1;
                 }
+                n += 1;
             }
-            let mean = gain as f64 / n as f64;
+            let [press, release] = gain.map(|g| g as f64 / n as f64);
             eprintln!(
-                "slot {slot} band {band} speed {speed} LSB/scan: the edge {mean:.2} scans earlier on average, later {later} of {n} times"
+                "slot {slot} band {band} speed {speed} LSB/scan: the press {press:.2} and the release {release:.2} scans earlier on average, later {later} of {} times",
+                2 * n
             );
-            assert!(mean >= 0.0, "slot {slot} speed {speed}: {mean}");
+            // a release is the filter's own, scan for scan
+            assert!(press >= 0.0 && release == 0.0, "slot {slot} speed {speed}");
             // (a reading leads from the second one beyond the band: a key that crosses its point within its first
             // two such readings, a travel in under 3 ms, gains less)
             if speed >= u32::from(band) * 5 / 3 {
                 let least = if speed <= 40 { 0.6 } else { 0.3 };
                 assert!(
-                    mean >= least,
-                    "slot {slot} speed {speed}: only {mean:.2} scans earlier"
+                    press >= least,
+                    "slot {slot} speed {speed}: the press only {press:.2} scans earlier"
                 );
-                assert_eq!(later, 0, "slot {slot} speed {speed}");
             }
+            assert_eq!(later, 0, "slot {slot} speed {speed}");
         }
     }
 }
@@ -296,4 +309,114 @@ fn the_filter_and_the_rest_levels_are_untouched() {
         assert_eq!(lead.front.keys_in_press(), filt.front.keys_in_press());
     }
     assert!(differed > 1000, "the travels did differ: {differed} scans");
+}
+
+/// One key's readings scan by scan: from `from` to `to` at `speed` LSB a scan, then rebounds of `size` LSB back
+/// towards `from` over `len` scans (half a sine), each `decay` of the one before, behind the key's RC filter.
+fn hit(from: f64, to: f64, speed: f64, size: f64, len: u32, decay: f64, phase: f64) -> Vec<f64> {
+    let dir = (to - from).signum();
+    let travel = ((to - from).abs() / speed).ceil() as u32 + 1;
+    let mut at = Vec::new();
+    for t in 0..travel {
+        at.push(from + dir * (speed * (f64::from(t) + phase)).min((to - from).abs()));
+    }
+    let mut size = size;
+    while size >= 4.0 {
+        for t in 0..len {
+            let s = (core::f64::consts::PI * (f64::from(t) + phase) / f64::from(len)).sin();
+            at.push(to - dir * size * s);
+        }
+        size *= decay;
+        if decay == 0.0 {
+            break;
+        }
+    }
+    at.extend([to; 40]);
+    // 2.2 k x 22 nF, 48.4 us, a scan 125 us
+    let keep = (-125.0f64 / 48.4).exp();
+    let mut y = from;
+    for x in &mut at {
+        y = *x + (y - *x) * keep;
+        *x = y;
+    }
+    at
+}
+
+/// A key that hits its end and rebounds, at the bottom, at the top and stopping anywhere in between, for rebounds of
+/// 40 to 120 LSB over 2 to 16 scans, arriving at 15 to 200 LSB a scan, with the two noises unequal either way round:
+/// leading never makes an edge that the filter alone does not. (The filter's own doubled keys, for rebounds larger
+/// than the profile's step, are printed: they are the profile's to fix, not the lead's.)
+#[test]
+fn a_rebound_makes_no_edge_the_filter_does_not() {
+    let key = 10;
+    let span = f64::from(SPAN);
+    for (slot, noise, bottom) in [(0u8, 9u16, 24u16), (0, 24, 9), (0, 14, 60), (1, 9, 24)] {
+        let sigma = f64::from(noise.min(bottom)) / 6.0;
+        let mut rng = Rng(77 + u64::from(noise));
+        let (mut traces, mut filter_doubled, mut lead_only, mut led) = (0u32, 0u32, 0u32, 0u32);
+        for (from, to) in [
+            // the bottom, stops in mid travel, then the top and stops on the way up
+            (0.0, span),
+            (0.0, 0.97 * span),
+            (0.0, 0.7 * span),
+            (0.0, 0.45 * span),
+            (0.0, 0.25 * span),
+            (span, 0.0),
+            (0.7 * span, 0.0),
+            (span, 0.3 * span),
+            (span, 0.15 * span),
+        ] {
+            for speed in [15.0, 25.0, 40.0, 60.0, 90.0, 130.0, 200.0] {
+                for base in [40.0, 50.0, 60.0, 70.0, 80.0, 95.0, 108.0, 120.0] {
+                    for len in [2u32, 3, 4, 6, 8, 12, 16] {
+                        for decay in [0.0, 0.5] {
+                            // (sizes in between too: what matters is a rebound a little past the step)
+                            let size = base + f64::from(rng.next() % 100) / 10.0;
+                            let mut boards = [
+                                Board::with(true, slot, noise, bottom),
+                                Board::with(false, slot, noise, bottom),
+                            ];
+                            // the key arrives where it starts from, slowly, on both
+                            let mut raw = [REST; NUM_KEYS];
+                            for t in 0..120 {
+                                raw[key] = REST + (from * f64::from((t + 1).min(80)) / 80.0) as u16;
+                                for b in &mut boards {
+                                    b.scan(&raw);
+                                }
+                            }
+                            for b in &mut boards {
+                                b.edges = [0; NUM_KEYS];
+                            }
+                            let phase = f64::from(rng.next() % 1000) / 1000.0;
+                            for x in hit(from, to, speed, size, len, decay, phase) {
+                                let r = f64::from(REST) + x + sigma * rng.gauss();
+                                raw[key] = r.round().max(0.0) as u16;
+                                for b in &mut boards {
+                                    b.scan(&raw);
+                                }
+                                led += u32::from(!boards[0].front.leads().is_empty());
+                            }
+                            let [l, f] = [boards[0].edges[key], boards[1].edges[key]];
+                            traces += 1;
+                            filter_doubled += u32::from(f > 1);
+                            if l > f {
+                                lead_only += 1;
+                                if lead_only <= 5 {
+                                    eprintln!(
+                                        "slot {slot} noise {noise}/{bottom}: {from} to {to} at {speed}, rebound {size} over {len}, decay {decay}: {l} edges leading, {f} filtered"
+                                    );
+                                }
+                            }
+                            assert_eq!(boards[0].out[key], boards[1].out[key], "where it ends");
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "slot {slot} noise {noise}/{bottom}: {traces} hits, more than one edge by the filter {filter_doubled}, by leading alone {lead_only}; readings that led {led}"
+        );
+        assert_eq!(lead_only, 0, "slot {slot} noise {noise}/{bottom}");
+        assert!(led > 0 || bottom == 60, "nothing led");
+    }
 }

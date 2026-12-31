@@ -39,6 +39,7 @@ use crate::extras::{
     A, BindState, D, DepthBind, Extras, MAX_BINDS, S, W, WasdKeys, WasdMap, WasdMode, WasdState,
     WasdTarget,
 };
+use crate::frontend::{LEAD_SLOTS, Led};
 use crate::gamepad::{GamepadReport, stick_from_axes, trigger};
 use crate::hid::NkroReport;
 use crate::keytable::NUM_KEYS;
@@ -48,6 +49,7 @@ use crate::profile::{
     TYPING_SLOT, field,
 };
 use crate::rt::{KeyState, RtConfig, Scaler};
+use crate::settings::TRAVEL_FULL;
 use crate::socd::{MAX_SOCD_PAIRS, PairState, SocdPair};
 use crate::stick::{AxisRule, AxisState, StickSocd};
 use crate::strokecfg::DepthStrokeCfg;
@@ -149,6 +151,8 @@ pub struct Engine {
     /// Every key's hysteresis and sensitivities in force are non-zero (a validated profile's are): what makes a
     /// repeated rapid trigger step a no-op. Without it no key is ever skipped.
     steady: bool,
+    /// Counts the changes of the running configuration (`steps_stamp`).
+    stamp: u8,
     /// What the last `process` did (`moved`, `scaled_moved`).
     moved: bool,
     scaled_moved: bool,
@@ -199,11 +203,59 @@ impl Engine {
             last_depths: [0; NUM_KEYS],
             memo: false,
             steady: false,
+            stamp: 0,
             moved: true,
             scaled_moved: true,
         };
         e.compile(None);
         e
+    }
+
+    /// Changes whenever a key's thresholds in force may have (wrapping).
+    pub const fn steps_stamp(&self) -> u8 {
+        self.stamp
+    }
+
+    /// Key `i`'s smallest step in force, thousandths of the whole travel: its release hysteresis, and with rapid
+    /// trigger its press and release steps.
+    pub fn least_step(&self, i: usize) -> u16 {
+        let c = &self.cfg[i];
+        let mut step = c.release_hysteresis;
+        if c.rapid_trigger {
+            step = step
+                .min(c.rt_press_sensitivity)
+                .min(c.rt_release_sensitivity);
+        }
+        let usable = u32::from(TRAVEL_FULL - c.top_deadzone - c.bottom_deadzone);
+        (u32::from(step) * usable / u32::from(TRAVEL_FULL)) as u16
+    }
+
+    /// Before the `process` of a scan on which readings led (`Frontend::leads`): the states of those keys. A key let
+    /// go inside its rapid trigger zone gets its filtered depth back in `depths`.
+    pub fn lead_begin(
+        &self,
+        leads: &[Led],
+        depths: &mut [u16; NUM_KEYS],
+    ) -> [KeyState; LEAD_SLOTS] {
+        let mut s = [KeyState::new(); LEAD_SLOTS];
+        for (s, l) in s.iter_mut().zip(leads) {
+            let i = usize::from(l.key);
+            *s = self.rt[i];
+            if s.lifted() {
+                depths[i] = l.filtered;
+            }
+        }
+        s
+    }
+
+    /// After it: rapid trigger's deepest points of those keys are their filtered depths', not the readings'.
+    pub fn lead_end(&mut self, leads: &[Led], before: &[KeyState; LEAD_SLOTS]) {
+        for (s, l) in before.iter().zip(leads) {
+            let i = usize::from(l.key);
+            self.rt[i] = self.rt[i].with_deepest(*s, self.scaler[i].apply(l.filtered));
+            // (the next scan may bring the very depth the reading gave: it is news to that state)
+            self.memo = false;
+        }
     }
 
     /// The slot that is active, or will be at the start of the next scan.
@@ -625,6 +677,7 @@ impl Engine {
         }
         self.allow_dirty = left;
         self.memo &= !changed;
+        self.stamp = self.stamp.wrapping_add(u8::from(changed));
         changed
     }
 
@@ -692,6 +745,7 @@ impl Engine {
         }
         self.any_held_over = left;
         self.memo &= !changed;
+        self.stamp = self.stamp.wrapping_add(u8::from(changed));
         changed
     }
 
@@ -707,6 +761,7 @@ impl Engine {
     /// that differ from the old configuration (every one if `all`) get their state re-seeded from `depths`.
     fn compile(&mut self, reseed: Option<(&[u16; NUM_KEYS], bool)>) {
         self.memo = false;
+        self.stamp = self.stamp.wrapping_add(1);
         self.allow_dirty = false;
         let switched = reseed.is_some_and(|(_, all)| all);
         self.any_held_over = false;
