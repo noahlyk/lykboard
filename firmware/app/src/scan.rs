@@ -323,6 +323,11 @@ impl steno_common::wasd::Hw for VisitHw {
                 if spins > VISIT_WAIT
                     || cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t) > VISIT_WAIT
                 {
+                    // (the core itself may have stood still since the flag was read, a flash erase: ask once more, the
+                    // path is off until the next power-up otherwise)
+                    if adc(n).sr().read().jeoc() {
+                        break;
+                    }
                     self.hung = Some(n as u8);
                     return Err(n);
                 }
