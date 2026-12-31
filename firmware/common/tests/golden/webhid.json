@@ -4191,7 +4191,7 @@
         "request": 64
       },
       {
-        "bytes": "420002480478005000280028001e001e000390015e013c003c0028002800034d015e0115003c00280028000390015e013c003c00280028000300000000000000",
+        "bytes": "420002480478005000280028001e001e000390015e013c003c0028002800034d015e0115003c00280028000390015e013c003c00280028000700000000000000",
         "expect": {
           "count": 4,
           "first": 72,
@@ -4204,7 +4204,8 @@
               "rt_auto": true,
               "rt_press": 40,
               "rt_release": 40,
-              "top_deadzone": 30
+              "top_deadzone": 30,
+              "tune": false
             },
             {
               "actuation": 400,
@@ -4214,7 +4215,8 @@
               "rt_auto": true,
               "rt_press": 60,
               "rt_release": 60,
-              "top_deadzone": 40
+              "top_deadzone": 40,
+              "tune": false
             },
             {
               "actuation": 333,
@@ -4224,7 +4226,8 @@
               "rt_auto": true,
               "rt_press": 21,
               "rt_release": 60,
-              "top_deadzone": 40
+              "top_deadzone": 40,
+              "tune": false
             },
             {
               "actuation": 400,
@@ -4234,7 +4237,8 @@
               "rt_auto": true,
               "rt_press": 60,
               "rt_release": 60,
-              "top_deadzone": 40
+              "top_deadzone": 40,
+              "tune": true
             }
           ],
           "slot": 2,
@@ -4695,7 +4699,7 @@
         "request": 106
       },
       {
-        "bytes": "420002480478005000280028001e001e000790015e013c003c0028002800034d015e0115003c00280028000390015e013c003c00280028000300000000000000",
+        "bytes": "420002480478005000280028001e001e000b90015e013c003c0028002800034d015e0115003c00280028000390015e013c003c00280028000700000000000000",
         "expect": null,
         "name": "profile_keys_reserved_bit",
         "request": 66

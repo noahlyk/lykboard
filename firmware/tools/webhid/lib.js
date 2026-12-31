@@ -146,9 +146,10 @@ function makeLib(K) {
         const keys = [];
         for (let n = 0; n < K.keys_per_profile_read; n++) {
           const o = 5 + n * K.key_params_len;
-          if (b[o + 12] & ~3) return null; // reserved flag bits
+          if (b[o + 12] & ~7) return null; // reserved flag bits
           keys.push({
             actuation: u16(b, o), release_point: u16(b, o + 2), rapid_trigger: (b[o + 12] & 3) !== 0, rt_auto: (b[o + 12] & 2) !== 0,
+            tune: (b[o + 12] & 4) !== 0, // tuned to its noise (gametune): it may run lower than these numbers
             rt_press: u16(b, o + 4), rt_release: u16(b, o + 6),
             top_deadzone: u16(b, o + 8), bottom_deadzone: u16(b, o + 10),
           });

@@ -494,7 +494,7 @@ function renderProfile() {
   t.innerHTML = '<tr><th>key</th><th>actuation</th><th>release</th><th>rapid trigger</th><th>RT press</th><th>RT release</th><th>top dead</th><th>bottom dead</th></tr>';
   p.keys.forEach((k, i) => {
     const tr = document.createElement('tr');
-    const cells = [keyName(i), pct(k.actuation), pct(k.release_point), k.rapid_trigger ? 'on' : 'off', pct(k.rt_press), pct(k.rt_release), pct(k.top_deadzone), pct(k.bottom_deadzone)];
+    const cells = [keyName(i), pct(k.actuation) + (k.tune ? ' (gametune on)' : ''), pct(k.release_point), k.rapid_trigger ? 'on' : 'off', pct(k.rt_press), pct(k.rt_release), pct(k.top_deadzone), pct(k.bottom_deadzone)];
     tr.innerHTML = cells.map(() => '<td></td>').join('');
     cells.forEach((v, n) => { tr.children[n].textContent = v; });
     t.appendChild(tr);

@@ -184,11 +184,8 @@ fn malformed_requests_get_a_status_never_a_panic() {
     assert_eq!(with(&|b| b[1] = NUM_SLOTS as u8), Err(Status::BadSlot));
     assert_eq!(with(&|b| b[1] = 255), Err(Status::BadSlot));
     assert_eq!(with(&|b| b[2] = 0), Err(Status::BadArgument), "empty mask");
-    assert_eq!(
-        with(&|b| b[2] = 0x80),
-        Err(Status::BadArgument),
-        "unknown field"
-    );
+    // bit 7 alone is the tuned mark (`gametune`): every bit of the mask is a field now
+    assert!(with(&|b| b[2] = field::TUNE).is_ok());
     assert_eq!(
         with(&|b| b[15] = 0x80),
         Err(Status::BadArgument),

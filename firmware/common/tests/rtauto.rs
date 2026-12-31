@@ -272,7 +272,13 @@ fn old_true_false_encodings_read_as_on_and_off() {
     let k = KeyParams::decode(&b).unwrap();
     assert_eq!(k.mode(), RtMode::Auto);
     assert!(k.rapid_trigger);
-    b[12] = 0x04;
+    b[12] = 0x07; // bit 2: tuned to its noise (`gametune`), whatever the mode
+    let k = KeyParams::decode(&b).unwrap();
+    assert_eq!(
+        (k.mode(), k.tune, k.encode()[12]),
+        (RtMode::Auto, true, 0x07)
+    );
+    b[12] = 0x08;
     assert!(KeyParams::decode(&b).is_none());
     // round trip of every mode
     for m in [RtMode::Off, RtMode::On, RtMode::Auto] {
