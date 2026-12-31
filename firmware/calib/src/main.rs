@@ -54,6 +54,7 @@ mod gametune;
 mod kc;
 mod keymaps;
 mod knobs;
+mod latency;
 mod leds;
 mod practice;
 mod profiles;
@@ -129,6 +130,9 @@ commands:
   radio ...    wireless board and dongle: status, pair, mode, hosts, host, pair-slot, forget-slot, forget, battery-leds (below)
   stream       print the live depth stream (analog data for a host program)
                [--every N] [--seconds S] [--csv] [--deadband N --heartbeat MS: activity filter]
+  latency wasd [SECONDS]   how long W A S D take from their actuation point to the host, measured by the board with
+              each of the scan's switches off and on while you tap them; `latency wasd set fast [rc] [quick]
+              [predict]` turns the WASD fast path on for playing (RAM only), `latency wasd off` off
   typetest ... characters lost between the typer and the screen: THE BOARD TYPES a test text, every layer counted;
                `typetest watch` only counts what the board types on its own (below)
 
@@ -205,6 +209,8 @@ enum Command {
     Config(config::Cmd),
     Radio(radio::Cmd),
     TypeTest(typetest::Cmd),
+    /// The movement keys' latency, switch by switch, and the switches.
+    Latency(latency::Cmd),
     Stream {
         every: u16,
         millis: u32,
@@ -289,6 +295,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     }
     if args.first().map(String::as_str) == Some("usb") {
         return Err(USB_HUBMODE_GONE.into());
+    }
+    if args.first().map(String::as_str) == Some("latency") {
+        return latency::parse(&args[1..]).map(Command::Latency);
     }
     if args.first().map(String::as_str) == Some("typetest") {
         return typetest::parse(&args[1..]).map(Command::TypeTest);
@@ -2266,8 +2275,9 @@ fn calibrate(b: &Board) -> Result<(), String> {
 fn run(cmd_: Command) -> Result<(), String> {
     if cmd_ == Command::Help {
         println!(
-            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
+            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
             typetest::USAGE,
+            latency::USAGE,
             radio::USAGE,
             profiles::USAGE,
             stroke::USAGE,
@@ -2327,6 +2337,7 @@ fn run(cmd_: Command) -> Result<(), String> {
     }
     let b = Board::open()?;
     match cmd_ {
+        Command::Latency(cmd) => print!("{}", latency::run(&b, cmd)?),
         Command::TypeTest(cmd) => print!("{}", typetest::run(&b, &cmd)?),
         Command::Practice {
             dict,
@@ -2403,6 +2414,9 @@ fn run(cmd_: Command) -> Result<(), String> {
                 }
                 if let Some(f) = b.diag_first() {
                     print!("{}", format_diag_first(&f));
+                }
+                if let Ok(Response::DiagWasd(w)) = b.call(Request::Diag { page: 11 }) {
+                    print!("{}", latency::format_diag(&w));
                 }
                 if let Some(p) = pass {
                     print!("{}", format_diag_pass(&p));
