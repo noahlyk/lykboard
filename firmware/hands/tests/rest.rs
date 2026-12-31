@@ -173,10 +173,10 @@ impl Side {
         let slot = self.svc.target_slot();
         let boot = self.boot;
         // (`led_rapid_trigger`)
-        let leads = self.front.leads();
-        let before = self.svc.engine.lead_begin(leads, &mut self.distance);
-        self.svc.engine.process(&self.distance);
-        self.svc.engine.lead_end(leads, &before);
+        let mut fed = self.distance;
+        self.svc.engine.lead_begin(self.front.leads(), &mut fed);
+        self.svc.engine.process(&fed);
+        self.svc.engine.lead_end();
         // steno::before_scan
         self.keys.set_quiet(dry);
         self.keys.set_output_busy(self.output_busy);

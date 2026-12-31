@@ -34,6 +34,11 @@ let go and pressed again. And the band (up to 60 LSB) could exceed gaming's rele
   reading in a row beyond the band;
 - rapid trigger's deepest point is the filtered value's; releases, and presses again inside the zone, are the
   filter's alone;
+- it presses only a key that has been all the way up since it was last down, and that key is **on trial** until the
+  filtered travel is at the actuation point too: it stays down through a rebound, and the trial ends at the latest
+  after 48 scans (6 ms) or when the key is all the way up, so it cannot stick (`Engine::lead_begin`);
+- every depth but the one that presses is the filtered one: depth binds, SOCD by depth and the analog stick read what
+  they read without the lead;
 - the band is the key's noise, at most a third of its smallest step in force (18 LSB on a 1,500 LSB key in gaming); a
   key too noisy for that never leads, nor does one without a calibration.
 
@@ -41,6 +46,9 @@ let go and pressed again. And the band (up to 60 LSB) could exceed gaming's rele
 at the top and in mid travel, arriving at 15 to 200 LSB a scan, both noises unequal either way): leading makes no
 edge that the filter alone does not. The filter's own doubled keys on the larger rebounds are the release step's to
 fix, not the lead's.
+
+Stops and turn-rounds from 8 % of the travel above each profile's own actuation point to 5 % below it, with the same
+rebounds (46,080 of them): the lead doubled 1,619 presses before the trial and none with it.
 
 **What it costs**: leading releases too was tried with 3, 4 and 5 readings in a row and margins up to 18 LSB. Every variant
 that kept any of the gain doubled some keys the filter does not: a rebound a little over the release step turns round

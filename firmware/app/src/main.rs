@@ -2040,9 +2040,11 @@ fn front_whole(s: &mut Shared, keys: &[u16; NUM_KEYS]) {
 fn led_rapid_trigger(s: &mut Shared) {
     let engine = &mut s.profiles.engine;
     let leads = s.front.leads();
-    let before = engine.lead_begin(leads, &mut s.distance);
-    hot::rapid_trigger(engine, &s.distance);
-    engine.lead_end(leads, &before);
+    // a key on trial is fed its actuation point's depth, for this pass of the engine alone
+    let mut fed = s.distance;
+    engine.lead_begin(leads, &mut fed);
+    hot::rapid_trigger(engine, &fed);
+    engine.lead_end();
 }
 
 /// The mouse keys' step for a scan with a mouse key held.
@@ -2137,7 +2139,7 @@ fn scan_pass(
         let slot = s.profiles.target_slot();
         let boot = BOOT_PROTOCOL.load(Ordering::Relaxed);
         gaming = !boot && s.profiles.engine.active_slot() == steno::GAMING_SLOT;
-        if s.front.leads().is_empty() {
+        if s.front.leads().is_empty() && !s.profiles.engine.on_trial() {
             hot::rapid_trigger(&mut s.profiles.engine, &s.distance);
         } else {
             led_rapid_trigger(s);

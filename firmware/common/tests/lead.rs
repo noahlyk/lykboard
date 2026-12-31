@@ -86,9 +86,11 @@ impl Board {
         let engine = &mut self.svc.engine;
         let leads = self.front.leads();
         assert!(self.lead || leads.is_empty());
-        let before = engine.lead_begin(leads, &mut self.depth);
-        let out = *engine.process(&self.depth);
-        engine.lead_end(leads, &before);
+        let mut fed = self.depth;
+        engine.lead_begin(leads, &mut fed);
+        engine.process(&fed);
+        engine.lead_end();
+        let out = *engine.outputs();
         self.front
             .set_lead(self.lead, engine.steps_stamp(), |i| engine.least_step(i));
         for k in 0..NUM_KEYS {
@@ -127,7 +129,9 @@ fn held(slot: u8, sigma: f64, scans: u32, seed: u64, at: impl Fn(usize) -> u32) 
         }
         lead.scan(&raw);
         filt.scan(&raw);
-        differed += u32::from(lead.depth != filt.depth || lead.out != filt.out);
+        differed += u32::from(
+            lead.depth != filt.depth || lead.out != filt.out || !lead.front.leads().is_empty(),
+        );
     }
     // A key held within the noise of its actuation point is pressed by the noise once, with any filter: that is not
     // chatter. A second edge of the same key is.
@@ -296,7 +300,8 @@ fn the_filter_and_the_rest_levels_are_untouched() {
         }
         lead.scan(&raw);
         filt.scan(&raw);
-        differed += u32::from(lead.depth != filt.depth);
+        differed += u32::from(!lead.front.leads().is_empty());
+        assert_eq!(lead.depth, filt.depth, "scan {n}");
         for k in 0..NUM_KEYS {
             assert_eq!(
                 lead.front.filtered(k),
@@ -308,7 +313,7 @@ fn the_filter_and_the_rest_levels_are_untouched() {
         }
         assert_eq!(lead.front.keys_in_press(), filt.front.keys_in_press());
     }
-    assert!(differed > 1000, "the travels did differ: {differed} scans");
+    assert!(differed > 1000, "readings did lead: {differed} scans");
 }
 
 /// One key's readings scan by scan: from `from` to `to` at `speed` LSB a scan, then rebounds of `size` LSB back
@@ -331,7 +336,7 @@ fn hit(from: f64, to: f64, speed: f64, size: f64, len: u32, decay: f64, phase: f
             break;
         }
     }
-    at.extend([to; 40]);
+    at.extend([to; 90]);
     // 2.2 k x 22 nF, 48.4 us, a scan 125 us
     let keep = (-125.0f64 / 48.4).exp();
     let mut y = from;
@@ -418,5 +423,179 @@ fn a_rebound_makes_no_edge_the_filter_does_not() {
         );
         assert_eq!(lead_only, 0, "slot {slot} noise {noise}/{bottom}");
         assert!(led > 0 || bottom == 60, "nothing led");
+    }
+}
+
+/// Stops and turn-rounds near the actuation point itself, from 8 % of the travel above it to 5 % below, on the way
+/// down and (from the bottom) on the way up: a press that only a leading reading made, which the filtered travel has
+/// not confirmed, must not become a release and a second press when the key rebounds. Never more presses than the
+/// filter alone makes, or the one of a stroke down; and it never sticks: a key that ends above its release point is up.
+#[test]
+fn a_stop_near_the_actuation_point_is_one_press() {
+    let key = 10;
+    let span = f64::from(SPAN);
+    let mut failed = String::new();
+    for (slot, noise, bottom) in [(0u8, 9u16, 24u16), (0, 24, 9), (1, 9, 24), (1, 24, 9)] {
+        let sigma = f64::from(noise.min(bottom)) / 6.0;
+        let mut rng = Rng(177 + u64::from(noise));
+        let (mut hits, mut doubled, mut filter_doubled, mut stuck) = (0u32, 0u32, 0u32, 0u32);
+        // the profile's own points, LSB from rest
+        let (act, up_at) = {
+            let mut b = Board::with(false, slot, noise, bottom);
+            b.scan(&[REST; NUM_KEYS]);
+            let c = *b.svc.engine.running_config(key).unwrap();
+            let lsb = |d: u16| {
+                let usable = 1000 - c.top_deadzone - c.bottom_deadzone;
+                (f64::from(c.top_deadzone) + f64::from(d) * f64::from(usable) / 1000.0) / 1000.0
+                    * span
+            };
+            (lsb(c.actuation), lsb(c.reset_point()))
+        };
+        for down in [true, false] {
+            for off in [
+                -8.0, -7.0, -6.0, -5.0, -4.0, -3.0, -2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0, 3.0, 5.0,
+            ] {
+                let to = act + off / 100.0 * span;
+                let from = if down { 0.0 } else { span };
+                for speed in [15.0, 25.0, 40.0, 60.0, 90.0, 130.0, 200.0, 300.0] {
+                    for base in [40.0, 50.0, 60.0, 70.0, 80.0, 95.0, 108.0, 120.0] {
+                        for len in [2u32, 4, 6, 8, 12, 16] {
+                            let decay = if rng.next().is_multiple_of(2) {
+                                0.0
+                            } else {
+                                0.5
+                            };
+                            let size = base + f64::from(rng.next() % 100) / 10.0;
+                            let mut boards = [
+                                Board::with(true, slot, noise, bottom),
+                                Board::with(false, slot, noise, bottom),
+                            ];
+                            let mut raw = [REST; NUM_KEYS];
+                            for t in 0..120 {
+                                raw[key] = REST + (from * f64::from((t + 1).min(80)) / 80.0) as u16;
+                                for b in &mut boards {
+                                    b.scan(&raw);
+                                }
+                            }
+                            let phase = f64::from(rng.next() % 1000) / 1000.0;
+                            let mut presses = [0u32; 2];
+                            for x in hit(from, to, speed, size, len, decay, phase) {
+                                let r = f64::from(REST) + x + sigma * rng.gauss();
+                                raw[key] = r.round().max(0.0) as u16;
+                                for (b, n) in boards.iter_mut().zip(&mut presses) {
+                                    let was = b.out[key];
+                                    b.scan(&raw);
+                                    *n += u32::from(b.out[key] && !was);
+                                }
+                            }
+                            hits += 1;
+                            let [l, f] = presses;
+                            filter_doubled += u32::from(f > u32::from(down));
+                            if l > f.max(u32::from(down)) {
+                                doubled += 1;
+                                if doubled <= 3 {
+                                    failed += &format!(
+                                        "\nslot {slot} noise {noise}/{bottom}: {} to {off} % of the point at {speed}, rebound {size} over {len}, decay {decay}: {l} presses leading, {f} filtered",
+                                        if down { "down" } else { "up" }
+                                    );
+                                }
+                            }
+                            // (three sigma of the filtered noise either side of the points)
+                            let near = 6.0 * sigma;
+                            stuck += u32::from(
+                                to < up_at - near && boards[0].out[key]
+                                    || to > act + near && down && !boards[0].out[key],
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "slot {slot} noise {noise}/{bottom}: {hits} stops near the point, doubled leading {doubled}, by the filter {filter_doubled}, ending wrong {stuck}"
+        );
+        if doubled + stuck != 0 {
+            failed += &format!(
+                "\nslot {slot} noise {noise}/{bottom}: {doubled} doubled, {stuck} ending wrong"
+            );
+        }
+    }
+    assert!(failed.is_empty(), "{failed}");
+}
+
+/// What reads depths (depth binds, SOCD by depth, the analog stick) gets the filtered ones while a reading leads: the
+/// same as on the board that does not lead, scan for scan.
+#[test]
+fn only_rapid_trigger_sees_a_leading_reading() {
+    use steno_common::extras::{DepthBind, WasdMap, WasdMode, bind_flag};
+    use steno_common::socd::{SocdMode, SocdPair};
+    let key = 10;
+    for case in 0..2 {
+        let mut boards = [Board::with(true, 0, 9, 9), Board::with(false, 0, 9, 9)];
+        for b in &mut boards {
+            let e = &mut b.svc.engine;
+            let other = 11u8;
+            if case == 0 {
+                e.set_bind(
+                    0,
+                    0,
+                    DepthBind {
+                        key: key as u8,
+                        depth: 500,
+                        usage: 0x1D,
+                        flags: bind_flag::ENABLED | bind_flag::HOLD,
+                    },
+                )
+                .unwrap();
+            } else {
+                e.set_extras(
+                    0,
+                    WasdMode::Analog,
+                    [key as u8, 12, other, 13],
+                    WasdMap::STICK,
+                    64,
+                )
+                .unwrap();
+                e.set_socd(
+                    0,
+                    0,
+                    SocdPair {
+                        key_a: key as u8,
+                        key_b: other,
+                        mode: SocdMode::DepthWins,
+                        hysteresis: 30,
+                    },
+                )
+                .unwrap();
+            }
+        }
+        let mut raw = [REST; NUM_KEYS];
+        let mut led = 0;
+        for t in 0..20_000u32 {
+            let level = |t: u32| -> u16 {
+                match t % 200 {
+                    n @ 0..=19 => n as u16 * 75,
+                    20..=99 => SPAN,
+                    n @ 100..=119 => (120 - n as u16) * 75,
+                    _ => 0,
+                }
+            };
+            raw[key] = REST + level(t);
+            raw[11] = REST + level(t + 137);
+            for b in &mut boards {
+                b.scan(&raw);
+            }
+            let [a, b] = &boards;
+            led += u32::from(!a.front.leads().is_empty());
+            let (a, b) = (&a.svc.engine, &b.svc.engine);
+            assert_eq!(a.scaled(), b.scaled(), "case {case} scan {t}");
+            assert_eq!(a.taps(), b.taps(), "case {case} scan {t}");
+            if case == 1 {
+                // the stick's size is the depth's; which way it points may change with the press, a scan sooner
+                let size = |e: &steno_common::engine::Engine| e.gamepad().y.unsigned_abs();
+                assert!(size(a) == size(b) || a.gamepad() != b.gamepad(), "scan {t}");
+            }
+        }
+        assert!(led > 100);
     }
 }

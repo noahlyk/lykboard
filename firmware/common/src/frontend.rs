@@ -574,8 +574,8 @@ impl Stepped {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Led {
     pub key: u8,
-    /// The travel by the filtered value, thousandths, before the dead zones.
-    pub filtered: u16,
+    /// The travel by the newest reading, thousandths, before the dead zones (the scan's depths have the filtered one).
+    pub now: u16,
 }
 
 /// Filter, calibration and rest tracking for every key.
@@ -647,10 +647,7 @@ impl Frontend {
             fast_shift: DRIFT_FAST_SHIFT,
             lead_on: false,
             lead_stamp: 0,
-            leads: [Led {
-                key: 0,
-                filtered: 0,
-            }; LEAD_SLOTS],
+            leads: [Led { key: 0, now: 0 }; LEAD_SLOTS],
             n_leads: 0,
             leads_closed: true,
             lead_visits: 0,
@@ -673,10 +670,11 @@ impl Frontend {
     /// stops or turns round after that is let go, and pressed again, by the filtered travel alone:
     /// - a reading leads only towards a press, and only when the one before it was beyond the band too, on the same
     ///   side (a single reading that is off goes through the filter as it always did);
-    /// - a key that rapid trigger has let go inside its zone is read filtered until it leaves it
-    ///   (`Engine::lead_begin`);
-    /// - rapid trigger's deepest point is the filtered value's (`Engine::lead_end`): the reading never becomes the
-    ///   point a release is measured from.
+    /// - it presses only a key that has been all the way up since it was last down (`KeyState::rested`), and that key
+    ///   is on trial until the filtered travel is at the point as well: a rebound right after the press cannot let
+    ///   it go (`Engine::lead_begin`);
+    /// - every depth but the one that presses is the filtered one: rapid trigger's deepest point, depth binds, SOCD by
+    ///   depth, the stick.
     ///
     /// Leading releases as well was tried and left out (`common/tests/lead.rs` has the rebounds): a key that
     /// rebounds at the bottom by a little more than its release step turns round inside the filter's lag, so there
@@ -702,34 +700,27 @@ impl Frontend {
         }
     }
 
-    /// The keys whose travel on the last finished scan is their reading's, with the filtered travel they would have
-    /// had. The rapid-trigger engine's pass on that scan's depths goes between `Engine::lead_begin` and `lead_end`
-    /// with these.
+    /// The keys whose reading led on the last finished scan. The rapid-trigger engine's pass on that scan's depths goes
+    /// between `Engine::lead_begin`, with these, and `lead_end`.
     pub fn leads(&self) -> &[Led] {
         &self.leads[..usize::from(self.n_leads)]
     }
 
-    /// A reading of key `i` may lead: its travel, `filtered` when it does not.
+    /// A reading of key `i` may lead: noted in `leads` when it does.
     #[cold]
     #[inline(never)]
-    fn lead_key(&mut self, i: usize, r: u16, filtered: u16) -> u16 {
+    fn lead_key(&mut self, i: usize, r: u16) {
         if self.leads_closed {
             self.leads_closed = false;
             self.n_leads = 0;
         }
         let n = usize::from(self.n_leads);
-        if n == LEAD_SLOTS {
-            return filtered;
+        if n < LEAD_SLOTS
+            && let Some(now) = self.keys[i].lead(r)
+        {
+            self.leads[n] = Led { key: i as u8, now };
+            self.n_leads += 1;
         }
-        let Some(d) = self.keys[i].lead(r) else {
-            return filtered;
-        };
-        self.leads[n] = Led {
-            key: i as u8,
-            filtered,
-        };
-        self.n_leads += 1;
-        d
     }
 
     pub const fn lead(&self) -> bool {
@@ -943,7 +934,10 @@ impl Frontend {
         let mut deepest = 0;
         for (i, (&r, d)) in raw.iter().zip(depths.iter_mut()).enumerate() {
             let (f, lead) = self.keys[i].sample(r, shift);
-            *d = if lead { self.lead_key(i, r, f) } else { f };
+            *d = f;
+            if lead {
+                self.lead_key(i, r);
+            }
             if *d > deepest {
                 deepest = *d;
             }
@@ -997,7 +991,10 @@ impl Frontend {
             let r = raw(i);
             *out = r;
             let (f, lead) = k.sample(r, shift);
-            *d = if lead { self.lead_key(i, r, f) } else { f };
+            *d = f;
+            if lead {
+                self.lead_key(i, r);
+            }
             if *d > done.deepest {
                 done.deepest = *d;
             }

@@ -73,6 +73,21 @@ pub struct HostWasd {
     pub map: WasdMap,
 }
 
+/// The longest a press that only a leading reading made waits for the filtered depth to come to the actuation point
+/// (`Engine::lead_begin`): 6 ms, longer than a key's rebounds, shorter than anything a finger does.
+const TRIAL_SCANS: u8 = 48;
+
+/// A key that a leading reading pressed and the filtered depth has not confirmed yet.
+#[derive(Clone, Copy, Debug, Default)]
+struct Trial {
+    key: u8,
+    /// Scans left.
+    left: u8,
+    /// Its filtered depth on this scan and the deepest since the press (scaled).
+    depth: u16,
+    deepest: u16,
+}
+
 /// Which keys a `set_key_params` call covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyTarget<'a> {
@@ -153,6 +168,9 @@ pub struct Engine {
     steady: bool,
     /// Counts the changes of the running configuration (`steps_stamp`).
     stamp: u8,
+    /// The keys on trial (`lead_begin`), `n_trials` of them.
+    trials: [Trial; LEAD_SLOTS],
+    n_trials: u8,
     /// What the last `process` did (`moved`, `scaled_moved`).
     moved: bool,
     scaled_moved: bool,
@@ -204,6 +222,8 @@ impl Engine {
             memo: false,
             steady: false,
             stamp: 0,
+            trials: [Trial::default(); LEAD_SLOTS],
+            n_trials: 0,
             moved: true,
             scaled_moved: true,
         };
@@ -230,32 +250,91 @@ impl Engine {
         (u32::from(step) * usable / u32::from(TRAVEL_FULL)) as u16
     }
 
-    /// Before the `process` of a scan on which readings led (`Frontend::leads`): the states of those keys. A key let
-    /// go inside its rapid trigger zone gets its filtered depth back in `depths`.
-    pub fn lead_begin(
-        &self,
-        leads: &[Led],
-        depths: &mut [u16; NUM_KEYS],
-    ) -> [KeyState; LEAD_SLOTS] {
-        let mut s = [KeyState::new(); LEAD_SLOTS];
-        for (s, l) in s.iter_mut().zip(leads) {
-            let i = usize::from(l.key);
-            *s = self.rt[i];
-            if s.lifted() {
-                depths[i] = l.filtered;
-            }
-        }
-        s
+    /// A key is on trial (`lead_begin`): the next `process` goes between `lead_begin` and `lead_end` too.
+    pub const fn on_trial(&self) -> bool {
+        self.n_trials != 0
     }
 
-    /// After it: rapid trigger's deepest points of those keys are their filtered depths', not the readings'.
-    pub fn lead_end(&mut self, leads: &[Led], before: &[KeyState; LEAD_SLOTS]) {
-        for (s, l) in before.iter().zip(leads) {
+    /// Before the `process` of a scan on which readings led (`Frontend::leads`) or a key is on trial.
+    ///
+    /// `depths` is the scan's, the filtered travel, for the engine alone: here the keys on trial, those that a leading
+    /// reading pressed and whose filtered depth has not been at the actuation point yet, get the actuation point's, so they stay down through a rebound that the filter alone would not have seen as a release (it had
+    /// no press yet). The trial ends when the filtered depth is at the point (from then on the key is the filter's, as
+    /// if it had pressed it), when the key is all the way up, or after `TRIAL_SCANS`: then the filtered depth
+    /// decides, so a key cannot stick.
+    ///
+    /// A reading presses only a key that has been all the way up since it was last down (`KeyState::rested`): one that
+    /// turns round just above the point on its way up is read filtered.
+    pub fn lead_begin(&mut self, leads: &[Led], depths: &mut [u16; NUM_KEYS]) {
+        let mut kept = 0;
+        for n in 0..usize::from(self.n_trials) {
+            let mut t = self.trials[n];
+            let i = usize::from(t.key);
+            t.depth = self.scaler[i].apply(depths[i]);
+            t.deepest = t.deepest.max(t.depth);
+            t.left -= 1;
+            if t.left == 0
+                || t.depth == 0
+                || t.depth >= self.cfg[i].actuation
+                || !self.rt[i].pressed()
+            {
+                self.rt[i].set_deepest(t.deepest);
+                self.memo = false;
+                continue;
+            }
+            self.trials[kept] = t;
+            kept += 1;
+        }
+        for l in leads {
             let i = usize::from(l.key);
-            self.rt[i] = self.rt[i].with_deepest(*s, self.scaler[i].apply(l.filtered));
-            // (the next scan may bring the very depth the reading gave: it is news to that state)
+            if self.trials[..kept].iter().any(|t| t.key == l.key) {
+                continue;
+            }
+            let depth = self.scaler[i].apply(depths[i]);
+            let now = self.scaler[i].apply(l.now);
+            let act = self.cfg[i].actuation;
+            if kept < LEAD_SLOTS && self.rt[i].rested() && depth < act && now >= act {
+                self.trials[kept] = Trial {
+                    key: l.key,
+                    left: TRIAL_SCANS,
+                    depth,
+                    deepest: depth,
+                };
+                kept += 1;
+            }
+        }
+        self.n_trials = kept as u8;
+        for t in &self.trials[..kept] {
+            let i = usize::from(t.key);
+            depths[i] = self.act_depth(i);
+        }
+    }
+
+    /// After it: rapid trigger's deepest points of the keys on trial are what their filtered depths have reached.
+    pub fn lead_end(&mut self) {
+        self.unlead();
+        for t in &self.trials[..usize::from(self.n_trials)] {
+            self.rt[usize::from(t.key)].set_deepest(t.deepest);
+            // (the next scan may bring the very depth fed here: it is news to that state)
             self.memo = false;
         }
+    }
+
+    /// Everything after rapid trigger that reads depths gets the filtered ones of the keys on trial.
+    #[cold]
+    #[inline(never)]
+    fn unlead(&mut self) {
+        for t in &self.trials[..usize::from(self.n_trials)] {
+            self.scaled[usize::from(t.key)] = t.depth;
+        }
+    }
+
+    /// The least travel, before the dead zones, that is at key `i`'s actuation point.
+    fn act_depth(&self, i: usize) -> u16 {
+        let c = &self.cfg[i];
+        let usable = u32::from(TRAVEL_FULL - c.top_deadzone - c.bottom_deadzone);
+        let past = (u32::from(c.actuation) * usable).div_ceil(u32::from(TRAVEL_FULL));
+        c.top_deadzone + past as u16
     }
 
     /// The slot that is active, or will be at the start of the next scan.
@@ -934,6 +1013,9 @@ impl Engine {
         }
         self.last_depths = *depths;
         self.memo = plain;
+        if self.n_trials != 0 {
+            self.unlead();
+        }
         // Rapid trigger said when; SOCD only picks which key of a pair goes through. Nothing runs without pairs.
         for n in 0..self.n_active {
             let p = self.active_pairs[n] as usize;
