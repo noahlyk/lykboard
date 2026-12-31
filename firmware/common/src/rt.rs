@@ -160,6 +160,116 @@ impl KeyState {
         }
     }
 
+    /// One sample of a key read ahead of its filter (`crate::wasd`): `f` the filtered depth, `now` the newest reading's
+    /// (both scaled). `rested`: the key has been at rest since it was last down. `trial`: samples left in which the press
+    /// waits for the filtered depth, 0 otherwise; the caller keeps it with the state.
+    ///
+    /// - The press at the actuation point is the reading's, for a `rested` key; it is then on trial, as after a leading
+    ///   reading (`engine::Engine::lead_begin`): nothing lets go of the key until the filtered depth is at the point,
+    ///   for `engine::TRIAL_SCANS` at the longest. Any other key is pressed by the filtered depth.
+    /// - A release is the filtered depth's and the reading's together (neither alone lets a held key go), or the
+    ///   reading's alone once it is `margin` past the step; a press again inside the zone likewise.
+    /// - The deepest and highest points the steps are measured from are the filtered depth's, always.
+    pub fn update_ahead(
+        &mut self,
+        cfg: &RtConfig,
+        f: u16,
+        now: u16,
+        margin: u16,
+        rested: bool,
+        trial: &mut u8,
+    ) -> Option<Edge> {
+        if !self.in_zone {
+            if f >= cfg.actuation || rested && now >= cfg.actuation {
+                self.in_zone = true;
+                self.pressed = true;
+                self.extreme = f;
+                *trial = if f >= cfg.actuation {
+                    0
+                } else {
+                    crate::engine::TRIAL_SCANS
+                };
+                return Some(Edge::Press);
+            }
+            return None;
+        }
+        // where the key is for a release: the deeper of the two, or the reading once it is well past
+        let held = f.max(now).min(now.saturating_add(margin));
+        if *trial != 0 {
+            *trial -= 1;
+            self.extreme = self.extreme.max(f);
+            if f >= cfg.actuation {
+                *trial = 0;
+            } else if *trial != 0 {
+                return None;
+            }
+        }
+        if held <= cfg.reset_point() {
+            self.in_zone = false;
+            if self.pressed {
+                self.pressed = false;
+                return Some(Edge::Release);
+            }
+            return None;
+        }
+        if !cfg.rapid_trigger {
+            return None;
+        }
+        if self.pressed {
+            self.extreme = self.extreme.max(f);
+            if self.extreme.saturating_sub(held) >= cfg.rt_release_sensitivity {
+                self.pressed = false;
+                // (no deeper than the step below the point it was measured from: going all the way back down presses
+                // it again, whatever the filter has not seen)
+                self.extreme = f.min(self.extreme - cfg.rt_release_sensitivity);
+                return Some(Edge::Release);
+            }
+        } else {
+            self.extreme = self.extreme.min(f);
+            let deep = f.min(now).max(now.saturating_sub(margin));
+            if deep.saturating_sub(self.extreme) >= cfg.rt_press_sensitivity {
+                self.pressed = true;
+                self.extreme = f.max(self.extreme + cfg.rt_press_sensitivity);
+                return Some(Edge::Press);
+            }
+        }
+        None
+    }
+
+    /// The same key down or up, its deepest or highest point taken from the next depth it is given.
+    #[must_use]
+    pub const fn reseeded(mut self) -> Self {
+        self.extreme = if self.pressed { 0 } else { TRAVEL_FULL };
+        self
+    }
+
+    /// In the rapid trigger zone (down, or up without having left it).
+    pub const fn in_zone(&self) -> bool {
+        self.in_zone
+    }
+
+    /// The deepest point while pressed, the highest while let go in the zone.
+    pub const fn extreme(&self) -> u16 {
+        self.extreme
+    }
+
+    /// The depth at which the next edge towards `d` comes.
+    pub fn next_point(&self, cfg: &RtConfig, d: u16) -> u16 {
+        if !self.in_zone {
+            return cfg.actuation;
+        }
+        let reset = cfg.reset_point();
+        if !cfg.rapid_trigger {
+            return reset;
+        }
+        if self.pressed {
+            let from = self.extreme.max(d);
+            from.saturating_sub(cfg.rt_release_sensitivity).max(reset)
+        } else {
+            self.extreme.min(d) + cfg.rt_press_sensitivity
+        }
+    }
+
     /// Feeds one sample; returns the edge it caused, if any.
     pub const fn update(&mut self, cfg: &RtConfig, distance: u16) -> Option<Edge> {
         self.update_scaled(cfg, cfg.scale(distance))

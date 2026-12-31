@@ -74,9 +74,10 @@ pub struct HostWasd {
     pub map: WasdMap,
 }
 
-/// The longest a press that only a leading reading made waits for the filtered depth to come to the actuation point
-/// (`Engine::lead_begin`): 6 ms, longer than a key's rebounds, shorter than anything a finger does.
-const TRIAL_SCANS: u8 = 48;
+/// The longest a press that only a leading reading made waits for the filtered depth.
+///
+/// To come to the actuation point (`Engine::lead_begin`): 6 ms, longer than a key's rebounds, shorter than anything a finger does.
+pub const TRIAL_SCANS: u8 = 48;
 
 /// A key that a leading reading pressed and the filtered depth has not confirmed yet.
 #[derive(Clone, Copy, Debug, Default)]
@@ -87,6 +88,14 @@ struct Trial {
     /// Its filtered depth on this scan and the deepest since the press (scaled).
     depth: u16,
     deepest: u16,
+}
+
+/// [`Engine::wasd_run`].
+#[derive(Clone, Copy, Debug)]
+pub struct WasdRun<'a> {
+    pub extras: &'a Extras,
+    pub pairs: &'a [SocdPair; MAX_SOCD_PAIRS],
+    pub rt: &'a [KeyState; NUM_KEYS],
 }
 
 /// Which keys a `set_key_params` call covers.
@@ -339,6 +348,46 @@ impl Engine {
         let usable = u32::from(TRAVEL_FULL - c.top_deadzone - c.bottom_deadzone);
         let past = (u32::from(c.actuation) * usable).div_ceil(u32::from(TRAVEL_FULL));
         c.top_deadzone + past as u16
+    }
+
+    /// What the WASD fast path takes over (`crate::wasd`): the gaming slot's running extras, SOCD pairs and rapid
+    /// trigger states; `None` in another slot, with a switch, an edit or a held-over key pending, a WASD key still
+    /// silent after a mode change, a key on trial, or the cell's confirming scans on.
+    pub fn wasd_run(&self) -> Option<WasdRun<'_>> {
+        (self.active == GAMING_SLOT
+            && self.settled()
+            && !self.any_masked
+            && !self.confirm
+            && self.n_trials == 0)
+            .then_some(WasdRun {
+                extras: &self.extras,
+                pairs: &self.pairs,
+                rt: &self.rt,
+            })
+    }
+
+    /// Key `i`'s output of the last `process` is `on` (the WASD fast path's word, `crate::wasd::feed`).
+    pub const fn set_output(&mut self, i: usize, on: bool) {
+        self.moved |= self.out[i] != on;
+        self.out[i] = on;
+    }
+
+    /// Rapid trigger's state of key `i` as the WASD fast path hands it back. A key that is down is on trial for `left`
+    /// scans at most (`lead_begin`): the front end's filter may not be where the fast path's readings were. For the same reason the point the next step
+    /// is measured from starts again at the engine's next depth.
+    pub fn set_state(&mut self, i: usize, state: KeyState, left: u8) {
+        self.rt[i] = state.reseeded();
+        self.memo = false;
+        let n = usize::from(self.n_trials);
+        if state.pressed() && n < LEAD_SLOTS {
+            self.trials[n] = Trial {
+                key: i as u8,
+                left: left.max(4),
+                depth: 0,
+                deepest: 0,
+            };
+            self.n_trials += 1;
+        }
     }
 
     /// The slot that is active, or will be at the start of the next scan.

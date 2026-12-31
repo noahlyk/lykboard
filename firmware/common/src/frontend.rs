@@ -663,6 +663,31 @@ impl Stepped {
     }
 }
 
+/// How a key's readings become its travel (`Frontend::geometry`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Geometry {
+    /// The rest level in use.
+    pub rest: u16,
+    /// The reading rises as the key goes down.
+    pub rising: bool,
+    /// `ceil(TRAVEL_FULL * 2^32 / span)`
+    pub recip: u64,
+    /// The span, LSB.
+    pub span: u16,
+    /// Peak to peak at rest or held down, whichever is more, LSB.
+    pub noise: u16,
+}
+
+impl Geometry {
+    pub const NONE: Self = Self {
+        rest: 0,
+        rising: true,
+        recip: 0,
+        span: 0,
+        noise: 0,
+    };
+}
+
 /// A key whose reading led on a scan (`Frontend::leads`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Led {
@@ -1217,6 +1242,25 @@ impl Frontend {
     /// Filtered reading of a key (what the depth was computed from).
     pub const fn filtered(&self, key: usize) -> u16 {
         self.keys[key].filtered()
+    }
+
+    /// A calibrated key's rest level, direction and span as they are now; `None` for any other key (not calibrated,
+    /// no switch, a rest level that is not trusted).
+    pub fn geometry(&self, key: usize) -> Option<Geometry> {
+        let k = &self.keys[key];
+        let rising = match k.dir {
+            Dir::Rising => true,
+            Dir::Falling => false,
+            Dir::Either => return None,
+        };
+        (k.noise != u16::MAX && k.recip != 0 && k.unsettled.is_none()).then_some(Geometry {
+            rest: k.rest,
+            rising,
+            recip: k.recip,
+            // (the reciprocal's own: the span itself is not kept)
+            span: ((u64::from(TRAVEL_FULL) << 32) / k.recip) as u16,
+            noise: k.noise,
+        })
     }
 
     /// Rest level in use for a key now.

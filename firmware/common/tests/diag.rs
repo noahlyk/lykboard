@@ -167,7 +167,7 @@ fn the_sampler_page_round_trips_and_fits() {
         Request::decode(&Request::Diag { page: 8 }.encode()),
         Some(Request::Diag { page: 8 })
     );
-    assert!(Request::decode(&[cmd::DIAG, 11]).is_none());
+    assert!(Request::decode(&[cmd::DIAG, 13]).is_none());
 }
 
 /// Page 9: a key edge's stages, the latency's spread, the scan task's lateness.
@@ -266,7 +266,7 @@ fn the_pass_page_round_trips_and_fits() {
         Some(Request::Diag { page: 6 })
     );
     let mut b = Request::Diag { page: 6 }.encode();
-    b[1] = 11;
+    b[1] = 13;
     assert_eq!(Request::decode(&b), None);
 }
 
@@ -350,7 +350,7 @@ fn diag_requests_round_trip() {
     }
     assert_eq!(Request::Diag { page: 0 }.encode()[0], cmd::DIAG);
     let mut b = Request::Diag { page: 0 }.encode();
-    b[1] = 11;
+    b[1] = 13;
     assert_eq!(Request::decode_checked(&b), Err(Status::BadArgument));
     let mut b = Request::SuspendPolicy { policy: None }.encode();
     b[1] = 7;
@@ -444,7 +444,7 @@ fn a_page_with_another_layout_version_is_not_misread() {
     b[2] = DIAG_VERSION + 1;
     assert_eq!(Response::decode(cmd::DIAG, &b), None);
     let mut b = Response::DiagBus(bus()).encode();
-    b[3] = 11;
+    b[3] = 13;
     assert_eq!(Response::decode(cmd::DIAG, &b), None);
 }
 
@@ -516,4 +516,49 @@ fn the_first_page_round_trips_and_its_histogram_finds_the_fractions() {
     assert_eq!(few.fraction_bucket(1, 2), Some(2));
     assert_eq!(few.fraction_bucket(1, 1), Some(6));
     assert_eq!(DiagFirst::default().fraction_bucket(1, 2), None);
+}
+
+/// Pages 11 and 12: the WASD fast path and the latency meter.
+#[test]
+fn the_wasd_pages_round_trip() {
+    use steno_common::diag::{DiagMeter, DiagWasd, wasd_state};
+    use steno_common::wasd_meter::Timed;
+    let w = Response::DiagWasd(DiagWasd {
+        flags: 0x1F,
+        state: wasd_state::ARMED | wasd_state::LOCKED,
+        fault: 2,
+        margin_us: 10,
+        arms: 7,
+        visits: 0x0102_0304,
+        steps: 70_000,
+        edges: 612,
+        refuted: 3,
+        reports: 700,
+        taken: 690,
+        late: 2,
+        visit_max_q4: 16 * 21,
+        visit_mean_q4: 16 * 8 + 3,
+        work_us: 71,
+    });
+    let timed = |n: u16, sum: i32, min: i16| Timed {
+        n,
+        sum,
+        min,
+        max: 900,
+        hist: [1, 2, 3, 4, 5, 6, 7, 0xFFFF],
+    };
+    let m = Response::DiagMeter(DiagMeter {
+        press: timed(300, -4_000, -61),
+        release: timed(299, 80_000, 12),
+        alone: 5,
+    });
+    for (page, p) in [(11, w), (12, m)] {
+        let b = p.encode();
+        assert_eq!((b[0], b[2], b[3]), (cmd::DIAG, DIAG_VERSION, page));
+        assert_eq!(Response::decode(cmd::DIAG, &b), Some(p));
+        assert_eq!(
+            Request::decode(&Request::Diag { page }.encode()),
+            Some(Request::Diag { page })
+        );
+    }
 }

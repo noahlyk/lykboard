@@ -985,6 +985,56 @@ impl DiagFirst {
     }
 }
 
+/// [`DiagWasd::state`].
+pub mod wasd_state {
+    /// The fast path has the four keys now; the gamepad report is its own too.
+    pub const ARMED: u8 = 1 << 0;
+    pub const PAD: u8 = 1 << 1;
+    /// What it needs besides the gaming profile: the timer takes the scans, they are in lock with the host's frames,
+    /// the bus runs at high speed.
+    pub const TIMER: u8 = 1 << 2;
+    pub const LOCKED: u8 = 1 << 3;
+    pub const HIGH_SPEED: u8 = 1 << 4;
+}
+
+/// Page 11: the WASD fast path (`crate::wasd`). The counts start when the switches are set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiagWasd {
+    /// `wasd::flag`.
+    pub flags: u8,
+    /// [`wasd_state`].
+    pub state: u8,
+    /// 0, or 1 + the ADC whose conversion never finished: off until the next power-up.
+    pub fault: u8,
+    /// The margin before the host's token in use, microseconds.
+    pub margin_us: u8,
+    /// Times it took the keys over.
+    pub arms: u16,
+    /// Visits, keys that took a step, their edges, edges a second conversion did not confirm.
+    pub visits: u32,
+    pub steps: u32,
+    pub edges: u32,
+    pub refuted: u16,
+    /// Keyboard reports from the interrupt, those of them the host's next report shows taken, and those it took more
+    /// than half a microframe after they were in the FIFO (they missed the token they were made for).
+    pub reports: u32,
+    pub taken: u32,
+    pub late: u32,
+    /// A visit in the interrupt, 1/16 us: the longest and the recent mean.
+    pub visit_max_q4: u16,
+    pub visit_mean_q4: u16,
+    /// From the scan's start to a fast report in the FIFO, microseconds (what the scan is steered by).
+    pub work_us: u16,
+}
+
+/// Page 12: the latency meter of the four movement keys (`crate::wasd_meter`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiagMeter {
+    pub press: crate::wasd_meter::Timed,
+    pub release: crate::wasd_meter::Timed,
+    pub alone: u16,
+}
+
 /// A cache's size in KB from its CCSIDR (ARMv7-M: line size, associativity and sets), rounded down; 0 for none.
 pub const fn cache_kb(ccsidr: u32) -> u8 {
     let line = 1u32 << ((ccsidr & 7) + 4);

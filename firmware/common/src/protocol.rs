@@ -9,9 +9,9 @@ use crate::debug::{
     STAMPS_PER_DRAIN, Sample, Select, Stamp,
 };
 use crate::diag::{
-    DIAG_VERSION, DiagBus, DiagEdge, DiagFaults, DiagFirst, DiagLeds, DiagPass, DiagPower,
-    DiagRest, DiagSampler, DiagScan, DiagTasks, FIFO_HIST_US, ResetCause, SelfTest, StopReason,
-    TASK_SLOTS, edge_stage, pass_phase, rest_part,
+    DIAG_VERSION, DiagBus, DiagEdge, DiagFaults, DiagFirst, DiagLeds, DiagMeter, DiagPass,
+    DiagPower, DiagRest, DiagSampler, DiagScan, DiagTasks, DiagWasd, FIFO_HIST_US, ResetCause,
+    SelfTest, StopReason, TASK_SLOTS, edge_stage, pass_phase, rest_part,
 };
 use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMap, WasdMode};
 use crate::keytable::NUM_KEYS;
@@ -23,6 +23,8 @@ use crate::stick::StickSocd;
 use crate::strokecfg::{DepthStrokeCfg, PARAMS_LEN};
 
 pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
+/// One `wasd_meter::Timed` in the meter's page.
+const TIMED_LEN: usize = 10 + 2 * (crate::wasd_meter::HIST_US.len() + 1);
 /// Protocol version.
 ///
 /// Version 2 added the profile and SOCD commands (0x40-0x47, `docs/hid-profiles.md`), version 3 the read-only debug
@@ -862,7 +864,7 @@ impl Request {
             }
             cmd::DEBUG_STATUS => Self::DebugStatus,
             cmd::DIAG => match at(1)? {
-                page @ 0..=10 => Self::Diag { page },
+                page @ 0..=12 => Self::Diag { page },
                 _ => return Err(Status::BadArgument),
             },
             cmd::SUSPEND_POLICY => Self::SuspendPolicy {
@@ -1129,6 +1131,8 @@ pub enum Response {
     DiagSampler(DiagSampler),
     DiagEdge(DiagEdge),
     DiagFirst(DiagFirst),
+    DiagWasd(DiagWasd),
+    DiagMeter(DiagMeter),
     DebugSamples {
         count: u8,
         items: [Sample; SAMPLES_PER_DRAIN],
@@ -1545,6 +1549,40 @@ impl Response {
                 put32(&mut b, 38, d.lead_visits);
                 put16(&mut b, 42, d.sof_hz);
             }
+            Self::DiagWasd(d) => {
+                b[0] = cmd::DIAG;
+                b[1] = Status::Ok as u8;
+                b[2] = DIAG_VERSION;
+                b[3] = 11;
+                b[4..8].copy_from_slice(&[d.flags, d.state, d.fault, d.margin_us]);
+                put16(&mut b, 8, d.arms);
+                put16(&mut b, 10, d.refuted);
+                for (n, v) in [d.visits, d.steps, d.edges, d.reports, d.taken, d.late]
+                    .into_iter()
+                    .enumerate()
+                {
+                    put32(&mut b, 12 + 4 * n, v);
+                }
+                put16(&mut b, 36, d.visit_max_q4);
+                put16(&mut b, 38, d.visit_mean_q4);
+                put16(&mut b, 40, d.work_us);
+            }
+            Self::DiagMeter(d) => {
+                b[0] = cmd::DIAG;
+                b[1] = Status::Ok as u8;
+                b[2] = DIAG_VERSION;
+                b[3] = 12;
+                put16(&mut b, 4, d.alone);
+                for (at, t) in [(6, &d.press), (6 + TIMED_LEN, &d.release)] {
+                    put16(&mut b, at, t.n);
+                    put32(&mut b, at + 2, t.sum as u32);
+                    put16(&mut b, at + 6, t.min as u16);
+                    put16(&mut b, at + 8, t.max as u16);
+                    for (n, v) in t.hist.iter().enumerate() {
+                        put16(&mut b, at + 10 + 2 * n, *v);
+                    }
+                }
+            }
             Self::DiagPass(d) => {
                 b[0] = cmd::DIAG;
                 b[1] = Status::Ok as u8;
@@ -1902,6 +1940,37 @@ impl Response {
                         lead_visits: get32(b, 38),
                         sof_hz: get16(b, 42),
                     }),
+                    11 => Self::DiagWasd(DiagWasd {
+                        flags: b[4],
+                        state: b[5],
+                        fault: b[6],
+                        margin_us: b[7],
+                        arms: get16(b, 8),
+                        refuted: get16(b, 10),
+                        visits: get32(b, 12),
+                        steps: get32(b, 16),
+                        edges: get32(b, 20),
+                        reports: get32(b, 24),
+                        taken: get32(b, 28),
+                        late: get32(b, 32),
+                        visit_max_q4: get16(b, 36),
+                        visit_mean_q4: get16(b, 38),
+                        work_us: get16(b, 40),
+                    }),
+                    12 => {
+                        let timed = |at: usize| crate::wasd_meter::Timed {
+                            n: get16(b, at),
+                            sum: get32(b, at + 2) as i32,
+                            min: get16(b, at + 6) as i16,
+                            max: get16(b, at + 8) as i16,
+                            hist: core::array::from_fn(|n| get16(b, at + 10 + 2 * n)),
+                        };
+                        Self::DiagMeter(DiagMeter {
+                            alone: get16(b, 4),
+                            press: timed(6),
+                            release: timed(6 + TIMED_LEN),
+                        })
+                    }
                     8 => Self::DiagSampler(DiagSampler {
                         flags: b[4],
                         fault_adc: b[5],

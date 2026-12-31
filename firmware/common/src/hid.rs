@@ -250,6 +250,15 @@ impl NkroReport {
         }
     }
 
+    /// Takes a usage out again.
+    pub const fn clear(&mut self, usage: u8) {
+        if key::is_modifier(usage) {
+            self.0[0] &= !(1 << (usage - key::LCTRL));
+        } else if usage <= NKRO_MAX_USAGE {
+            self.0[1 + (usage as usize >> 3)] &= !(1 << (usage & 7));
+        }
+    }
+
     pub const fn contains(&self, usage: u8) -> bool {
         if key::is_modifier(usage) {
             self.0[0] & (1 << (usage - key::LCTRL)) != 0

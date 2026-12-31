@@ -94,6 +94,8 @@ pub mod usbfs;
 pub mod usbkbd;
 pub mod usbpower;
 pub mod vbus;
+pub mod wasd;
+pub mod wasd_meter;
 pub mod winusb;
 
 /// USB identity. 0x1209 is pid.codes; 0x0001-0x0003 are pid.codes test PIDs (fine on one's own desk, not for
