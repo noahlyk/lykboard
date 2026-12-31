@@ -554,6 +554,8 @@ impl KeyFront {
         let window = self.window as i32;
         if toward_press <= window {
             self.stuck = 0;
+            // (a lift, however short: the next hold starts its minute anew)
+            self.held = 0;
             self.forget_press();
             self.still_at = self.filtered();
         }

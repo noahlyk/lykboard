@@ -416,3 +416,17 @@ fn steno_reads_the_same_bit_for_bit() {
     }
     assert!(presses > 3000 && in_band > 1_000_000, "{presses} {in_band}");
 }
+
+/// A quick lift in the middle of a long light hold starts the minute again: 50 s, up for 60 ms, 30 s more.
+#[test]
+fn a_quick_lift_starts_the_minute_again() {
+    for (name, mut b) in light_boards() {
+        let depth = 150;
+        assert!(b.stay(depth, 50.0), "{name}");
+        assert!(!b.stay(0, 0.06), "{name}: up");
+        assert!(
+            b.stay(depth, 30.0),
+            "{name}: 30 s after the lift the key was let go"
+        );
+    }
+}
