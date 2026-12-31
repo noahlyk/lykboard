@@ -75,6 +75,11 @@ impl NoiseFloor {
         }
     }
 
+    /// The thresholds are raised by the same rest noises.
+    pub fn same_floor(&self, other: &Self) -> bool {
+        self.travel == other.travel
+    }
+
     /// `on` false: no key is tuned from these figures (the radio runs and they were measured without it).
     #[must_use]
     pub const fn with_tuning(mut self, on: bool) -> Self {

@@ -922,10 +922,15 @@ impl Engine {
     /// effect at the start of the next scan, like any profile edit; keys held beyond their new release point stay
     /// down.
     pub fn set_noise_floor(&mut self, floor: Option<NoiseFloor>) {
-        if self.noise != floor {
-            self.noise = floor;
-            self.dirty = true;
-        }
+        // the held-down noise and the tuning only matter to a marked key
+        let same = match (&self.noise, &floor) {
+            (Some(a), Some(b)) if self.slots[GAMING_SLOT].keys.iter().all(|k| !k.tune) => {
+                a.same_floor(b)
+            }
+            (a, b) => a == b,
+        };
+        self.dirty |= !same;
+        self.noise = floor;
     }
 
     pub const fn noise_floor(&self) -> Option<&NoiseFloor> {

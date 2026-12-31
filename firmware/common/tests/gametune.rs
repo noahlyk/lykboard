@@ -306,6 +306,28 @@ fn off_with_a_key_held_neither_releases_nor_presses_it() {
     }
 }
 
+/// A calibration that changes only the held-down noise compiles nothing while no key is marked.
+#[test]
+fn a_held_down_noise_alone_is_no_recompile_without_a_mark() {
+    let mut e = gaming(20, 25);
+    e.process(&at(0));
+    let new = NoiseFloor::from_calibration(&calibration(20, 40));
+    e.set_noise_floor(Some(new.clone()));
+    assert!(e.settled());
+    assert_eq!(
+        e.noise_floor(),
+        Some(&new),
+        "but it is kept for a mark to come"
+    );
+    e.set_noise_floor(Some(NoiseFloor::from_calibration(&calibration(24, 40))));
+    assert!(!e.settled());
+    e.process(&at(0));
+    mark(&mut e, true);
+    e.process(&at(0));
+    e.set_noise_floor(Some(NoiseFloor::from_calibration(&calibration(24, 25))));
+    assert!(!e.settled());
+}
+
 #[test]
 fn the_mark_is_stored_and_a_write_of_the_numbers_leaves_it() {
     let mut set = ProfileSet::defaults();
