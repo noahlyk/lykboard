@@ -11,7 +11,8 @@ file then opens with `saved_model:true, adopted:true` and does not recompute the
              (occurrence.reparent keeps the shared definitions: still one mesh per distinct part); `Push-push latch` (carrier, spring,
              follower pin) and `Dongle` as their own sub-assemblies; readable names; colours
   2 joints   grounded case, ONE rigid group for everything that never moves, a slider `Travel <id>` per key (stem in the switch base,
-             0 to -travel along Z), a rigid `Cap <id>` stem to cap, `Travel power button`, `Push-push carrier`, `Pull dongle out`
+             0 to -travel along Z), a rigid `Cap <id>` stem to cap, `Travel power button`, `Push-push carrier`, `Pull dongle out`;
+             the 6 mm case's hook latch instead: `Press latch button`, `Latch pusher`, `Pull dongle out`
   3 studies  motion studies, joint glyphs hidden, every joint at 0
 
 Numbers come from cad/params.json (written by `make cad`).  STEP carries neither joints nor colours (in SolidCraft), so both are made here."""
@@ -23,6 +24,7 @@ P = json.load(open(os.path.join(CAD, "params.json")))
 TRAVEL = P["travel"]
 COL = P["colors"]
 WL = P.get("wireless", {})
+LATCH_PRESS, LATCH_EJECT, DONGLE_OUT = 0.8, 5.0, 45.0      # hook latch: button travel, LB_EJECT of model.py, far enough to clear the wall
 
 
 def hexcol(rgb):
@@ -118,15 +120,21 @@ def build_stage1(M):
         _, kids = M.child_comps(DONGLE)
         dongle_comps = [c for c in kids if c["name"].startswith("dongle ")]
         pp = {c["name"]: c for c in kids if c["name"] in ("pp carrier", "pp spring", "pp pin")}
-        assert len(pp) == 3, "push-push parts missing: rebuild the STEP with the default latch"
-        cmds.append({"command": "component.create", "params": {"name": "Push-push latch", "parent": root, "activate": False}})
+        assert len(pp) in (0, 3), "push-push parts missing: rebuild the STEP"
+        if pp:
+            cmds.append({"command": "component.create", "params": {"name": "Push-push latch", "parent": root, "activate": False}})
         for c in pp.values():
             cmds.append({"command": "occurrence.reparent", "params": {"occurrence": c["occurrences"][0]["id"], "parent": "Push-push latch"}})
         rename(next(c for c in comps if c["name"] == DONGLE), "Dongle")
         for c in dongle_comps:
             col = "receiver" if c["name"].startswith("dongle shell") else "pcb" if c["name"] == "dongle PCB" else "usb" if "plug" in c["name"] else "part"
             paint[col].append(c["name"])
-        for src, new in (("pp carrier", "Push-push carrier"), ("pp spring", "Push-push spring"), ("pp pin", "Push-push follower pin")):
+        for src, new, col in (("receiver", "Dongle shell (closed)", "receiver"), ("latch pusher", "Latch pusher", "receiver"),
+                              ("latch button", "Latch release button", "case"), ("latch spring", "Latch spring", "metal")):      # the 6 mm case (hook latch)
+            c = next((c for c in comps if c["bodies"] and c["name"] == src), None)
+            if c:
+                rename(c, new, col)
+        for src, new in () if not pp else (("pp carrier", "Push-push carrier"), ("pp spring", "Push-push spring"), ("pp pin", "Push-push follower pin")):
             rename(pp[src], new, "receiver" if "carrier" in src else "metal")
 
     # ---- names and colours of the shared definitions ---------------------------------------------------------------------------------
@@ -138,16 +146,18 @@ def build_stage1(M):
     us = so["upper_stack"]
     sw_top_l, sw_bot_l = P["screws"]["top"]["length"], P["screws"]["bottom"]["length"]
     for cname, new, col in (("Standoffs", "Standoff M2 F-F hex AF %.1f x %g mm" % (so["across_flats"], so["lower_height"]), "standoff"),
-                            ("Spacers", "Spacer M2 round %g mm" % us["spacer_h"], "spacer"),
+                            ("Spacers", "Upper spacer, printed ring OD %g x %.2f mm" % (us["spacer_od"], us["spacer_h"]), "spacer"),
                             ("Washers", "Washer ISO 7092 M2 %g mm" % us["washer_t"], "washer")):
         hexes = 0
+        if not any(c["name"] == cname for c in comps):                 # no washers with the one-piece printed ring
+            continue
         for c in M.child_comps(cname)[1]:
             if cname == "Standoffs" and len(c["occurrences"]) == 1:           # the round one of STANDOFF_ROUND (H22)
                 rename(c, "Standoff M2 F-F round OD %g x %g mm (H22)" % (so.get("round_od", 3.0), so["lower_height"]), col)
             else:
                 rename(c, new + (" (rotated)" if hexes else ""), col)
                 hexes += 1
-    for cname, new, col in (("Screws (top)", "Screw top M2x%g button head" % sw_top_l, "screw"),
+    for cname, new, col in (("Screws (top)", "Screw top M2x%g %s" % (sw_top_l, P["screws"]["top"]["mode"].replace("button", "button head")), "screw"),
                             ("Screws (bottom)", "Screw bottom M2x%g countersunk" % sw_bot_l, "screw"),
                             ("Feet", "Foot %.1f mm" % P["thin"]["foot_h"], "foot")):
         rename(M.child_comps(cname)[1][0], new, col)
@@ -156,12 +166,13 @@ def build_stage1(M):
     rename(pk["guide"], "Plate glue guide line (white, underside)", "guide")
     ck = {c["name"]: c for c in M.child_comps("Case")[1]}
     rename(ck["case"], "Case tray", "case")
-    rename(ck["tape"], "Tape", "tape")
+    if "tape" in ck:
+        rename(ck["tape"], "Tape", "tape")
     bk = {c["name"]: c for c in M.child_comps("PCB assembly")[1]}
     rename(bk["pcb"], "PCB 4-layer 1.2 mm", "pcb")
     rename(bk["J1"], "USB-C receptacle J1", "usb")
     for src, new, col in (("button cap", "Power button cap", "case"), ("SW700", "Power switch SW700 XKB5858-Z-F", "part"),
-                          ("J700", "Cell connector J700 JST PH", "spacer"), ("U800", "Radio U800 E73", "part"), ("cell", "Battery YDL 403450", "cell")):
+                          ("J700", "Cell connector J700 JST PH", "spacer"), ("U800", "Radio U800 E73", "part"), ("cell", "Battery %g x %g x %g" % tuple(sorted(WL["cell"])), "cell")):
         c = next((c for c in comps if c["bodies"] and c["name"] == src), None)
         if c:
             rename(c, new, col)
@@ -200,6 +211,13 @@ def build_stage2(M, key_occ, pp, dongle_comps, made):
         cmds.append({"command": "joint.as_built", "params": {"type": "slider", "a": leafn["SW700"], "b": btn, "name": "Travel power button",
                                                              "at": {"occurrence": leafn["SW700"], "point": sw_t, "z": [0, 1, 0]},
                                                              "limits": [[-WL.get("button_full_push", 2.0), 0]], "quiet": True}})
+    if "latch button" in leafn:                                         # hook latch: the arm is part of the case and does not bend here
+        for part, name, lim in (("latch button", "Press latch button", [-LATCH_PRESS, 0]), ("latch pusher", "Latch pusher", [0, LATCH_EJECT]),
+                                ("receiver", "Pull dongle out", [0, DONGLE_OUT])):
+            c = next(c for c in comps if c["name"] == part)
+            cmds.append({"command": "joint.as_built", "params": {"type": "slider", "a": case, "b": leafn[part], "name": name,
+                                                                 "at": {"occurrence": leafn[part], "point": c["occurrences"][0]["transform"][3][:3], "z": [0, 1, 0]},
+                                                                 "limits": [lim], "quiet": True}})
     if pp:
         pw = WL["pushpush"]
         carrier = pp["pp carrier"]["occurrences"][0]["id"]
@@ -208,7 +226,7 @@ def build_stage2(M, key_occ, pp, dongle_comps, made):
         cmds.append({"command": "joint.as_built", "params": {"type": "slider", "a": case, "b": carrier, "name": "Push-push carrier",
                                                              "at": {"occurrence": carrier, "point": lead, "z": [0, 1, 0]},
                                                              "limits": [[-pw["push"], pw["proud"]]], "quiet": True}})
-        ej = WL.get("dongle_eject", {}).get("max", 45.2)
+        ej = (WL.get("dongle_eject") or {}).get("max", 45.2)
         cmds.append({"command": "joint.as_built", "params": {"type": "slider", "a": carrier, "b": dongle, "name": "Pull dongle out",
                                                              "at": {"occurrence": dongle, "point": lead, "z": [0, 1, 0]},
                                                              "limits": [[0, ej]], "quiet": True}})
@@ -221,17 +239,24 @@ def build_stage3(paint):
         cmds.append({"command": "appearance.assign", "params": {"components": names, "color": hexcol(COL[col]),
                                                                   "opacity": COL[col][3] if len(COL[col]) == 4 else 1}})
     btn = WL.get("button_full_push", 2.0)
-    pw = WL.get("pushpush", {"proud": 5.0, "push": 1.5})
-    ej = WL.get("dongle_eject", {}).get("max", 45.2)
+    pw = WL.get("pushpush") or {"proud": 5.0, "push": 1.5}
+    ej = (WL.get("dongle_eject") or {}).get("max", 45.2)
     cmds.append({"command": "motion.study", "params": {"name": "Press all keys", "steps": 10,
                  "keys": [{"joint": "Travel " + k["id"], "points": [[0, 0], [10, -TRAVEL]]} for k in sorted(P["keys"], key=lambda k: k["id"])]}})
     cmds.append({"command": "motion.study", "params": {"name": "Press power button", "steps": 10,
                  "keys": [{"joint": "Travel power button", "points": [[0, 0], [10, -btn]]}]}})
-    # latched (0) -> first push (-push) -> let go: the spring throws it out (+proud) -> second push (-push) -> let go: latched (0)
-    cmds.append({"command": "motion.study", "params": {"name": "Push-push eject", "steps": 40,
-                 "keys": [{"joint": "Push-push carrier", "points": [[0, 0], [8, -pw["push"]], [16, pw["proud"]], [24, -pw["push"]], [32, 0]]}]}})
-    cmds.append({"command": "motion.study", "params": {"name": "Pull dongle out", "steps": 20,
-                 "keys": [{"joint": "Pull dongle out", "points": [[0, 0], [20, ej]]}]}})
+    if not WL.get("pushpush"):
+        # button in: the hook lets go, the spring throws the dongle out LATCH_EJECT (pusher and dongle together), then it is pulled out by hand
+        cmds.append({"command": "motion.study", "params": {"name": "Eject dongle", "steps": 30,
+                     "keys": [{"joint": "Press latch button", "points": [[0, 0], [5, -LATCH_PRESS], [10, -LATCH_PRESS], [15, 0]]},
+                              {"joint": "Latch pusher", "points": [[0, 0], [5, 0], [10, LATCH_EJECT]]},
+                              {"joint": "Pull dongle out", "points": [[0, 0], [5, 0], [10, LATCH_EJECT], [30, DONGLE_OUT]]}]}})
+    else:
+        # latched (0) -> first push (-push) -> let go: the spring throws it out (+proud) -> second push (-push) -> let go: latched (0)
+        cmds.append({"command": "motion.study", "params": {"name": "Push-push eject", "steps": 40,
+                     "keys": [{"joint": "Push-push carrier", "points": [[0, 0], [8, -pw["push"]], [16, pw["proud"]], [24, -pw["push"]], [32, 0]]}]}})
+        cmds.append({"command": "motion.study", "params": {"name": "Pull dongle out", "steps": 20,
+                     "keys": [{"joint": "Pull dongle out", "points": [[0, 0], [20, ej]]}]}})
     cmds.append({"command": "browser.visibility", "params": {"folder": "joints", "visible": False}})
     return cmds
 
