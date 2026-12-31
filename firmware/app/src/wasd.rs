@@ -35,7 +35,7 @@ use steno_common::keytable::SCAN_STEPS;
 use steno_common::sampler::{CHAIN_NS, LAST_NS, STEP_NS};
 use steno_common::timing::{MUX_SETTLE_NS, conversion_ns};
 use steno_common::wasd::{self, Fast, flag};
-use steno_common::wasd_meter::Meter;
+use steno_common::wasd_meter::{Completion, Meter};
 
 use crate::scan::VisitHw;
 use crate::{Pass, Shared, hot, scan_shared};
@@ -471,6 +471,8 @@ static METER: Mutex<ThreadModeRawMutex, RefCell<Option<&'static mut Meter>>> =
 static USAGES: [AtomicU8; wasd::KEYS] = [const { AtomicU8::new(0) }; wasd::KEYS];
 /// The reports written to the endpoint while it is on: the four keys' bits and the host's count before it.
 static WRITTEN: Channel<CriticalSectionRawMutex, (u8, u32), 8> = Channel::new();
+/// In `WRITTEN`'s bits: the report waited for the one before it, whose completion could be taken for its own.
+const UNTIMED: u8 = 1 << 7;
 /// The one that is still in the endpoint, + 1 << 8 (0: none), and its count.
 static WAITING: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 
@@ -486,14 +488,17 @@ pub fn init() {
     METER.lock(|c| *c.borrow_mut() = Some(m));
 }
 
-/// `hid_task` wrote `r` to the endpoint; the host had taken `before` reports.
-pub fn written(r: &NkroReport, before: u32) {
+/// `hid_task` wrote `r` to the endpoint; the host had taken `before` reports when it was asked to, `after` when it was done.
+pub fn written(r: &NkroReport, before: u32, after: u32) {
     let mut bits = 0;
     for (n, u) in USAGES.iter().enumerate() {
         let u = u.load(Relaxed);
         if u != 0 && r.contains(u) {
             bits |= 1 << n;
         }
+    }
+    if after != before {
+        bits |= UNTIMED;
     }
     let _ = WRITTEN.try_send((bits, before));
 }
@@ -527,14 +532,16 @@ fn measure(m: &mut Meter, s: &Shared, p: &Pass, try_now: bool, t0: u32) {
             }
             w => (w as u8, WAITING[1].load(Relaxed)),
         };
-        match count.wrapping_sub(before) {
-            0 => {
+        let after = before.wrapping_add(u32::from(bits & UNTIMED != 0));
+        let bits = bits & !UNTIMED;
+        match Completion::of(before, after, count) {
+            Completion::Waiting => {
                 WAITING[0].store(u32::from(bits) | 1 << 8, Relaxed);
                 WAITING[1].store(before, Relaxed);
                 break;
             }
-            1 => m.taken(bits, at),
-            _ => m.missed(bits),
+            Completion::Last => m.taken(bits, at),
+            Completion::Unknown => m.missed(bits),
         }
         WAITING[0].store(0, Relaxed);
     }

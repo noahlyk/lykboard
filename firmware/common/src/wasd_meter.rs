@@ -65,6 +65,34 @@ impl Timed {
     }
 }
 
+/// When the host took a report, by its count of reports taken.
+///
+/// `before`, `after`: the count before the write to the endpoint was asked for and when it was done. A write waits for the
+/// report before it to be taken: then the count moves under it, and the next completion seen may be either's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Completion {
+    /// Not yet.
+    Waiting,
+    /// The last one the host took is this one.
+    Last,
+    /// Not known: another was taken around it.
+    Unknown,
+}
+
+impl Completion {
+    /// With `count` reports taken now.
+    pub const fn of(before: u32, after: u32, count: u32) -> Self {
+        if after != before {
+            return Self::Unknown;
+        }
+        match count.wrapping_sub(before) {
+            0 => Self::Waiting,
+            1 => Self::Last,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 /// Readings kept of each key, and the travel whose readings the line goes through, LSB.
 const KEPT: usize = 8;
 const FIT_LSB: i32 = 80;

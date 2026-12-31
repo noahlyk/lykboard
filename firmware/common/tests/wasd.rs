@@ -22,7 +22,7 @@ use steno_common::protocol::Request;
 use steno_common::service::ProfileService;
 use steno_common::socd::{SocdMode, SocdPair};
 use steno_common::wasd::{self, Bound, Fast, Hw, KEYS, Read, Stop, Visit, flag, plan};
-use steno_common::wasd_meter::Meter;
+use steno_common::wasd_meter::{Completion, Meter};
 
 const REST: u16 = 2000;
 const SPAN: u16 = 1500;
@@ -1424,4 +1424,21 @@ fn a_fallback_right_after_two_opposing_presses_keeps_the_direction() {
         }
     }
     assert!(bad.is_empty(), "{} of 192:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Shift and W within one microframe: W's report waits in the write until the host has taken Shift's, whose completion is
+/// not W's.
+#[test]
+fn a_report_is_not_timed_by_the_one_before_it() {
+    // Shift's: asked for and written with 7 taken, nothing before it in the endpoint
+    assert_eq!(Completion::of(7, 7, 7), Completion::Waiting);
+    assert_eq!(Completion::of(7, 7, 8), Completion::Last);
+    // W's: asked for with Shift's still there, written when that was taken. Never timed, also not by the count's
+    // next step, which may have come before the write was seen to be done
+    for count in 8..11 {
+        assert_eq!(Completion::of(7, 8, count), Completion::Unknown);
+    }
+    // looked at too late, another one after it was taken; and the count's wrap
+    assert_eq!(Completion::of(7, 7, 9), Completion::Unknown);
+    assert_eq!(Completion::of(u32::MAX, u32::MAX, 0), Completion::Last);
 }

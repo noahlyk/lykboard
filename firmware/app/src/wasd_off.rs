@@ -41,7 +41,7 @@ pub fn give(_: &Reports, _: impl FnOnce()) -> bool {
 }
 pub const fn in_fifo(_: u32) {}
 pub const fn taken(_: u32) {}
-pub const fn written(_: &NkroReport, _: u32) {}
+pub const fn written(_: &NkroReport, _: u32, _: u32) {}
 pub const fn end_of_pass(_: &Pass, _: bool, _: u32) {}
 pub fn diag() -> DiagWasd {
     DiagWasd::default()

@@ -976,7 +976,7 @@ async fn usb_run(mut usb: UsbDevice<'static, UsbDriver>) -> ! {
 #[embassy_executor::task]
 async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
     use steno_common::diag::latency;
-    // the scan start of the report last written and the host's count of reports taken before it
+    // the scan start of the report last written and the host's count of reports taken before and after its write
     let mut timed = None;
     let mut out = [0u8; NKRO_REPORT_LEN];
     loop {
@@ -999,8 +999,10 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
         // The report before this one: when the host took it (`lykboard_board::usb::keyboard_sent`). Not timed when it
         // is still in the endpoint (this report came within the same microframe).
         if let Some((Some(t0), sent, fast)) = timed.take() {
+            use steno_common::wasd_meter::Completion;
             let (n, at) = lykboard_board::usb::keyboard_sent();
-            if n.wrapping_sub(sent) == 1 {
+            let (before, after) = sent;
+            if Completion::of(before, after, n) == Completion::Last {
                 diag::report_at(latency::HOST, t0, at);
                 if let Some(since) = fast {
                     wasd::taken(at.wrapping_sub(since));
@@ -1038,9 +1040,11 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
                     wasd::in_fifo(now.wrapping_sub(t0));
                 }
             }
-            timed = Some((t0, sent_before, fast.then_some(now)));
+            // (more than before the write: it waited for the report before it to be taken)
+            let sent_after = lykboard_board::usb::keyboard_sent().0;
+            timed = Some((t0, (sent_before, sent_after), fast.then_some(now)));
             if wasd::metering() {
-                wasd::written(&r.keyboard, sent_before);
+                wasd::written(&r.keyboard, sent_before, sent_after);
             }
             diag::REPORTS_SENT.fetch_add(1, Ordering::Relaxed);
         } else {
