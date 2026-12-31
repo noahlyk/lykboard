@@ -1012,7 +1012,7 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
         // (only a report of a pass that ran in full is timed: the typer's have no scan that saw their key)
         let t0 = diag::report_t0();
         let fast = diag::report_fast();
-        if r.bootloader || BOOT_ASKED.load(Ordering::Relaxed) {
+        if boot_asked() {
             // Let the host see every key released before the device disappears, but never wait for a host that
             // is not polling (suspended, or a BIOS that stopped reading): the reboot must happen.
             let n = KEYBOARD.encode(&NkroReport::default(), &mut out);
@@ -1029,7 +1029,7 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
         let wrote = kb.write(&out[..n]).await;
         WRITE.store(if wrote.is_ok() { 0 } else { FAILED }, Ordering::Relaxed);
         if wrote.is_err() {
-            BOOT_ASKED.store(false, Ordering::Relaxed);
+            BOOT_ASKED.store(0, Ordering::Relaxed);
         }
         // Every report taken is counted on its way out: one that is in no counter never left the board
         if wrote.is_ok() {
@@ -1732,8 +1732,8 @@ fn signal_report(r: Reports) {
         diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
     }
     diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
-    if r.bootloader && WRITE.load(Ordering::Relaxed) == WRITING {
-        BOOT_ASKED.store(true, Ordering::Relaxed);
+    if r.bootloader {
+        BOOT_ASKED.store(now_ms().max(1), Ordering::Relaxed);
     }
     REPORTS.signal(r);
 }
@@ -1766,9 +1766,23 @@ fn endpoint_has() -> Option<NkroReport> {
 static WRITE: AtomicU8 = AtomicU8::new(0);
 const WRITING: u8 = 1;
 const FAILED: u8 = 2;
-/// The bootloader key's report came while the one before it waited in the endpoint: the reboot is still meant when a
-/// newer report has taken its place in the slot. Not kept past a failed write (a cable pulled before it was taken).
-static BOOT_ASKED: AtomicBool = AtomicBool::new(false);
+/// When the bootloader key last asked for the reboot, milliseconds (0: it did not): still meant when a newer report has
+/// taken its report's place in the slot behind a busy endpoint. Not past a failed write (a cable pulled before it was
+/// taken), nor past `BOOT_ASKED_MS`: a computer that was asleep would have the board restart when it wakes up.
+static BOOT_ASKED: AtomicU32 = AtomicU32::new(0);
+const BOOT_ASKED_MS: u32 = 1000;
+
+/// The bootloader key asks for the reboot, and did so just now.
+fn boot_asked() -> bool {
+    match BOOT_ASKED.load(Ordering::Relaxed) {
+        0 => false,
+        at if now_ms().wrapping_sub(at) < BOOT_ASKED_MS => true,
+        _ => {
+            BOOT_ASKED.store(0, Ordering::Relaxed);
+            false
+        }
+    }
+}
 
 /// A pass's keyboard report, changed, handed over at its end. Returns the cycles from the pass's start (`t0`).
 #[inline(never)]

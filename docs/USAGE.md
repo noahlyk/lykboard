@@ -171,7 +171,7 @@ Keys not listed do what they do without Fn. A key keeps the action it had when i
 | H J K L | Left, Down, Up, Right |
 | \ | Lock screen |
 | Z X C V | Mail, Files, Calculator, Task manager |
-| B | **bootloader** |
+| B | **bootloader** (with the computer asleep it may do nothing: press it again once it is awake; a press more than a second old is forgotten) |
 | N M , . / | Back, Forward, Reload, Search, Browser home |
 
 ## Mouse layer (hold the key left of Q)
