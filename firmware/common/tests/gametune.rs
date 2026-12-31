@@ -40,7 +40,10 @@ use steno_common::gametune::{
 };
 use steno_common::keytable::NUM_KEYS;
 use steno_common::noisefloor::NoiseFloor;
-use steno_common::profile::{GAMING_SLOT, KeyParams, ProfileSet, TYPING_SLOT, field};
+use steno_common::profile::{
+    GAMING_SLOT, HEADER_LEN, KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, PAGE_BYTES, PAGE_LEN,
+    ProfileSet, SLOT_LEN, TYPING_SLOT, field,
+};
 use steno_common::rt::RtConfig;
 
 const K: usize = 20;
@@ -397,6 +400,50 @@ fn a_moved_rest_does_not_hold_a_key_for_ever() {
     let mut b = Board::new();
     assert!(b.run(90, 280.0));
     assert!(!b.run(90, 60.0));
+}
+
+/// A firmware from before the marks reads the page up to its CRC only (`b[..page_len]` of its `deserialize`) and
+/// refuses a key flag beyond bits 0 and 1: with marks that part is byte for byte the page without them.
+#[test]
+fn a_page_with_marks_is_the_same_page_to_an_older_firmware() {
+    let plain = ProfileSet::defaults();
+    let page = plain.serialize();
+    assert!(
+        page[PAGE_LEN..].iter().all(|&b| b == 0xFF),
+        "no marks: as before"
+    );
+    let mut marked = plain.clone();
+    for k in [0, K, NUM_KEYS - 1] {
+        marked.slots[GAMING_SLOT].keys[k].tune = true;
+        let bytes = marked.serialize();
+        assert_eq!(bytes[..PAGE_LEN], page[..PAGE_LEN]);
+        for s in 0..NUM_SLOTS {
+            for k in 0..NUM_KEYS {
+                let flags = bytes[HEADER_LEN + s * SLOT_LEN + k * KEY_PARAMS_LEN + 12];
+                assert_eq!(flags & !3, 0);
+            }
+        }
+        assert_eq!(ProfileSet::deserialize(&bytes), Ok(marked.clone()));
+        // cut at the CRC, or its padding damaged: the same profiles without marks
+        assert_eq!(
+            ProfileSet::deserialize(&bytes[..PAGE_LEN]),
+            Ok(plain.clone())
+        );
+        for at in PAGE_LEN..PAGE_BYTES {
+            for bit in 0..8 {
+                let mut b = bytes;
+                b[at] ^= 1 << bit;
+                let back = ProfileSet::deserialize(&b).unwrap();
+                assert_eq!(back, plain, "byte {at} bit {bit}");
+            }
+        }
+    }
+    let mut all = plain;
+    all.slots[GAMING_SLOT]
+        .keys
+        .iter_mut()
+        .for_each(|k| k.tune = true);
+    assert_eq!(ProfileSet::deserialize(&all.serialize()), Ok(all));
 }
 
 #[test]

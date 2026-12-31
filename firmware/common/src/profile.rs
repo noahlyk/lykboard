@@ -21,6 +21,7 @@
 //! | 14                | 2     | reserved, 0                                                   |
 //! | 16 + s * SLOT_LEN | ...   | slot s: `NUM_KEYS` x `KEY_PARAMS_LEN`, `MAX_SOCD_PAIRS` x `SOCD_PAIR_LEN`, `EXTRAS_LEN` (WASD mode, depth binds), `STROKE_LEN` (depth-aware stroke settings and the Plover HID mode, version 3 and later) |
 //! | `PAGE_CRC_OFFSET` | 4     | CRC-32 of everything before it                                |
+//! | `PAGE_LEN`        | 12    | padding: 0xFF, or the gaming slot's tuning marks (`KeyParams::tune`): a bit a key (10 bytes) and the low half of its CRC-32. A firmware from before them does not read past the CRC: it loads the page as ever and its next save drops them |
 //!
 //! Extras byte 0 carries the WASD mode in bits 0-3 and the stick SOCD in bits 4-6 (`stick::StickSocd`; 0 = `auto` in
 //! every page written before it): same layout and version, a page saved before loads unchanged.
@@ -113,7 +114,8 @@ const FLAG_RAPID_TRIGGER: u8 = 1 << 0;
 /// Rapid trigger follows the key's binding (`rtauto`). Always stored together with `FLAG_RAPID_TRIGGER` by this
 /// firmware; a stored page or request with only this bit is read the same.
 const FLAG_RT_AUTO: u8 = 1 << 1;
-/// `KeyParams::tune`. A firmware from before it refuses a page holding one, so it is only set on request.
+/// `KeyParams::tune`, on the wire only: on the page it would make a firmware from before it refuse every profile. The
+/// page has the marks behind its CRC (`marks_bytes`).
 const FLAG_TUNE: u8 = 1 << 2;
 
 /// Rapid trigger mode of one key, as the host sees it.
@@ -451,6 +453,45 @@ impl Profile {
     }
 }
 
+/// Bytes of the padding that hold the marks; the check is behind them.
+const MARKS_LEN: usize = NUM_KEYS.div_ceil(8);
+const SPARE: usize = PAGE_BYTES - PAGE_LEN;
+
+/// The gaming slot's `KeyParams::tune` marks as the page's padding holds them: a bit a key (bit k of the bitmap, the
+/// bits past the last key 0) and the low 16 bits of its CRC-32. No mark: all 0xFF, the padding of a page without them.
+fn marks_bytes(keys: &[KeyParams; NUM_KEYS]) -> [u8; SPARE] {
+    let mut b = [0xFF; SPARE];
+    if keys.iter().all(|k| !k.tune) {
+        return b;
+    }
+    b[..MARKS_LEN].fill(0);
+    for (i, k) in keys.iter().enumerate() {
+        b[i / 8] |= u8::from(k.tune) << (i % 8);
+    }
+    let check = marks_check(&b);
+    b[MARKS_LEN..MARKS_LEN + 2].copy_from_slice(&check);
+    b
+}
+
+fn marks_check(b: &[u8]) -> [u8; 2] {
+    let mut crc = Crc32::new();
+    crc.update(&b[..MARKS_LEN]);
+    let c = crc.finish().to_le_bytes();
+    [c[0], c[1]]
+}
+
+/// Sets the marks from the padding; anything but a bitmap with its check is no marks.
+fn read_marks(b: &[u8], keys: &mut [KeyParams; NUM_KEYS]) {
+    if b[MARKS_LEN..MARKS_LEN + 2] != marks_check(b) || b[NUM_KEYS / 8] >> (NUM_KEYS % 8) != 0 {
+        return;
+    }
+    for (i, k) in keys.iter_mut().enumerate() {
+        k.tune = b[i / 8] >> (i % 8) & 1 != 0;
+    }
+}
+
+const _: () = assert!(SPARE >= MARKS_LEN + 2 && !NUM_KEYS.is_multiple_of(8));
+
 /// All slots and the one to boot into: the contents of the flash page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileSet {
@@ -506,6 +547,7 @@ impl ProfileSet {
             let mut o = HEADER_LEN + s * SLOT_LEN;
             for k in &slot.keys {
                 b[o..o + KEY_PARAMS_LEN].copy_from_slice(&k.encode());
+                b[o + KEY_PARAMS_LEN - 1] &= !FLAG_TUNE;
                 o += KEY_PARAMS_LEN;
             }
             for p in &slot.socd {
@@ -523,6 +565,7 @@ impl ProfileSet {
         let mut crc = Crc32::new();
         crc.update(&b[..PAGE_CRC_OFFSET]);
         b[PAGE_CRC_OFFSET..PAGE_LEN].copy_from_slice(&crc.finish().to_le_bytes());
+        b[PAGE_LEN..].copy_from_slice(&marks_bytes(&self.slots[GAMING_SLOT].keys));
         b
     }
 
@@ -579,7 +622,9 @@ impl ProfileSet {
         for (s, slot) in set.slots.iter_mut().enumerate() {
             let mut o = HEADER_LEN + s * slot_len;
             for k in &mut slot.keys {
-                *k = KeyParams::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
+                *k = KeyParams::decode(&b[o..])
+                    .filter(|k| !k.tune)
+                    .ok_or(PageError::BadContent(s))?;
                 o += KEY_PARAMS_LEN;
             }
             for p in &mut slot.socd {
@@ -610,6 +655,11 @@ impl ProfileSet {
         if version < PAGE_VERSION_V5 {
             // slot 3 was `practice` (typing's numbers): it is `raw` now
             set.slots[RAW_SLOT] = Profile::default_for_slot(RAW_SLOT);
+        }
+        if version == PAGE_VERSION
+            && let Some(spare) = b.get(PAGE_LEN..PAGE_BYTES)
+        {
+            read_marks(spare, &mut set.slots[GAMING_SLOT].keys);
         }
         Ok(set)
     }
