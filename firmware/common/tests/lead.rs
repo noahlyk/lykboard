@@ -10,8 +10,11 @@
 #![allow(clippy::pedantic, clippy::nursery)]
 
 use steno_common::calib::{CalPage, Calibration, KeyCal};
+use steno_common::engine::KeyTarget;
 use steno_common::frontend::Frontend;
 use steno_common::keytable::NUM_KEYS;
+use steno_common::noisefloor::NoiseFloor;
+use steno_common::profile::{KeyParams, field};
 use steno_common::protocol::Request;
 use steno_common::service::ProfileService;
 
@@ -55,6 +58,32 @@ impl Board {
         Self::with(lead, slot, NOISE_PP, NOISE_PP)
     }
 
+    /// ... and marked for tuning to that noise (`gametune`), if `tune`.
+    fn tuned(lead: bool, slot: u8, noise: u16, noise_bottom: u16, tune: bool) -> Self {
+        let mut b = Self::with(lead, slot, noise, noise_bottom);
+        if tune {
+            let page = CalPage {
+                keys: [KeyCal {
+                    rest: REST,
+                    bottom: REST + SPAN,
+                    noise,
+                    noise_bottom,
+                }; NUM_KEYS],
+                radio: false,
+            };
+            let cal = Calibration::from_page(&page);
+            let e = &mut b.svc.engine;
+            e.set_noise_floor(Some(NoiseFloor::from_calibration(&cal)));
+            let params = KeyParams {
+                tune: true,
+                ..KeyParams::gaming()
+            };
+            e.set_key_params(slot.into(), field::TUNE, KeyTarget::All, &params)
+                .unwrap();
+        }
+        b
+    }
+
     /// Keys calibrated with a noise band of `noise` LSB peak to peak at rest and `noise_bottom` held down.
     fn with(lead: bool, slot: u8, noise: u16, noise_bottom: u16) -> Self {
         let page = CalPage {
@@ -87,10 +116,15 @@ impl Board {
         let leads = self.front.leads();
         assert!(self.lead || leads.is_empty());
         let mut fed = self.depth;
-        engine.lead_begin(leads, &mut fed);
+        let led = engine.lead_begin(leads, &mut fed);
+        self.front.led(led);
         engine.process(&fed);
         engine.lead_end();
         let out = *engine.outputs();
+        self.front.note_down(
+            &core::array::from_fn(|i| engine.actuated(i)),
+            &core::array::from_fn(|i| engine.actuation(i)),
+        );
         self.front
             .set_lead(self.lead, engine.steps_stamp(), |i| engine.least_step(i));
         for k in 0..NUM_KEYS {
@@ -192,7 +226,7 @@ fn the_same_edges_and_earlier() {
                 let total = u32::from(SPAN) / speed + 2;
                 let mut at = [None::<u32>; 4];
                 for (dir, base) in [(1.0, 0.0), (-1.0, f64::from(SPAN))] {
-                    for t in 0..total + 120 {
+                    for t in 0..total + 200 {
                         let moved = (f64::from(t) + phase) * f64::from(speed);
                         let level = (base + dir * moved).clamp(0.0, f64::from(SPAN));
                         raw[key] = (f64::from(REST) + level + sigma * rng.gauss()).round() as u16;
@@ -435,13 +469,22 @@ fn a_stop_near_the_actuation_point_is_one_press() {
     let key = 10;
     let span = f64::from(SPAN);
     let mut failed = String::new();
-    for (slot, noise, bottom) in [(0u8, 9u16, 24u16), (0, 24, 9), (1, 9, 24), (1, 24, 9)] {
+    for (slot, noise, bottom, tuned) in [
+        (0u8, 9u16, 24u16, false),
+        (0, 24, 9, false),
+        (1, 9, 24, false),
+        (1, 24, 9, false),
+        // (gaming keys tuned to their noise: the point is about 90 LSB from rest, the top dead zone ends at 45)
+        (0, 9, 9, true),
+        (0, 9, 24, true),
+        (0, 14, 9, true),
+    ] {
         let sigma = f64::from(noise.min(bottom)) / 6.0;
         let mut rng = Rng(177 + u64::from(noise));
         let (mut hits, mut doubled, mut filter_doubled, mut stuck) = (0u32, 0u32, 0u32, 0u32);
         // the profile's own points, LSB from rest
         let (act, up_at) = {
-            let mut b = Board::with(false, slot, noise, bottom);
+            let mut b = Board::tuned(false, slot, noise, bottom, tuned);
             b.scan(&[REST; NUM_KEYS]);
             let c = *b.svc.engine.running_config(key).unwrap();
             let lsb = |d: u16| {
@@ -449,6 +492,7 @@ fn a_stop_near_the_actuation_point_is_one_press() {
                 (f64::from(c.top_deadzone) + f64::from(d) * f64::from(usable) / 1000.0) / 1000.0
                     * span
             };
+            assert_eq!(tuned, c.actuation < 100 && slot == 0, "{c:?}");
             (lsb(c.actuation), lsb(c.reset_point()))
         };
         for down in [true, false] {
@@ -467,8 +511,8 @@ fn a_stop_near_the_actuation_point_is_one_press() {
                             };
                             let size = base + f64::from(rng.next() % 100) / 10.0;
                             let mut boards = [
-                                Board::with(true, slot, noise, bottom),
-                                Board::with(false, slot, noise, bottom),
+                                Board::tuned(true, slot, noise, bottom, tuned),
+                                Board::tuned(false, slot, noise, bottom, tuned),
                             ];
                             let mut raw = [REST; NUM_KEYS];
                             for t in 0..120 {
@@ -495,7 +539,7 @@ fn a_stop_near_the_actuation_point_is_one_press() {
                                 doubled += 1;
                                 if doubled <= 3 {
                                     failed += &format!(
-                                        "\nslot {slot} noise {noise}/{bottom}: {} to {off} % of the point at {speed}, rebound {size} over {len}, decay {decay}: {l} presses leading, {f} filtered",
+                                        "\nslot {slot} noise {noise}/{bottom} tuned {tuned}: {} to {off} % of the point at {speed}, rebound {size} over {len}, decay {decay}: {l} presses leading, {f} filtered",
                                         if down { "down" } else { "up" }
                                     );
                                 }
@@ -512,11 +556,11 @@ fn a_stop_near_the_actuation_point_is_one_press() {
             }
         }
         eprintln!(
-            "slot {slot} noise {noise}/{bottom}: {hits} stops near the point, doubled leading {doubled}, by the filter {filter_doubled}, ending wrong {stuck}"
+            "slot {slot} noise {noise}/{bottom} tuned {tuned}: {hits} stops near the point, doubled leading {doubled}, by the filter {filter_doubled}, ending wrong {stuck}"
         );
         if doubled + stuck != 0 {
             failed += &format!(
-                "\nslot {slot} noise {noise}/{bottom}: {doubled} doubled, {stuck} ending wrong"
+                "\nslot {slot} noise {noise}/{bottom} tuned {tuned}: {doubled} doubled, {stuck} ending wrong"
             );
         }
     }
@@ -573,7 +617,7 @@ fn only_rapid_trigger_sees_a_leading_reading() {
         let mut led = 0;
         for t in 0..20_000u32 {
             let level = |t: u32| -> u16 {
-                match t % 200 {
+                match t % 600 {
                     n @ 0..=19 => n as u16 * 75,
                     20..=99 => SPAN,
                     n @ 100..=119 => (120 - n as u16) * 75,
@@ -597,5 +641,66 @@ fn only_rapid_trigger_sees_a_leading_reading() {
             }
         }
         assert!(led > 100);
+    }
+}
+
+/// Double taps as fast as a finger can, and faster: the second press comes after 1 to 40 ms at the top. Both boards see
+/// both presses, the leading one never later; it leads the second one too once the key has rested for up to two
+/// visits (19 ms), before that the second press is the filter's own.
+#[test]
+fn a_fast_double_tap_is_two_presses_and_never_later() {
+    let key = 10;
+    for tuned in [false, true] {
+        let mut rng = Rng(5);
+        for gap_ms in [1u32, 2, 5, 10, 15, 20, 30, 40] {
+            let (mut first, mut sooner) = (0, 0);
+            for _ in 0..200 {
+                let mut boards = [
+                    Board::tuned(true, 0, 9, 9, tuned),
+                    Board::tuned(false, 0, 9, 9, tuned),
+                ];
+                let mut raw = [REST; NUM_KEYS];
+                let mut at = [[0u32; 4]; 2];
+                let speed = 40.0 + f64::from(rng.next() % 80);
+                let stroke = (f64::from(SPAN) / speed).ceil() as u32 + 1;
+                let one = 2 * stroke + 40;
+                let wait = 160 + rng.next() % 80;
+                for t in 0..wait + 2 * (one + gap_ms * 8) + 100 {
+                    let into = t
+                        .checked_sub(wait)
+                        .map(|t| (t / (one + gap_ms * 8), t % (one + gap_ms * 8)));
+                    let level = match into {
+                        Some((0 | 1, n)) if n < stroke => speed * f64::from(n),
+                        Some((0 | 1, n)) if n < stroke + 40 => f64::from(SPAN),
+                        Some((0 | 1, n)) if n < one => {
+                            f64::from(SPAN) - speed * f64::from(n - stroke - 40)
+                        }
+                        _ => 0.0,
+                    }
+                    .clamp(0.0, f64::from(SPAN));
+                    raw[key] = (f64::from(REST) + level + 1.5 * rng.gauss()).round() as u16;
+                    for (b, at) in boards.iter_mut().zip(&mut at) {
+                        let n = b.edges[key] as usize;
+                        b.scan(&raw);
+                        if b.edges[key] as usize > n {
+                            assert!(n < 4, "tuned {tuned} gap {gap_ms} ms: a fifth edge");
+                            at[n] = t;
+                        }
+                    }
+                }
+                assert_eq!([boards[0].edges[key], boards[1].edges[key]], [4, 4]);
+                for (l, f) in at[0].iter().zip(&at[1]) {
+                    assert!(l <= f, "tuned {tuned} gap {gap_ms} ms: {at:?}");
+                }
+                first += u32::from(at[0][0] < at[1][0]);
+                sooner += u32::from(at[0][2] < at[1][2]);
+            }
+            eprintln!(
+                "tuned {tuned}: {gap_ms} ms at the top: the first press came sooner {first} and the second {sooner} of 200 times"
+            );
+            // (a tuned key's point is so near its rest that a fast key is there within two readings, half the time)
+            let least = if tuned { 60 } else { 140 };
+            assert!(first > least && (gap_ms < 20 || sooner > least));
+        }
     }
 }

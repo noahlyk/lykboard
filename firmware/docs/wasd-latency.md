@@ -34,9 +34,11 @@ let go and pressed again. And the band (up to 60 LSB) could exceed gaming's rele
   reading in a row beyond the band;
 - rapid trigger's deepest point is the filtered value's; releases, and presses again inside the zone, are the
   filter's alone;
-- it presses only a key that has been all the way up since it was last down, and that key is **on trial** until the
-  filtered travel is at the actuation point too: it stays down through a rebound, and the trial ends at the latest
-  after 48 scans (6 ms) or when the key is all the way up, so it cannot stick (`Engine::lead_begin`);
+- it presses only a key that has been at rest for a whole visit's interval (9.5 ms) since it was last down
+  (`Frontend::led`), and that key is **on trial** until the filtered travel is at the actuation point too: it stays
+  down through a rebound, and the trial ends at the latest after 48 scans (6 ms), whatever the depth, so it cannot
+  stick (`Engine::lead_begin`). A second tap less than 10 to 19 ms after the key is back up is pressed by the
+  filter, as without the lead; a touch that the filter never sees reach the point lasts up to 6 ms;
 - every depth but the one that presses is the filtered one: depth binds, SOCD by depth and the analog stick read what
   they read without the lead;
 - the band is the key's noise, at most a third of its smallest step in force (18 LSB on a 1,500 LSB key in gaming); a
@@ -48,7 +50,9 @@ edge that the filter alone does not. The filter's own doubled keys on the larger
 fix, not the lead's.
 
 Stops and turn-rounds from 8 % of the travel above each profile's own actuation point to 5 % below it, with the same
-rebounds (46,080 of them): the lead doubled 1,619 presses before the trial and none with it.
+rebounds (46,080 of them): the lead doubled 1,619 presses before the trial and none with it. Keys tuned to their noise
+(`gametune`: the point about 90 LSB from rest, the top dead zone to 45) on the same stops: 1,190 of 34,560 while the
+trial ended, and a key counted as rested, at depth 0 at once; none now.
 
 **What it costs**: leading releases too was tried with 3, 4 and 5 readings in a row and margins up to 18 LSB. Every variant
 that kept any of the gain doubled some keys the filter does not: a rebound a little over the release step turns round

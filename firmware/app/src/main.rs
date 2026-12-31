@@ -2042,7 +2042,8 @@ fn led_rapid_trigger(s: &mut Shared) {
     let leads = s.front.leads();
     // a key on trial is fed its actuation point's depth, for this pass of the engine alone
     let mut fed = s.distance;
-    engine.lead_begin(leads, &mut fed);
+    let led = engine.lead_begin(leads, &mut fed);
+    s.front.led(led);
     hot::rapid_trigger(engine, &fed);
     engine.lead_end();
 }

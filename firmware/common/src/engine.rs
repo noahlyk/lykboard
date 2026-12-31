@@ -260,24 +260,21 @@ impl Engine {
     /// `depths` is the scan's, the filtered travel, for the engine alone: here the keys on trial, those that a leading
     /// reading pressed and whose filtered depth has not been at the actuation point yet, get the actuation point's, so they stay down through a rebound that the filter alone would not have seen as a release (it had
     /// no press yet). The trial ends when the filtered depth is at the point (from then on the key is the filter's, as
-    /// if it had pressed it), when the key is all the way up, or after `TRIAL_SCANS`: then the filtered depth
-    /// decides, so a key cannot stick.
+    /// if it had pressed it) or after `TRIAL_SCANS`, whatever the depth: then the filtered depth decides, so a key
+    /// cannot stick. Not when the key is all the way up: a key with a low point (`gametune`) rebounds into its top
+    /// dead zone.
     ///
-    /// A reading presses only a key that has been all the way up since it was last down (`KeyState::rested`): one that
-    /// turns round just above the point on its way up is read filtered.
-    pub fn lead_begin(&mut self, leads: &[Led], depths: &mut [u16; NUM_KEYS]) {
+    /// Returns the keys pressed by a reading now, bit k = key k: for `Frontend::led`.
+    pub fn lead_begin(&mut self, leads: &[Led], depths: &mut [u16; NUM_KEYS]) -> u128 {
         let mut kept = 0;
+        let mut pressed = 0;
         for n in 0..usize::from(self.n_trials) {
             let mut t = self.trials[n];
             let i = usize::from(t.key);
             t.depth = self.scaler[i].apply(depths[i]);
             t.deepest = t.deepest.max(t.depth);
             t.left -= 1;
-            if t.left == 0
-                || t.depth == 0
-                || t.depth >= self.cfg[i].actuation
-                || !self.rt[i].pressed()
-            {
+            if t.left == 0 || t.depth >= self.cfg[i].actuation || !self.rt[i].pressed() {
                 self.rt[i].set_deepest(t.deepest);
                 self.memo = false;
                 continue;
@@ -293,7 +290,7 @@ impl Engine {
             let depth = self.scaler[i].apply(depths[i]);
             let now = self.scaler[i].apply(l.now);
             let act = self.cfg[i].actuation;
-            if kept < LEAD_SLOTS && self.rt[i].rested() && depth < act && now >= act {
+            if kept < LEAD_SLOTS && self.rt[i].idle() && depth < act && now >= act {
                 self.trials[kept] = Trial {
                     key: l.key,
                     left: TRIAL_SCANS,
@@ -301,6 +298,7 @@ impl Engine {
                     deepest: depth,
                 };
                 kept += 1;
+                pressed |= 1 << i;
             }
         }
         self.n_trials = kept as u8;
@@ -308,6 +306,7 @@ impl Engine {
             let i = usize::from(t.key);
             depths[i] = self.act_depth(i);
         }
+        pressed
     }
 
     /// After it: rapid trigger's deepest points of the keys on trial are what their filtered depths have reached.

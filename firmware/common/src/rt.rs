@@ -130,8 +130,7 @@ impl Scaler {
 pub struct KeyState {
     pressed: bool,
     in_zone: bool,
-    /// Deepest point while pressed, highest point while released inside the zone; outside it the highest since the key
-    /// was last down (0: it has been all the way up).
+    /// Deepest point while pressed, highest point while released inside the zone.
     extreme: u16,
 }
 
@@ -151,12 +150,6 @@ impl KeyState {
     /// Fully up: not pressed and not in the rapid trigger zone, so a mode change cannot cut a stroke in half.
     pub const fn idle(&self) -> bool {
         !self.pressed && !self.in_zone
-    }
-
-    /// Up, and all the way up at some point since it was last down: a key that comes down from there is being pressed,
-    /// not rebounding.
-    pub const fn rested(&self) -> bool {
-        self.idle() && self.extreme == 0
     }
 
     /// The deepest point of a key that is down is `f` (scaled): what the filtered depth has reached, for a key that
@@ -194,11 +187,7 @@ impl KeyState {
             }
             if self.pressed && d <= cfg.reset_point() {
                 self.pressed = false;
-                self.extreme = d;
                 return Some(Edge::Release);
-            }
-            if d < self.extreme {
-                self.extreme = d;
             }
             return None;
         }
@@ -210,15 +199,11 @@ impl KeyState {
                 self.extreme = d;
                 return Some(Edge::Press);
             }
-            if d < self.extreme {
-                self.extreme = d;
-            }
             return None;
         }
 
         if d <= cfg.reset_point() {
             self.in_zone = false;
-            self.extreme = d;
             if self.pressed {
                 self.pressed = false;
                 return Some(Edge::Release);

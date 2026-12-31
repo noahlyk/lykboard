@@ -94,6 +94,9 @@ const LEAD_MIN: u16 = 6;
 /// The band is at most the key's own smallest step in force (its release or press step, its hysteresis) divided by
 /// this: a reading that leads may be a band off, and that must never be most of a release.
 const LEAD_STEP_DIV: u16 = 3;
+/// A key is at rest up to this depth, thousandths, before the dead zones: noise and what the rest tracking has not
+/// followed yet, below every profile's top dead zone.
+const AT_REST: u16 = 20;
 /// Keys that may lead on one scan (more fingers than that do not move at once); the others are read filtered.
 pub const LEAD_SLOTS: usize = 8;
 /// `KeyFront::side`: the last reading was beyond the band, above the filtered value or below it.
@@ -611,6 +614,9 @@ pub struct Frontend {
     leads: [Led; LEAD_SLOTS],
     n_leads: u8,
     leads_closed: bool,
+    /// The keys that may lead, bit k = key k: at rest for the whole of a visit's interval (9.5 ms) and not down since
+    /// (`note_down`), nor pressed by a reading (`led`).
+    rested: u128,
     /// Visits (one key a scan) that found a key whose reading had led since its last visit.
     lead_visits: u32,
     /// `set_shallow`.
@@ -650,6 +656,7 @@ impl Frontend {
             leads: [Led { key: 0, now: 0 }; LEAD_SLOTS],
             n_leads: 0,
             leads_closed: true,
+            rested: 0,
             lead_visits: 0,
             shallow: 0,
         };
@@ -670,8 +677,9 @@ impl Frontend {
     /// stops or turns round after that is let go, and pressed again, by the filtered travel alone:
     /// - a reading leads only towards a press, and only when the one before it was beyond the band too, on the same
     ///   side (a single reading that is off goes through the filter as it always did);
-    /// - it presses only a key that has been all the way up since it was last down (`KeyState::rested`), and that key
-    ///   is on trial until the filtered travel is at the point as well: a rebound right after the press cannot let
+    /// - it presses only a key that has just been at rest, for a whole visit's interval of 9.5 ms (`led`): a key that
+    ///   turns round near the point on its way up, or springs back at the top, is read filtered;
+    /// - that key is on trial until the filtered travel is at the point as well: a rebound right after the press cannot let
     ///   it go (`Engine::lead_begin`);
     /// - every depth but the one that presses is the filtered one: rapid trigger's deepest point, depth binds, SOCD by
     ///   depth, the stick.
@@ -706,6 +714,11 @@ impl Frontend {
         &self.leads[..usize::from(self.n_leads)]
     }
 
+    /// The keys that `Engine::lead_begin` pressed: they do not lead again until they have been at rest.
+    pub const fn led(&mut self, keys: u128) {
+        self.rested &= !keys;
+    }
+
     /// A reading of key `i` may lead: noted in `leads` when it does.
     #[cold]
     #[inline(never)]
@@ -716,6 +729,8 @@ impl Frontend {
         }
         let n = usize::from(self.n_leads);
         if n < LEAD_SLOTS
+            && self.rested >> i & 1 != 0
+            && !self.keys[i].down_seen
             && let Some(now) = self.keys[i].lead(r)
         {
             self.leads[n] = Led { key: i as u8, now };
@@ -1045,6 +1060,15 @@ impl Frontend {
         if k.led {
             k.led = false;
             self.lead_visits = self.lead_visits.wrapping_add(1);
+        }
+        if self.lead_on {
+            // (the filtered extremes since its last visit: `depth` of both, whichever way the key reads)
+            // (a key on its way down when it is visited has still been at rest: only one that was down has not)
+            if k.depth(k.lo).max(k.depth(k.hi)) <= AT_REST {
+                self.rested |= 1 << c;
+            } else if k.down_seen {
+                self.rested &= !(1 << c);
+            }
         }
         if k.unsettled.is_some() {
             k.settle();

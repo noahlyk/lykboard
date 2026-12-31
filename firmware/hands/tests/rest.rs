@@ -174,7 +174,8 @@ impl Side {
         let boot = self.boot;
         // (`led_rapid_trigger`)
         let mut fed = self.distance;
-        self.svc.engine.lead_begin(self.front.leads(), &mut fed);
+        let led = self.svc.engine.lead_begin(self.front.leads(), &mut fed);
+        self.front.led(led);
         self.svc.engine.process(&fed);
         self.svc.engine.lead_end();
         // steno::before_scan
