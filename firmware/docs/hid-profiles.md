@@ -76,6 +76,17 @@ bytes: a page saved by an older firmware reads as on/off per key, nothing is mig
 `lykboard-calib profile set <slot> --rapid-trigger auto` or `rapid_trigger: auto` in the config. `Info.rapid_trigger`
 (key 0) is true for both on and auto. The SetKeyParams field mask bit 2 (rapid trigger flag) carries both flag bits.
 
+**Tuned to its noise (flags bit 2, `common/src/gametune.rs`; 2026-12-30).** Gaming slot only, 0 by default. While the
+key runs rapid trigger, its actuation point, the end of its rapid trigger zone and its rapid trigger steps are worked out
+from its calibration (span, rest noise, held-down noise) and used where they are lower than the slot's numbers, which
+stay as stored and as `GetProfile` answers them. With `n` the rest noise and `w` the larger of rest and held-down noise
+(peak to peak, thousandths of the range): actuation `max(60, 3 n + 20)`, zone end `max(20, 2 n)` above it, steps
+`max(25, 5 w)`. The present values stay for a key without a calibration or a rest noise, with a rest noise over 35, or
+on the radio with a calibration made without it; the steps also without a held-down noise. No protocol or page version
+change: with the bit never set, wire and page are as before. A host from before it refuses a `GetProfile` answer
+that has it set, and **a firmware from before it refuses a stored page that has it (every profile back to its default)**:
+`lykboard-calib gametune off` and `gametune save` before flashing an older one.
+
 Dead zones are stretched out, not clipped (thresholds apply to the stretched travel). Validation: every value at most
 1000, sensitivities non-zero, `top + bottom < 1000`, `actuation < 1000 - bottom_deadzone`,
 `top_deadzone < release_point < actuation`.

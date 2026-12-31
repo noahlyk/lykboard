@@ -1156,6 +1156,7 @@ Edits are RAM only until `calib profile save <slot>`. Key ids are `R<row>C<colum
 |---|---|
 | Actuation, rapid trigger | `calib profile set typing --actuation 300 --release-point 250 --rt-press 50` |
 | Rapid trigger mode (`auto`, `on`, `off`) | `calib profile set typing --rapid-trigger auto` (all keys) or `--keys R3C4,R3C5 --rapid-trigger off`; `calib profile get typing` shows per key whether it is active and why |
+| Game keys on the least travel their noise allows | `calib gametune` (dry run), `calib gametune on`: [below](#game-keys-on-the-least-travel-gametune) |
 | Per key | `calib profile set gaming --keys R3C3,R4C2 --actuation 100 --release-point 70` |
 | SOCD (A / D, last wins) | `calib socd set gaming 0 R4C2 R4C4 last` |
 | Depth bind (2nd action deeper) | `calib bind set gaming 0 R3C3 800 shift --when held` |
@@ -1177,6 +1178,31 @@ Edits are RAM only until `calib profile save <slot>`. Key ids are `R<row>C<colum
 | Measurements | `cargo run -p lykboard-bench -- noise --key R3C4` |
 
 Full syntax: `calib help`, `firmware/docs/hid-profiles.md`.
+
+<a id="game-keys-on-the-least-travel-gametune"></a>
+## Game keys on the least travel: gametune
+
+Off until you turn it on; the gaming profile only; host-tested and simulated, **not tried on the keyboard**.
+
+```
+calib gametune                      # dry run for W A S D: present -> proposed per key, in mm, and the ms it buys
+calib gametune --keys all           # the same for every key (or --keys R3C3,T1)
+calib gametune on [--keys ...]      # use them now (RAM only; without --keys: W A S D)
+calib gametune off                  # back to the profile's own numbers (a replug does the same until you save)
+calib gametune save                 # keep it: stores the gaming profile, and like every save the active slot as boot slot
+```
+
+- **What it does.** A press in gaming counts at 12 % (0.50 mm with the dead zone). `on` lets each key count as early as
+  its own measured noise allows, usually 0.22 mm. The profile's numbers are not changed.
+- **Only lower, only when sure.** A key that is still learning, has no rest noise measured or a high one, or does not run
+  rapid trigger (Shift, Ctrl, layer keys) keeps the present values; the table says why. Rapid trigger steps change only
+  on keys whose held-down noise is measured, and at the board's noise they stay as they are.
+- **The limit is your finger, not the noise.** A finger that rests heavily on a key can press it. If a key fires while
+  you only rest on it: `calib gametune off --keys <key>`.
+- **Real millimetres.** The scale is linear in the sensor's reading; a magnet's field is not. By an estimated field curve
+  the present point is about 1.5 mm down and the tuned one about 0.9.
+- Flashing a firmware from before this with the mark saved resets every profile: `gametune off` and `gametune save`
+  first.
 
 ## Rapid trigger: auto mode
 
