@@ -1200,6 +1200,8 @@ calib gametune save                 # keep it: stores the gaming profile (what t
   on keys whose held-down noise is measured, and at the board's noise they stay as they are.
 - **The limit is your finger, not the noise.** A finger that rests heavily on a key can press it. If a key fires while
   you only rest on it: `calib gametune off --keys <key>`.
+- **A key that types twice** after a fast release may be bouncing at the top (from about 0.8 mm, estimated; not measured on
+  this board): the same `off --keys` for it.
 - **On, off and entering the profile** take effect on a key when it is up: a held key is neither let go nor pressed.
 - **A magnet put down next to the board** can hold a tuned key down where the present thresholds would not notice. Tap the
   key: it lets go at once (without a tap, after about 5 minutes).
