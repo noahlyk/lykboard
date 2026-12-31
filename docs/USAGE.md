@@ -1265,6 +1265,18 @@ insufficient available bus power`, Windows shows code 28. Flash the current one 
 **LEDs went off by themselves, keys still type**: the low-power profile ([Hubs](#hubs)); `calib diag` says why. Replug,
 and if it comes back, give the hub its power supply or use a computer port.
 
+## How fast W A S D are
+
+In the gaming profile, tapping W, A, S and D (nothing types anywhere: the tool holds the terminal; other windows do get the keys):
+
+```
+lykboard-calib latency wasd                 # each of the scan's switches in turn, 5 s of tapping each, then a table
+lykboard-calib latency wasd set fast rc     # play with the fast path (RAM only)
+lykboard-calib latency wasd off             # off again; so does a power cycle
+```
+
+What the switches do and cost: `firmware/docs/wasd-latency.md`.
+
 ## If letters go missing
 
 Text the board types passes the board's report hand-over, USB, the kernel, the compositor and the terminal. `typetest`
