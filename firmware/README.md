@@ -841,8 +841,8 @@ from round seven's readings and from the host's counts.
 - **The scan can follow the host's frames** (`app/src/sof.rs` `follow`, **off** unless `lykboard-calib diag sof on`).
   The OTG interrupt stamps each start of frame (8,000 interrupts a second while on), `SofLock` tracks them, the
   place in the microframe where the host took the last keyboard report is the token's, and the timer period that
-  is running is made up to 1 % shorter or longer (`sampler::set_period`; the next scan's start puts the grid's own
-  back) so that a key's report is in the FIFO 20 us before the token. `common/tests/sof.rs`: steered once a pass,
+  begins with each scan is made up to 1 % shorter or longer (by the timer's interrupt, `sampler::scan_started`; a pass
+  ends too late for it, `firmware/docs/wasd-latency.md`) so that a key's report is in the FIFO 20 us before the token. `common/tests/sof.rs`: steered once a pass,
   with late passes, 100 ppm between the clocks: within 1 us of its place. Not on by default: the token's place, the
   stamp's latency and the spread of a key edge's pass are all unread on a board.
 - **The report is built from the usages that are down** (`OutQueue::down`: word by word, set bit by set bit). It
