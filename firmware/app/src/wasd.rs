@@ -2,8 +2,10 @@
 //! the timer's interrupt, and their report handed over from there.
 //!
 //! The interrupt's part is [`visit`] and what it calls: while `READING` is set it alone touches `FAST` outside a
-//! critical section. The scan task's part is everything else, each access under one (about a microsecond: arming
-//! copies the plan, `compose` two reports), so a visit waits for the task that long at most.
+//! critical section. The scan task's part is everything else: under one while `READING` is set (`with`: the pass's word
+//! to the engine, a report of both halves; 1.5 to 3 us at most by the code's size), and with the interrupts running
+//! while it is not (`unvisited`: arming and letting go, which copy the state). What the keymap has to go on saying is the
+//! scan task's own copy (`BOUND`).
 //!
 //! **It falls back by itself.** Every pass asks [`usable`] before its engine runs: the switch, the timer's scan, the
 //! lock on the host's frames, high speed, no suspend, no bench measuring, no failed conversion. When one is gone

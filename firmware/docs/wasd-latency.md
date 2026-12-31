@@ -80,7 +80,9 @@ is steered to the host's frames so that this report is in the FIFO a margin (10 
 down or up), so the keymap, the learner and the LEDs follow a scan later; the report is put together from two halves,
 the four usages (the interrupt's) and the rest (the pass's), and sent only when it changes. Nothing is decided twice
 and nothing can be sent and taken back. SOCD of the profile (last, first, neutral) and of the keymap (`Socd`, the
-gaming default) are resolved there: A to D is one report. In analog and Rocket League modes the gamepad report is
+gaming default) are resolved there: A to D is one report. Two opposing keys read in one visit reach the engine a pass
+apart, in the order the host's report went by, also when the path is let go in that very pass (it stays one pass
+longer; not in dry mode, a calibration or the boot protocol). In analog and Rocket League modes the gamepad report is
 its own.
 
 **How a key is judged.** A still key costs one compare: a range of readings in which nothing can happen is kept for
@@ -122,6 +124,11 @@ and at its end, half way between two looks: 1.4 us off at most, instead of up to
 brown-out guard has the same priority and waits for the visit's end: 8 us, 30 at worst, and 5 us more once if an ADC
 never finishes, after which the path is off (up to nine waits of about 130 us before).
 
+**To watch on the board**: with several keys moving at once the visit works between two looks for longer than the 2.7 us
+the simulation assumes (its code comes from flash), so a frame that starts just then is stamped further off; past 4 us
+the lock leaves it out, and eight in a row lose it. `lykboard-calib diag` while pressing all four: "frame starts behind a
+visit" may count, but the path has to go on running ("taken over ... times" stands still).
+
 **Off** it costs the scan's interrupt four instructions at the end of each scan (a flag loaded and tested, about 5
 cycles, 0.02 us of 125), and no register: the visit is a function of its own, and the interrupt's entry and exit are
 those of the firmware before it (2bb4e76), read in both disassemblies.
@@ -135,7 +142,7 @@ clocks 100 ppm apart: within 0.2 us of its place, 1.4 with every frame starting 
 reached in 44 periods, no measurement lost. `lykboard-calib diag` counts the ones that came too late ("steering
 skipped").
 
-**ITCM** 688 bytes free, **DTCM** 80.6 % (limit 85): the LED state, the USB descriptors and the radio's UART buffers went
+**ITCM** 672 bytes free, **DTCM** 80.6 % (limit 85): the LED state, the USB descriptors and the radio's UART buffers went
 to SRAM (3.5 KB), where the path's state (0.7 KB) and the meter are.
 
 ### Simulated, on the firmware's own code

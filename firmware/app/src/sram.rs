@@ -2,9 +2,10 @@
 //!
 //! The DTCM (64 KB, CPU only, no wait states) is for what the scan loop touches every 125 us: the scan buffers' users,
 //! the filter and calibration (`Frontend`), the rapid-trigger engine, the keyboard. Everything else (the keymaps of the
-//! six slots, the measurement mode, the steno link, the vendor and fault counters) sits here: SRAM is reached over the
-//! bus matrix with wait states and no data cache, which is fine for state touched a few times per scan or per request.
-//! Not the DMA buffers: those are `.dma`, ahead of this section (see `scan.rs`). Interrupts may use these statics
+//! six slots, the measurement mode, the steno link, the LED state, the USB descriptors, the vendor and fault counters)
+//! sits here: SRAM is reached over the bus matrix with wait states, behind the 8 KB data cache
+//! (`lykboard_board::cache`), which is fine for state touched a few times per scan or per request. Not the DMA buffers:
+//! those are `.dma`, ahead of this section and kept out of the cache (see `scan.rs`). Interrupts may use these statics
 //! like any other RAM.
 
 /// `place!(NAME: Type = init)`: a `'static` in `.sram`, written once here, as `&'static mut Type`. Each use site may
