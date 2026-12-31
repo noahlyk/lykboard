@@ -594,16 +594,15 @@ async fn main(spawner: Spawner) {
     }
     #[cfg(feature = "wireless")]
     {
-        use static_cell::ConstStaticCell;
-        static TX: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
-        static RX: ConstStaticCell<[u8; 128]> = ConstStaticCell::new([0; 128]);
+        let radio_tx = sram::place!(RADIO_TX: [u8; 256] = [0; 256]);
+        let radio_rx = sram::place!(RADIO_RX: [u8; 128] = [0; 128]);
         let (uart, rx, tx) = lykboard_board::radio_pins!(p);
         let uart = embassy_stm32::usart::BufferedUart::new(
             uart,
             rx,
             tx,
-            TX.take(),
-            RX.take(),
+            radio_tx,
+            radio_rx,
             RadioIrqs,
             wireless::uart_config(),
         )
@@ -714,8 +713,7 @@ fn start_usb(
     otg: embassy_stm32::Peri<'static, embassy_stm32::peripherals::USB_OTG_HS>,
     store: store::Store,
 ) {
-    static EP_OUT_BUF: StaticCell<[u8; 256]> = StaticCell::new();
-    let mut driver = Driver::new(otg, Irqs, EP_OUT_BUF.init([0; 256]));
+    let mut driver = Driver::new(otg, Irqs, sram::place!(EP_OUT_BUF: [u8; 256] = [0; 256]));
     driver.observe_setup(usb_setup);
 
     let mut config = embassy_usb::Config::new(usb_ids::VID, usb_ids::PID_APP);
@@ -738,17 +736,14 @@ fn start_usb(
     config.device_protocol = 0;
     config.composite_with_iads = false;
 
-    static CONFIG_DESC: StaticCell<[u8; 256]> = StaticCell::new();
-    static BOS_DESC: StaticCell<[u8; winusb::BOS_LEN]> = StaticCell::new();
-    static MSOS_DESC: StaticCell<[u8; winusb::MSOS_LEN]> = StaticCell::new();
-    static CONTROL_BUF: StaticCell<[u8; 128]> = StaticCell::new();
+    // (the descriptors: read at enumeration)
     let mut builder = Builder::new(
         driver,
         config,
-        CONFIG_DESC.init([0; 256]),
-        BOS_DESC.init([0; winusb::BOS_LEN]),
-        MSOS_DESC.init([0; winusb::MSOS_LEN]),
-        CONTROL_BUF.init([0; 128]),
+        sram::place!(CONFIG_DESC: [u8; 256] = [0; 256]),
+        sram::place!(BOS_DESC: [u8; winusb::BOS_LEN] = [0; winusb::BOS_LEN]),
+        sram::place!(MSOS_DESC: [u8; winusb::MSOS_LEN] = [0; winusb::MSOS_LEN]),
+        sram::place!(CONTROL_BUF: [u8; 128] = [0; 128]),
     );
 
     static KB_STATE: StaticCell<hid::State> = StaticCell::new();

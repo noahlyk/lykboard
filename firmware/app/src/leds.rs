@@ -92,8 +92,18 @@ pub fn parts_us() -> [u16; led_part::COUNT] {
 const FRAME_LEN: usize = frame_len(LED_COUNT);
 
 /// The one LED state; the LED task is its only writer except for the vendor task (`handle`).
-static SVC: Mutex<ThreadModeRawMutex, RefCell<LedService>> =
-    Mutex::new(RefCell::new(LedService::new(LedConfig::DEFAULT)));
+/// In SRAM (2.3 KB: `load` puts it there): a frame's work, not the scan's.
+static SVC: Mutex<ThreadModeRawMutex, RefCell<Option<&'static mut LedService>>> =
+    Mutex::new(RefCell::new(None));
+
+/// `f` on the LED state. [`load`] has run: it is called at boot, before any task.
+fn svc<R>(f: impl FnOnce(&mut LedService) -> R) -> R {
+    SVC.lock(|s| {
+        f(s.borrow_mut()
+            .as_deref_mut()
+            .expect("leds::load runs before the tasks"))
+    })
+}
 /// LED key codes (`keymap::led`) from the scan task, as bit flags: bit n = code n pressed since the task last looked.
 static LED_KEYS: AtomicU8 = AtomicU8::new(0);
 /// 0 none, 1 error, 2 DFU, 3 host (slot in bits 8-15, `HostState` in bits 16-23, milliseconds in `ALERT_MS`).
@@ -159,12 +169,12 @@ const DFU_MS: u32 = 2000;
 #[unsafe(link_section = ".dma")]
 static mut FRAME_BUF: core::mem::MaybeUninit<[u8; FRAME_BYTES]> = core::mem::MaybeUninit::uninit();
 
-/// The settings from the store, at boot.
+/// The settings from the store, once, at boot.
 pub fn load(page: &[u8]) {
-    let mut svc = LedService::from_page(page);
+    let svc = crate::sram::place!(LED_SERVICE: LedService = LedService::from_page(page));
     // the steno profile's look lights the keys of the map the capture uses (`ScanKeys`)
     svc.engine.steno.keys = steno_hands::lights::steno_keys(&StenoMap::LYK);
-    SVC.lock(|s| *s.borrow_mut() = svc);
+    SVC.lock(|s| *s.borrow_mut() = Some(svc));
 }
 
 /// Knob steps of the LED brightness not yet applied (scan task adds, the LED task takes them all at its tick).
@@ -259,12 +269,12 @@ pub fn lit() -> bool {
 
 /// A vendor request (`protocol_led`).
 pub fn handle(req: steno_common::protocol_led::Request, now: u32) -> steno_common::ledsvc::Reply {
-    SVC.lock(|s| s.borrow_mut().handle(req, now))
+    svc(|s| s.handle(req, now))
 }
 
 /// The store has these settings.
 pub fn saved(cfg: LedConfig) {
-    SVC.lock(|s| s.borrow_mut().saved(cfg));
+    svc(|s| s.saved(cfg));
 }
 
 struct Snapshot {
@@ -493,8 +503,7 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         let host_levels = super::steno::host_levels();
         let alert = ALERT.swap(0, Ordering::Relaxed);
         let now = super::now_ms();
-        SVC.lock(|s| {
-            let s = &mut *s.borrow_mut();
+        svc(|s| {
             s.kb = snap.state;
             for code in 0..8 {
                 if codes & (1 << code) != 0 {
@@ -542,8 +551,7 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         // a content frame: begin, effects in slices, the cap in slices, then it goes out
         since = cortex_m::peripheral::DWT::cycle_count();
         let plan;
-        (plan, sync) = SVC.lock(|s| {
-            let s = &mut *s.borrow_mut();
+        (plan, sync) = svc(|s| {
             let plan = s.begin(now);
             EDITING.store(s.editing(), Ordering::Relaxed);
             (plan, s.cfg.sync)
@@ -560,7 +568,7 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         LIGHT.store(plan.power, Ordering::Relaxed);
         tick_ms = if powered { TICK_MS } else { OFF_TICK_MS };
         if !plan.send {
-            SVC.lock(|s| s.borrow_mut().skip());
+            svc(|s| s.skip());
             sending = false;
             continue;
         }
@@ -570,8 +578,7 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         let (mut load, mut base) = (Load::default(), Load::default());
         for i in 0..SLICES {
             let (first, last) = slice(i);
-            let (l, b) = SVC.lock(|s| {
-                let s = &mut *s.borrow_mut();
+            let (l, b) = svc(|s| {
                 s.render16(first, last, &mut hi);
                 s.load_slice(&hi, first, last)
             });
@@ -580,30 +587,28 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
             yield_now().await;
             since = cortex_m::peripheral::DWT::cycle_count();
         }
-        let k = SVC.lock(|s| s.borrow_mut().cap16(load, base));
+        let k = svc(|s| s.cap16(load, base));
         let mut after = Load::default();
         for i in 0..SLICES {
             let (first, last) = slice(i);
-            after = after.add(SVC.lock(|s| s.borrow_mut().scale16_slice(&mut hi, first, last, k)));
+            after = after.add(svc(|s| s.scale16_slice(&mut hi, first, last, k)));
             part(led_part::CAP, &mut since);
             yield_now().await;
             since = cortex_m::peripheral::DWT::cycle_count();
         }
         // the burst of what the cap left: rarely over, and then the whole frame is scaled
-        let k = SVC.lock(|s| s.borrow_mut().burst16());
+        let k = svc(|s| s.burst16());
         if k < steno_leds::power::FULL {
             after = Load::default();
             for i in 0..SLICES {
                 let (first, last) = slice(i);
-                after =
-                    after.add(SVC.lock(|s| s.borrow_mut().burst_slice(&mut hi, first, last, k)));
+                after = after.add(svc(|s| s.burst_slice(&mut hi, first, last, k)));
                 part(led_part::CAP, &mut since);
                 yield_now().await;
                 since = cortex_m::peripheral::DWT::cycle_count();
             }
         }
-        let (ma, burst_nc, burst_limited, limit) = SVC.lock(|s| {
-            let s = &mut *s.borrow_mut();
+        let (ma, burst_nc, burst_limited, limit) = svc(|s| {
             let ma = s.done(after.peak_ua());
             let e = &s.engine;
             (ma, e.last_burst_nc, e.last_burst_limited, e.last_limit)
