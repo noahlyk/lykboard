@@ -1275,6 +1275,9 @@ lykboard-calib latency wasd set fast rc     # play with the fast path (RAM only)
 lykboard-calib latency wasd off             # off again; so does a power cycle
 ```
 
+The fast path takes over with the first key pressed after it is switched on (the board has to see when the computer asks
+for a report), once W A S D are up again. `lykboard-calib diag` says whether it runs, and if not, why.
+
 What the switches do and cost: `firmware/docs/wasd-latency.md`.
 
 ## If letters go missing

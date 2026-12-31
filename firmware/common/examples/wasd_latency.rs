@@ -7,7 +7,10 @@
 //! noise. The parts: a scan samples W's select state 29 us after its start; an ordinary key's report (one that goes
 //! first) is in the FIFO 130 us after the scan's start, the bulk of round eight's estimate; the visit samples 48 us
 //! after the start and its report is in the FIFO at 70; the host asks every 125 us, at a phase of its own for the
-//! ordinary scan and 14 us after the fast path's report is in (the margin and the transfer); a transfer takes 3 us.
+//! ordinary scan and 14 us after the fast path's report is in (the margin and the transfer), give or take the 1.5 us
+//! the steered scan is off its place (`common/tests/sof.rs`: 0.2, and 1.4 when every frame starts behind a visit); a
+//! transfer takes 3 us. "Not steered" is the fast path on the timer's own clock, any place in the host's frames: what it
+//! was before the scan's own interrupt steered it, and what the lock on the frames is worth.
 //!
 //! The last column is what the board's own meter (`steno_common::wasd_meter`) makes of the same presses, to be held
 //! against the first: what `lykboard-calib latency wasd` will print.
@@ -67,7 +70,7 @@ fn behind(from: f64, to: f64, speed: f64, start: f64, tau: f64, t: f64) -> f64 {
 #[derive(Clone, Copy)]
 enum How {
     Scan { lead: bool },
-    Fast { flags: u8 },
+    Fast { flags: u8, held: bool },
 }
 
 #[derive(Default)]
@@ -127,7 +130,7 @@ fn stroke(how: How, noise: u16, speed: f64, press: bool, rng: &mut Rng, meter: &
     )
     .expect("the gaming profile's W A S D");
     let mut fast = Fast::new();
-    if let How::Fast { flags } = how {
+    if let How::Fast { flags, .. } = how {
         fast.arm(&plan, flags, Default::default(), Default::default());
     }
     let mut m = Meter::new(1000);
@@ -178,7 +181,7 @@ fn stroke(how: How, noise: u16, speed: f64, press: bool, rng: &mut Rng, meter: &
                 let ready = scan + 130.0;
                 (down, phase + ((ready - phase) / PERIOD).ceil() * PERIOD)
             }
-            How::Fast { .. } => {
+            How::Fast { held, .. } => {
                 let mut x = [REST as u16; KEYS];
                 x[W] = read(scan + 48.0);
                 let busy = fast.still(&x);
@@ -186,7 +189,13 @@ fn stroke(how: How, noise: u16, speed: f64, press: bool, rng: &mut Rng, meter: &
                     let again = read(scan + 57.0);
                     fast.moving(&x, busy, |_, _| Some(again));
                 }
-                (fast.said().typed[W], scan + 70.0 + 14.0)
+                let ready = scan + 70.0;
+                let token = if held {
+                    ready + 14.0 + 3.0 * (phase / PERIOD - 0.5)
+                } else {
+                    phase + ((ready - phase) / PERIOD).ceil() * PERIOD
+                };
+                (fast.said().typed[W], token)
             }
         };
         let taken = token + 3.0;
@@ -216,23 +225,39 @@ fn main() {
     let ways = [
         ("as it ships", How::Scan { lead: false }),
         ("newest reading", How::Scan { lead: true }),
-        ("fast path", How::Fast { flags: flag::FAST }),
+        (
+            "fast, not steered",
+            How::Fast {
+                flags: flag::FAST,
+                held: false,
+            },
+        ),
+        (
+            "fast path",
+            How::Fast {
+                flags: flag::FAST,
+                held: true,
+            },
+        ),
         (
             "+ RC undone",
             How::Fast {
                 flags: flag::FAST | flag::RC,
+                held: true,
             },
         ),
         (
             "+ quick releases",
             How::Fast {
                 flags: flag::FAST | flag::RC | flag::QUICK,
+                held: true,
             },
         ),
         (
             "+ prediction",
             How::Fast {
                 flags: flag::FAST | flag::RC | flag::QUICK | flag::PREDICT,
+                held: true,
             },
         ),
     ];

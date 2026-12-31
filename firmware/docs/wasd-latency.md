@@ -16,7 +16,7 @@ To measure it: `lykboard-calib latency wasd` in the gaming profile, and tap. To 
 |---|---|---|---|
 | A key edge's report goes first | `common/src/early.rs`, `edge_first` and `full_stages` in `app/src/main.rs`, mirrored in `hands/tests/rest.rs` `Side::pass` | on | `first on|off` (bench flag `WALK_FIRST` = off) |
 | A moving key's newest reading decides | `Frontend::set_lead`, `KeyFront::sample` in `common/src/frontend.rs`; `common/tests/lead.rs` | **off** (never run on a board) | `lead on|off` (bench flag `LEAD`) |
-| The timer's scan follows the host's frames | `app/src/sof.rs` `follow`, `sampler::set_period`; `common/tests/sof.rs` | off | `sof on|off` (bench flag `SOF_FOLLOW`) |
+| The timer's scan follows the host's frames | `app/src/sof.rs` `follow` measures, the timer's interrupt steers (`sampler::steer`, `common/src/sof.rs` `Steer`); `common/tests/sof.rs` | off | `sof on|off` (bench flag `SOF_FOLLOW`) |
 | Diag page 10 | `DiagFirst` in `common/src/diag.rs`, `app/src/diag.rs` `first`, `format_diag_first` in `calib/src/main.rs` | - | `diag` |
 | **The WASD fast path** | `common/src/wasd.rs`, `app/src/wasd.rs`; `common/tests/wasd.rs`; section 2 | off | `lykboard-calib latency wasd set fast [rc] [quick] [predict] [margin=US]` (vendor command 0xEE) |
 | The latency meter | `common/src/wasd_meter.rs`, diag pages 11 and 12 | off | `lykboard-calib latency wasd` |
@@ -97,7 +97,8 @@ each. Otherwise:
 release by the newest reading alone, for keys quieter than half their release step); `predict` (a press judged 50 us
 ahead, at most 2.5 % of the travel: **prediction**, not delay removed); `margin=US`.
 
-**When it runs**: gaming slot, the timer's scan, in lock with the host's frames, high-speed USB, not suspended, no bench
+**When it runs**: gaming slot, the timer's scan, held to its place in the host's frames (in lock, a key report taken since
+the lock so that the token's place is known, and steered within the last 4 ms), high-speed USB, not suspended, no bench
 measuring, nothing pending in the engine, all four keys up when it takes over; each types a plain key or a `Socd` pair
 (or is on the pad), and no other key of the keymap types the same letter. **Not used** with SOCD by depth, a pair or a
 depth bind that reaches outside the four, raw keys, or while Fn or another layer changes what they type. On anything
@@ -107,27 +108,53 @@ that never finishes turns it off until the next power-up.
 
 **Budget** (calculated): a visit about 8 us in the interrupt (3 x (1.0 settle + 1.0 conversion + about 0.6)), 6 % of the
 CPU; a moving key about 7 us more, its code comes from flash. With the scan's interrupts (14 us) and a rest pass (46 us)
-that is about 55 % at rest and about 70 % with all four keys moving in analog mode. A full pass still runs over two
+that is about 55 % at rest and about 70 % with all four keys moving in analog mode. All four keys pressed or let go in
+one visit: about 30 us, once. A full pass still runs over two
 or three periods, as before. Every other key keeps its 8,000 scans a second; its report is ready about 60 us after
 the token the fast path aims for, so it makes the next one: about 200 us from its scan's start, what it has now on
-average with the frames not followed (130 + 62). What can hold off a visit: a critical section, about 1.5 us at most
-from this code (arming copies the plan), the drivers' few microseconds, and a flash erase as ever.
+average with the frames not followed (130 + 62). What can hold off a visit: a critical section, from this code the
+pass's word to the engine at most (about 1.5 us, 3 with all of its 0.7 KB of code out of the instruction cache; from
+the code's size, not timed: arming, letting go and asking the keymap run with the interrupts on), the drivers' few
+microseconds, and a flash erase as ever.
 
-**ITCM** 988 bytes free, **DTCM** 84.9 % of the 85 % limit (the path's state, 0.7 KB, and the meter are in SRAM).
+**What a visit holds off**: every other interrupt. The start of frame is stamped by the visit itself (a look at every stop
+and at its end, half way between two looks: 1.4 us off at most, instead of up to 8 us late, which lost the lock). The
+brown-out guard has the same priority and waits for the visit's end: 8 us, 30 at worst, and 5 us more once if an ADC
+never finishes, after which the path is off (up to nine waits of about 130 us before).
+
+**Off** it costs the scan's interrupt four instructions at the end of each scan (a flag loaded and tested, about 5
+cycles, 0.02 us of 125), and no register: the visit is a function of its own, and the interrupt's entry and exit are
+those of the firmware before it (2bb4e76), read in both disassemblies.
+
+**The steering**: the pass cannot do it. With a visit in the scan it ends 100 us or more into the period, a full one two
+or three periods later, and the length of the period that runs can no longer be written then: the first version did,
+at up to three quarters of the period, so the scan was hardly ever moved while the path ran. Now the pass only
+measures how far a scan was from its place, and the interrupt that begins a scan sets that period's length, up to
+1.25 us either way, less what was steered since the scan that was measured. Simulated with passes of 95 to 700 us,
+clocks 100 ppm apart: within 0.2 us of its place, 1.4 with every frame starting behind a visit, a new place 55 us away
+reached in 44 periods, no measurement lost. `lykboard-calib diag` counts the ones that came too late ("steering
+skipped").
+
+**ITCM** 688 bytes free, **DTCM** 80.6 % (limit 85): the LED state, the USB descriptors and the radio's UART buffers went
+to SRAM (3.5 KB), where the path's state (0.7 KB) and the meter are.
 
 ### Simulated, on the firmware's own code
 
 `wasd_latency`: from the true crossing to the host having the report, mean / worst us; 2,000 strokes each, key 0.3 m/s,
-gaming's untuned points, the parts' times as calculated above.
+gaming's untuned points, the parts' times as calculated above, the scan up to 1.5 us off its place.
 
 | | press, 9 LSB noise | release | press, 24 LSB noise | release |
 |---|---|---|---|---|
 | as it ships | 405 / 538 | 385 / 517 | 405 / 572 | 386 / 544 |
 | newest reading (`diag lead`) | 280 / 413 | 385 / 517 | 405 / 572 | 386 / 544 |
-| fast | 156 / 246 | 259 / 339 | 167 / 350 | 265 / 373 |
-| fast rc | 114 / 222 | 259 / 339 | 140 / 350 | 265 / 373 |
-| fast rc quick | 114 / 222 | 86 / 195 | 140 / 350 | 119 / 295 |
-| fast rc quick predict | 71 / 193 | 86 / 195 | 101 / 350 | 119 / 295 |
+| fast, the scan not steered | 204 / 335 | 308 / 439 | 216 / 404 | 314 / 465 |
+| fast | 156 / 247 | 259 / 340 | 167 / 352 | 265 / 373 |
+| fast rc | 114 / 222 | 259 / 340 | 140 / 352 | 265 / 373 |
+| fast rc quick | 114 / 222 | 86 / 196 | 140 / 352 | 119 / 296 |
+| fast rc quick predict | 71 / 194 | 86 / 196 | 101 / 352 | 119 / 296 |
+
+With the corrected timing no mean moved and the worst cases are up to 2 us worse. The third row is what the version
+before the steering was repaired would have given: these figures were its promise, about 50 us better than it was.
 
 The first rows are what the parts add up to, not a measurement: the board's own figure for a report's way is older
 (README, round eight). The meter's opinion of the same strokes is within 10 us of the truth from 0.3 m/s on.
@@ -194,7 +221,9 @@ fast path does not wait for it.
 
 1. Flash, `lykboard-calib diag`: "WASD path" is not there (all off), everything else as before. The gamepad's report now
    goes out from the report's interrupt executor like the keyboard's, whatever the switches: check analog mode once.
-2. `lykboard-calib latency wasd`: six rows. "missed their token" should be a few in a thousand; if it is more, try
+2. `lykboard-calib diag` with `fast` on, after a key press: "steering skipped" stays 0, "scan ... us off its place" within
+   about 2, "frame starts behind a visit" may count. Not so: the lock or the steering does not do what was simulated.
+   Then `lykboard-calib latency wasd`: six rows. "missed their token" should be a few in a thousand; if it is more, try
    `latency wasd set fast rc margin=15` (up to 60), if 0.0 % less.
 3. Visits: the mean about 8 us. Longer: the injected conversions wait for something.
 4. Doubled letters after hard presses with `quick`: leave it off, and record the rebound (`lykboard-bench`, the depth
