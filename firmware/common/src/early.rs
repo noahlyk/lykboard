@@ -64,6 +64,55 @@ impl Layers {
     }
 }
 
+/// What the caller of [`first`] has found out on this pass: the module comment's conditions, in one place for the
+/// firmware (`app/src/main.rs`) and its test (`hands/tests/rest.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct Gate {
+    /// The pass before was quiet and the probe is the same (`Rest::quiet_at`).
+    pub quiet: bool,
+    /// The steno side hands every key on, its typer has nothing to type and no stroke asks to leave steno.
+    pub steno_rests: bool,
+    pub knobs_idle: bool,
+    /// The wireless board's radio keys have nothing owed (always true without them).
+    pub radio_calm: bool,
+    /// None of these may hold: a calibration runs, the steno filter's state was touched, the host reads boot
+    /// reports, dry mode cuts the output, the steno profile's keys run,
+    pub calibrating: bool,
+    pub touched: bool,
+    pub boot: bool,
+    pub dry: bool,
+    pub steno: bool,
+    /// a bench measures the reports, the host is suspended (a report is to wake it), the bench switch says no.
+    pub measuring: bool,
+    pub suspended: bool,
+    pub off: bool,
+}
+
+impl Gate {
+    /// The keys' report may go first.
+    #[inline]
+    pub const fn open(&self) -> bool {
+        self.quiet && self.knobs_idle && self.own_output()
+    }
+
+    /// The keyboard's report is the keymap's alone, whatever other keys are doing: nothing cuts it, waits for it or
+    /// types into it.
+    #[inline]
+    pub const fn own_output(&self) -> bool {
+        self.steno_rests
+            && self.radio_calm
+            && !(self.calibrating
+                || self.touched
+                || self.boot
+                || self.dry
+                || self.steno
+                || self.measuring
+                || self.suspended
+                || self.off)
+    }
+}
+
 /// What [`first`] did, for the full walk that follows it on the same pass.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct First {
@@ -79,8 +128,7 @@ pub struct First {
 
 /// The keymap's part of a pass for the keys the engine moved, and the reports they make.
 ///
-/// `before`: the engine's outputs at the last pass that ran in full. See the module comment for what the caller has
-/// checked.
+/// `before`: the engine's outputs at the last pass that ran in full. The caller has found [`Gate::open`].
 /// `text_keys`: as `ProfileService::set_text_keys` gets it on this pass. `held`: the reports of the last rebuild.
 #[inline(never)]
 pub fn first<K: AsRef<[crate::keymaps::Keymap]> + AsMut<[crate::keymaps::Keymap]>>(

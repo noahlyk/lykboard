@@ -15,7 +15,7 @@ mod timed;
 mod util;
 
 use steno_common::calib::{CalPage, Calibration, KeyCal};
-use steno_common::early::{self, First};
+use steno_common::early::{self, First, Gate};
 use steno_common::engine::KeyTarget;
 use steno_common::fnlight::{self, FnLight};
 use steno_common::frontend::Frontend;
@@ -172,7 +172,11 @@ impl Side {
         }
         let slot = self.svc.target_slot();
         let boot = self.boot;
+        // (`led_rapid_trigger`)
+        let leads = self.front.leads();
+        let before = self.svc.engine.lead_begin(leads, &mut self.distance);
         self.svc.engine.process(&self.distance);
+        self.svc.engine.lead_end(leads, &before);
         // steno::before_scan
         self.keys.set_quiet(dry);
         self.keys.set_output_busy(self.output_busy);
@@ -203,7 +207,7 @@ impl Side {
                 DepthsRead::Scaled => self.svc.engine.scaled_moved(),
                 DepthsRead::Always => true,
             };
-        let was_calm = self.rest.quiet_at(&probe);
+        let was_quiet = self.rest.quiet_at(&probe);
         let resting = self.rest.rests(&probe, moved);
         let mut early_report = None;
         let (reports, any_down, gesture_keys) = if let Some(kept) = resting {
@@ -213,20 +217,30 @@ impl Side {
             self.knobs.rest(engine, ms);
             (None, kept.any_down, (kept.esc, kept.fn_held))
         } else {
-            self.front.set_lead(self.lead && steno_slot != STENO);
-            // A key edge's report first: the caller's conditions (`steno_common::early`), as `scan_pass` has them
+            let engine = &self.svc.engine;
+            self.front.set_lead(
+                self.lead && steno_slot != STENO,
+                engine.steps_stamp(),
+                |i| engine.least_step(i),
+            );
+            // A key edge's report first: the firmware's own gate (`steno_common::early::Gate`), told what
+            // `edge_first` tells it
             let mut pre = First::default();
-            if self.early
-                && was_calm
-                && !calibrating
-                && !touched
-                && !boot
-                && !dry
-                && steno_slot != STENO
-                && self.keys.passes_keys()
-                && !self.leave
-                && self.knobs.idle()
-            {
+            let gate = Gate {
+                quiet: was_quiet,
+                steno_rests: self.keys.passes_keys() && !self.leave,
+                knobs_idle: self.knobs.idle(),
+                radio_calm: true,
+                calibrating,
+                touched,
+                boot,
+                dry,
+                steno: steno_slot == STENO,
+                measuring: false,
+                suspended: false,
+                off: !self.early,
+            };
+            if gate.open() {
                 let text = self.keys.text_mode();
                 pre = early::first(
                     &mut self.svc,

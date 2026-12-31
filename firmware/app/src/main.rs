@@ -94,7 +94,7 @@ use steno_common::calib::{
 use steno_common::crash::HEALTHY_MS;
 use steno_common::debug::DebugState;
 use steno_common::diag::{pass_phase, rest_part, task};
-use steno_common::early::First;
+use steno_common::early::{First, Gate};
 use steno_common::extras::WasdMode;
 use steno_common::fnlight::{self, FnLight};
 use steno_common::frontend::{Frontend, Stepped};
@@ -1596,6 +1596,8 @@ type Rig = wireless::Rig;
 /// What a full pass's stages hand on (`full_stages`).
 struct FullOut {
     reports: Option<Reports>,
+    /// The keys' report went first: the pass's end finds the same one, or counts it as replaced.
+    went_first: bool,
     any_down: bool,
     gesture_keys: (bool, bool),
     mouse_input: Option<steno_common::mouse::MouseInput>,
@@ -1616,8 +1618,11 @@ struct FullIn {
     boot: bool,
     steno_slot: usize,
     probe: Probe,
-    /// The keys' report may go first (`steno_common::early`): what `scan_pass` knows of its conditions.
-    first: bool,
+    /// What `scan_pass` knows of the conditions for the keys' report to go first (`steno_common::early::Gate`): the
+    /// pass before was quiet, the steno side rests, its filter's state was touched.
+    quiet: bool,
+    steno_rests: bool,
+    touched: bool,
     /// The cycle counter at the scan's start, at its last key filtered and at the gate (`diag`).
     t0: u32,
     t_adc: u32,
@@ -1627,8 +1632,8 @@ struct FullIn {
 }
 
 /// A key edge's report first (`steno_common::early`): the keymap's part of the pass for the keys the engine moved,
-/// and their report handed to the host now, before the stages that do not make it. `given.first` holds; the
-/// conditions a full pass alone can check are checked here. The walk that follows gets what was done.
+/// and their report handed to the host now, before the stages that do not make it, when `Gate` is open. The walk
+/// that follows gets what was done.
 #[cold]
 #[inline(never)]
 #[cfg_attr(not(feature = "wireless"), allow(unused_variables))]
@@ -1641,16 +1646,24 @@ fn edge_first(
     prev_out: &[bool; NUM_KEYS],
     given: &FullIn,
 ) -> First {
-    // not while a bench measures the reports, a suspended host is to be woken by one, or the bench switch says no
-    if !knobs.idle()
-        || early_off()
-        || DEBUG_ON.load(Ordering::Relaxed)
-        || SUSPENDED.load(Ordering::Relaxed)
-    {
-        return First::default();
-    }
-    #[cfg(feature = "wireless")]
-    if !rig.radio_calm(&s.distance) {
+    let gate = Gate {
+        quiet: given.quiet,
+        steno_rests: given.steno_rests,
+        knobs_idle: knobs.idle(),
+        #[cfg(feature = "wireless")]
+        radio_calm: rig.radio_calm(&s.distance),
+        #[cfg(not(feature = "wireless"))]
+        radio_calm: true,
+        calibrating: given.calibrating,
+        touched: given.touched,
+        boot: given.boot,
+        dry: given.probe.dry,
+        steno: given.steno_slot == steno::STENO_SLOT,
+        measuring: DEBUG_ON.load(Ordering::Relaxed),
+        suspended: SUSPENDED.load(Ordering::Relaxed),
+        off: early_off(),
+    };
+    if !gate.open() {
         return First::default();
     }
     let Shared { kb, profiles, .. } = s;
@@ -1697,15 +1710,15 @@ fn full_stages(
     // The newest reading decides from the next scan on (`Frontend::set_lead`) when the bench switch asks, outside
     // the steno profile: a stroke's keys are judged by depth and speed as they were tuned, on the filtered travel.
     // (A profile switch and the bench switch both make a pass run in full, so this is always up to date.)
-    s.front
-        .set_lead(lead_on() && given.steno_slot != steno::STENO_SLOT);
+    let engine = &s.profiles.engine;
+    s.front.set_lead(
+        lead_on() && given.steno_slot != steno::STENO_SLOT,
+        engine.steps_stamp(),
+        |i| engine.least_step(i),
+    );
     // The keys' report first, when nothing but the keymap makes it; the walk below then runs on a keyboard that
     // already has the keys
-    let pre = if given.first {
-        edge_first(s, rig, knobs, held, last, prev_out, &given)
-    } else {
-        First::default()
-    };
+    let pre = edge_first(s, rig, knobs, held, last, prev_out, &given);
     let FullIn {
         calibrating,
         boot,
@@ -1893,12 +1906,6 @@ fn full_stages(
     let rebuild = edges || stepping;
     *was_busy = busy;
     let reports = rebuild.then(|| kb.reports());
-    // (a report that went first and is not the walk's own: counted, and the pass's end sends the walk's)
-    if let (Some(e), Some(r)) = (pre.report, reports)
-        && e != r
-    {
-        diag::first_wrong();
-    }
     let t_reports = dwt();
     // The key status's "down" is what the fingers hold, so a raw key (test mode: the board sends nothing for it)
     // still shows as pressed to the host.
@@ -1960,6 +1967,7 @@ fn full_stages(
     diag::record_part(pass_phase::KEYMAP, t_keymap.wrapping_sub(t_keys));
     FullOut {
         reports,
+        went_first: pre.report.is_some(),
         any_down,
         gesture_keys,
         mouse_input,
@@ -2026,6 +2034,17 @@ fn front_whole(s: &mut Shared, keys: &[u16; NUM_KEYS]) {
     s.front.process(keys, &mut s.distance);
 }
 
+/// The rapid-trigger engine's pass on a scan on which readings led (`Frontend::set_lead`): only presses are theirs.
+#[cold]
+#[inline(never)]
+fn led_rapid_trigger(s: &mut Shared) {
+    let engine = &mut s.profiles.engine;
+    let leads = s.front.leads();
+    let before = engine.lead_begin(leads, &mut s.distance);
+    hot::rapid_trigger(engine, &s.distance);
+    engine.lead_end(leads, &before);
+}
+
 /// The mouse keys' step for a scan with a mouse key held.
 #[cold]
 #[inline(never)]
@@ -2078,6 +2097,7 @@ fn scan_pass(
     let mut mouse_input = None;
     let mut knob = knob::KnobOut::default();
     let mut gaming = false;
+    let mut went_first = false;
     // Dry mode: everything runs, only the output to the host is cut (`steno_common::dry`).
     let dry = scan_shared(|s| {
         if DRY_CLEAR.swap(false, Ordering::Relaxed) {
@@ -2117,7 +2137,11 @@ fn scan_pass(
         let slot = s.profiles.target_slot();
         let boot = BOOT_PROTOCOL.load(Ordering::Relaxed);
         gaming = !boot && s.profiles.engine.active_slot() == steno::GAMING_SLOT;
-        hot::rapid_trigger(&mut s.profiles.engine, &s.distance);
+        if s.front.leads().is_empty() {
+            hot::rapid_trigger(&mut s.profiles.engine, &s.distance);
+        } else {
+            led_rapid_trigger(s);
+        }
         let t_rt = dwt();
         // The steno side as it is now (every pass), then: does anything after the engine have work on this pass?
         // Not when the pass before was calm, no key moved and nothing those stages read has changed
@@ -2152,10 +2176,7 @@ fn scan_pass(
         #[cfg(feature = "wireless")]
         let moved = moved || !rig.radio_calm(&s.distance);
         // (asked before `rests`, which forgets the pass before when it says no)
-        let first = p.rest.quiet_at(&probe)
-            && before.first
-            && !(calibrating || before.touched || boot || dry)
-            && steno_slot != steno::STENO_SLOT;
+        let quiet = p.rest.quiet_at(&probe);
         let resting = p.rest.rests(&probe, moved);
         let t_gate = dwt();
         diag::record_part(pass_phase::FRONT, t_front.wrapping_sub(t_in));
@@ -2185,7 +2206,9 @@ fn scan_pass(
                     boot,
                     steno_slot,
                     probe,
-                    first,
+                    quiet,
+                    steno_rests: before.first,
+                    touched: before.touched,
                     t0,
                     t_adc,
                     t_gate,
@@ -2195,6 +2218,7 @@ fn scan_pass(
             );
             mouse_input = full.mouse_input;
             knob = full.knob;
+            went_first = full.went_first;
             edge = [
                 t_gate,
                 full.t_keys,
@@ -2337,6 +2361,10 @@ fn scan_pass(
         }
         if REPORTS.signaled() {
             diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
+        }
+        // the report that went first is not the one this pass ends with, after dry mode, the typer and the knobs
+        if went_first {
+            diag::first_wrong();
         }
         reported = Some(cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0));
         diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
