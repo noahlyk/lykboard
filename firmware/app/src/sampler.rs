@@ -39,6 +39,8 @@ use steno_common::sampler::{
     Chain, Next, PERIOD_TICKS, RING, WAKE_STEPS, next_compare, periods, slot_of,
 };
 use steno_common::scan::step_keys_of;
+#[cfg(feature = "sof_follow")]
+use steno_common::sof::Steer;
 
 use crate::scan::{ChainHw, Scanner};
 
@@ -114,8 +116,11 @@ static CHAIN_AVG: AtomicU32 = AtomicU32::new(0);
 static HANDLER_MAX: AtomicU32 = AtomicU32::new(0);
 /// The cycle counter at the last scan's first interrupt, and whether there was one since `start`.
 static LAST_START: AtomicU32 = AtomicU32::new(0);
-/// The period that is running has another length than the grid's (`set_period`): the next scan's start sets it back.
-static TUNED: AtomicBool = AtomicBool::new(false);
+/// The scan's start is steered (`steer`; `STEER` is the interrupt's, and the scan task's with interrupts masked).
+#[cfg(feature = "sof_follow")]
+static STEERING: AtomicBool = AtomicBool::new(false);
+#[cfg(feature = "sof_follow")]
+static mut STEER: Steer = Steer::new();
 static STARTED: AtomicBool = AtomicBool::new(false);
 /// The cycle counter at the last scan's last interrupt.
 static LAST_END: AtomicU32 = AtomicU32::new(0);
@@ -205,30 +210,50 @@ fn scan_started(t: u32, row: usize) {
     LAST_START.store(t, Relaxed);
     STARTS[row].store(t, Relaxed);
     IN_FLIGHT.store(true, Relaxed);
-    // a period of another length (`set_period`) was that one period's: the grid's own again from here
-    if TUNED.swap(false, Relaxed) {
-        reg_write(ARR, PERIOD_TICKS - 1);
+    // this period's length: the counter has only just begun it, however long the passes are (unless the interrupt
+    // itself was held off for most of the period: then the period stays as long as the one before)
+    #[cfg(feature = "sof_follow")]
+    if STEERING.load(Relaxed) && Steer::in_time(reg_read(CNT), PERIOD_TICKS) {
+        #[allow(unsafe_code)]
+        // SAFETY: the interrupt has it to itself (every other use masks the interrupt).
+        let more = unsafe { (*addr_of_mut!(STEER)).take(DONE.load(Relaxed), SLEW) };
+        reg_write(ARR, (PERIOD_TICKS as i32 - 1 + more) as u32);
     }
 }
 
-/// The period that is running ends after `ticks` timer ticks instead of `PERIOD_TICKS` (within 1 % of it, clamped):
-/// the next scan starts that much earlier or later, and the periods after it are the grid's own again. For the scan
-/// that follows the host's frames (`crate::sof::follow`). `start`: the cycle counter at the start of the scan whose
-/// period is meant; nothing is done when another scan has begun since, or when the period is in its last quarter
-/// (a period is never cut short behind the counter, which would let it run to the timer's 16 bits).
+/// The most a period is made longer or shorter: 1 %, 1.25 us.
 #[cfg(feature = "sof_follow")]
-pub fn set_period(start: u32, ticks: u32) {
-    let slew = PERIOD_TICKS / 100;
-    let arr = ticks.clamp(PERIOD_TICKS - slew, PERIOD_TICKS + slew) - 1;
-    critical_section::with(|_| {
-        if RUNNING.load(Relaxed)
-            && LAST_START.load(Relaxed) == start
-            && reg_read(CNT) < PERIOD_TICKS / 4 * 3
-        {
-            TUNED.store(true, Relaxed);
-            reg_write(ARR, arr);
-        }
-    });
+const SLEW: i32 = PERIOD_TICKS as i32 / 100;
+
+#[cfg(feature = "sof_follow")]
+#[allow(unsafe_code)]
+fn with_steer<R>(f: impl FnOnce(&mut Steer) -> R) -> R {
+    // SAFETY: with every interrupt masked the handler does not run, and the scan task is the only other user.
+    critical_section::with(|_| f(unsafe { &mut *addr_of_mut!(STEER) }))
+}
+
+/// Scan `seq` started `off` cycles too early for its place in the host's microframe (`crate::sof::follow`): the periods
+/// from the next one on make up for it (`steno_common::sof::Steer`). False: that scan is too long ago.
+#[cfg(feature = "sof_follow")]
+pub fn steer(seq: u32, off: i32) -> bool {
+    let per_tick = (steno_common::clocks::SYSCLK_HZ / steno_common::sampler::TIMER_HZ) as i32;
+    let ok = with_steer(|s| s.aim(seq, off / per_tick));
+    STEERING.store(true, Relaxed);
+    ok
+}
+
+/// Nothing to steer towards: the timer's own grid from the next period on.
+#[cfg(feature = "sof_follow")]
+pub fn no_steer() {
+    if STEERING.load(Relaxed) {
+        with_steer(Steer::stop);
+    }
+}
+
+/// The steering is measured and applied (`Steer::active`).
+#[cfg(feature = "sof_follow")]
+pub fn steered() -> bool {
+    STEERING.load(Relaxed) && with_steer(|s| s.active())
 }
 
 /// A step never finished on ADC `adc`: the timer off, the scan task takes it from here (`faulted`, `give_up`).
@@ -304,6 +329,11 @@ pub fn start(scanner: &mut Scanner, now_ms: u32) {
     IN_FLIGHT.store(false, Relaxed);
     FAULT.store(0, Relaxed);
     STARTED.store(false, Relaxed);
+    #[cfg(feature = "sof_follow")]
+    {
+        STEERING.store(false, Relaxed);
+        with_steer(|s| *s = Steer::new());
+    }
     // this run's own numbers; the periods without a scan, the scans lost and merged count on since power-up
     for c in [&JITTER_MAX, &CHAIN_MAX, &CHAIN_AVG, &HANDLER_MAX] {
         c.store(0, Relaxed);

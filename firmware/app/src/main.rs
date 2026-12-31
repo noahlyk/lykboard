@@ -1616,7 +1616,7 @@ async fn scan_task(
         // (and so does a pass of anything but the timer's scan: the loop, a gated scan, a fault)
         follow.step(
             (sof_follow() || wasd::switched_on()) && in_steps && timed,
-            t0,
+            (plan.and_then(|p| p.newest).map_or(0, |n| n.seq), t0),
             diag::first_fifo_cycles(),
             wasd::aim(),
         );

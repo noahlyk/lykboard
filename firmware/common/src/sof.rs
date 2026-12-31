@@ -364,12 +364,174 @@ impl SofLock {
         if next > now { next } else { now + nominal }
     }
 
+    /// How much later than `t` the target phase is, the shorter way round (negative: it is before `t`), in ticks. For a
+    /// scan that started at `t` ([`Steer`]); meaningful while locked.
+    pub const fn off_by(&self, t: i64) -> i32 {
+        let nominal = self.cfg.nominal as i64;
+        let d = self.cfg.offset as i64 - self.phase_of(t);
+        ((d + nominal / 2).rem_euclid(nominal) - nominal / 2) as i32
+    }
+
     /// Phase of local time `t` in the host's microframe grid, in ticks after the nearest earlier SOF (meaningful
     /// while locked): used by the self-measurement in `lykboard-bench` and by the tests.
     pub const fn phase_of(&self, t: i64) -> i64 {
         let rel = ((t - self.ref_i) << FRAC) - self.ref_frac;
         let k = rel.div_euclid(self.period_q);
         (rel - k * self.period_q) >> FRAC
+    }
+}
+
+/// The timer's scan steered towards its place in the microframe, a little every period (`app/src/sampler.rs`).
+///
+/// Two sides that do not wait for each other. The scan task measures: how far a scan's start was from its place
+/// ([`SofLock::off_by`]), whenever its pass gets round to it, late in that scan's period or periods after it
+/// ([`Self::aim`]). The timer's interrupt steers: at each scan's first interrupt it makes the period that begins there
+/// up to `slew` ticks longer or shorter ([`Self::take`]), out of what is left to do. The counter is near 0 then, so the
+/// write is never too late for its period, however long the passes are.
+///
+/// What was steered since a scan is not in that scan's measurement, so `aim` takes it off: nothing is done twice.
+/// Units: timer ticks, positive later. Scans are numbered as the ring numbers them (wrapping).
+#[derive(Clone, Copy, Debug)]
+pub struct Steer {
+    /// Still to do, and all that was done (wrapping).
+    left: i32,
+    done: i32,
+    /// `done` before each of the last scans' own periods, by scan number.
+    before: [i32; Self::KEPT],
+    /// The scan last begun, and scans begun since `aim` was last told anything.
+    scan: u32,
+    since: u16,
+}
+
+impl Default for Steer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Steer {
+    /// Scans a measurement may be late by. A power of two: a scan's place is its number modulo this across the wrap.
+    pub const KEPT: usize = 8;
+    /// Without a measurement for so many scans (4 ms) the scan is not steered any more, whatever is left.
+    pub const STALE: u16 = 32;
+
+    pub const fn new() -> Self {
+        Self {
+            left: 0,
+            done: 0,
+            before: [0; Self::KEPT],
+            scan: 0,
+            since: Self::STALE,
+        }
+    }
+
+    /// Scan `scan` begins: how much longer its period is to be, within `slew` either way.
+    ///
+    /// A scan whose period was left as it was (its interrupt came too late, [`in_time`](Self::in_time)) is not told;
+    /// it is noted here, with the next one.
+    pub const fn take(&mut self, scan: u32, slew: i32) -> i32 {
+        let mut n = scan.wrapping_sub(self.scan);
+        if n > Self::KEPT as u32 {
+            n = Self::KEPT as u32;
+        }
+        while n > 0 {
+            n -= 1;
+            self.before[scan.wrapping_sub(n) as usize % Self::KEPT] = self.done;
+        }
+        self.scan = scan;
+        self.before[scan as usize % Self::KEPT] = self.done;
+        if self.since >= Self::STALE {
+            self.left = 0;
+            return 0;
+        }
+        self.since += 1;
+        let now = if self.left > slew {
+            slew
+        } else if self.left < -slew {
+            -slew
+        } else {
+            self.left
+        };
+        self.left -= now;
+        self.done = self.done.wrapping_add(now);
+        now
+    }
+
+    /// The timer's counter `count` leaves room to write the length of the period that runs: the write lands well before
+    /// the shortest period's end. Behind it, the counter would miss its reload and run on to its 16 bits.
+    pub const fn in_time(count: u32, period: u32) -> bool {
+        count < period / 4 * 3
+    }
+
+    /// Scan `scan` started `off` ticks too early for its place (negative: too late). False: too long ago to say what
+    /// was steered since, nothing is changed.
+    pub const fn aim(&mut self, scan: u32, off: i32) -> bool {
+        if self.scan.wrapping_sub(scan) >= Self::KEPT as u32 {
+            return false;
+        }
+        let since = self
+            .done
+            .wrapping_sub(self.before[scan as usize % Self::KEPT]);
+        self.left = off - since;
+        self.since = 0;
+        true
+    }
+
+    /// Nothing more to steer towards.
+    pub const fn stop(&mut self) {
+        self.left = 0;
+        self.since = Self::STALE;
+    }
+
+    /// Measurements arrive and are acted on.
+    pub const fn active(&self) -> bool {
+        self.since < Self::STALE
+    }
+}
+
+/// The host's IN token's place in its microframe.
+///
+/// Where it took the last keyboard reports, ticks after the start of frame, a running mean round the microframe. Known only from a report taken since the lock: an older one's stamp
+/// says nothing in the grid of a new lock.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Token {
+    /// The host's count of reports at the last one looked at.
+    count: u32,
+    place: Option<u32>,
+}
+
+impl Token {
+    pub const fn new() -> Self {
+        Self {
+            count: 0,
+            place: None,
+        }
+    }
+
+    pub const fn place(&self) -> Option<u32> {
+        self.place
+    }
+
+    /// No lock: nothing is known, and the reports taken up to now (`count`) will say nothing later either.
+    pub const fn forget(&mut self, count: u32) {
+        *self = Self { count, place: None };
+    }
+
+    /// The host has taken `count` reports, the last of them at `place` in the microframe (`None`: its stamp is not to
+    /// be trusted). A new one moves the mean an eighth of the way, the shorter way round.
+    pub fn taken(&mut self, count: u32, place: impl FnOnce() -> Option<u32>, nominal: u32) {
+        if count == self.count {
+            return;
+        }
+        self.count = count;
+        let Some(p) = place() else {
+            return;
+        };
+        self.place = Some(self.place.map_or(p, |t| {
+            let half = (nominal / 2) as i32;
+            let d = (p as i32 - t as i32 + half).rem_euclid(nominal as i32) - half;
+            (t as i32 + d / 8).rem_euclid(nominal as i32) as u32
+        }));
     }
 }
 

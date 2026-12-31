@@ -990,8 +990,8 @@ pub mod wasd_state {
     /// The fast path has the four keys now; the gamepad report is its own too.
     pub const ARMED: u8 = 1 << 0;
     pub const PAD: u8 = 1 << 1;
-    /// What it needs besides the gaming profile: the timer takes the scans, they are in lock with the host's frames,
-    /// the bus runs at high speed.
+    /// What it needs besides the gaming profile: the timer takes the scans, they are held to the host's frames (in lock,
+    /// the token's place known, steered), the bus runs at high speed.
     pub const TIMER: u8 = 1 << 2;
     pub const LOCKED: u8 = 1 << 3;
     pub const HIGH_SPEED: u8 = 1 << 4;
@@ -1025,6 +1025,14 @@ pub struct DiagWasd {
     pub visit_mean_q4: u16,
     /// From the scan's start to a fast report in the FIFO, microseconds (what the scan is steered by).
     pub work_us: u16,
+    /// Measurements of the scan's place that came too late to steer by (since power-up; 0 is right), and how far the
+    /// last one was from its place, 1/16 us (within 16 or so once it is there).
+    pub skipped: u16,
+    pub off_q4: i16,
+    /// Reports sent again because the endpoint had another.
+    pub healed: u16,
+    /// Starts of frame that came while a visit ran, and were stamped by it.
+    pub behind: u16,
 }
 
 /// Page 12: the latency meter of the four movement keys (`crate::wasd_meter`).

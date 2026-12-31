@@ -29,7 +29,7 @@
     clippy::cognitive_complexity
 )]
 
-use steno_common::sof::{Config, SofLock, State, report_age, ticks};
+use steno_common::sof::{Config, SofLock, State, Steer, Token, report_age, ticks};
 
 const HZ: u32 = 216_000_000;
 const NOM: i64 = 27_000;
@@ -511,58 +511,135 @@ fn stats_report_the_loop() {
     assert!(st.mean_err_q8 / 256 < 100, "{st:?}");
 }
 
-/// The timer's use of the controller (`app/src/sof.rs` `follow`): the scan's timer keeps its own grid, and once a
-/// pass the period that is running is made up to 1 % shorter or longer (`next_start` asked with the scan's own start
-/// as the time), then the grid's own again. A pass that comes too late for its period steers nothing (one in five
-/// here, and a stretch of 40 in a row). Host 60 ppm fast, the board 40 ppm slow, SOF stamps with 0.2 us of jitter:
-/// the scan's place in the microframe comes to the target and stays within 1 us of it.
-#[test]
-fn the_timer_steered_a_period_at_a_time_holds_its_place() {
+/// The timer's scan steered through [`Steer`] as the firmware does it, at the times a pass really takes: a rest pass ends
+/// about 100 us after its scan's start with the fast path on, one in twenty is a full pass of 330 us (the scans under
+/// it get no pass), now and then 700 us. Host 60 ppm fast, the board 40 ppm slow. `late`: how much later than the
+/// frame's start the interrupt takes the stamp, by the scan's own time (us).
+fn steered(late: impl Fn(f64) -> f64, passes: &[f64]) -> (f64, f64, bool, u32) {
     let mut rng = Rng(77);
-    let target = 9_000u32;
     let mut lock = SofLock::new(Config {
-        offset: target,
+        offset: 9_000,
         ..cfg()
     });
-    // true time in board ticks; the host's period in those
+    let mut steer = Steer::new();
     let host = NOM as f64 * (1.0 - 100e-6);
+    // starts of all scans so far
+    let mut starts = vec![20_000i64];
     let mut next_sof = 1234.5f64;
-    let mut start = 20_000i64;
-    let mut worst = 0f64;
-    for scan in 0..60_000u32 {
-        // the SOFs up to this scan's pass (40 us after its start)
-        let pass_at = start as f64 + 40.0 * US;
-        #[allow(clippy::while_float)]
-        while next_sof <= pass_at {
-            lock.on_sof((next_sof + rng.unit() * 0.2 * US).round() as i64);
-            next_sof += host;
+    let mut stamp = None::<i64>;
+    let (mut free_at, mut pass) = (0f64, None::<(usize, f64)>);
+    let (mut worst, mut settled, mut skipped, mut n) = (0f64, 0f64, 0u32, 0usize);
+    // half way the reports' work changes and with it the place
+    for scan in 0..60_000usize {
+        if scan == 30_000 {
+            lock.set_offset(21_000);
         }
-        lock.poll(pass_at as i64);
-        let late = scan % 5 == 4 || (30_000..30_040).contains(&scan);
-        let period = if late {
-            NOM
-        } else {
-            let next = lock.next_start(start, start);
-            assert!(
-                (next - start - NOM).abs() <= 270,
-                "scan {scan}: {}",
-                next - start
-            );
-            next - start
-        };
-        // the scan's place in the microframe, against the true SOFs
+        let start = starts[scan];
+        let period = NOM + i64::from(steer.take(scan as u32, 270));
+        let end = start + period;
+        // events in this period in time order: SOF stamps, the end of a pass
+        loop {
+            let pass_end = pass.map_or(f64::INFINITY, |p| p.1);
+            if next_sof < pass_end.min(end as f64) {
+                let into = (next_sof - start as f64) / US;
+                stamp = Some((next_sof + (late(into) + rng.unit() * 0.2) * US) as i64);
+                next_sof += host;
+                continue;
+            }
+            if pass_end < end as f64 {
+                let (of, at) = pass.take().unwrap();
+                if let Some(s) = stamp.take() {
+                    lock.on_sof(s);
+                }
+                lock.poll(at as i64);
+                if lock.locked() {
+                    skipped += u32::from(!steer.aim(of as u32, lock.off_by(starts[of])));
+                } else {
+                    steer.stop();
+                }
+                free_at = at;
+                continue;
+            }
+            if pass.is_none() && free_at <= start as f64 + 35.0 * US {
+                // (the pass begins once most of the scan is in)
+                n += 1;
+                pass = Some((scan, start as f64 + passes[n % passes.len()] * US));
+                continue;
+            }
+            break;
+        }
+        starts.push(end);
         let last_sof = next_sof - host;
         let place = (start as f64 - last_sof).rem_euclid(host);
-        let err = (place - f64::from(target) + host / 2.0).rem_euclid(host) - host / 2.0;
-        if scan > 2_000 {
-            worst = worst.max(err.abs());
+        let want = if scan < 30_000 { 9_000.0 } else { 21_000.0 };
+        let err = ((place - want + host / 2.0).rem_euclid(host) - host / 2.0).abs();
+        if (2_000..30_000).contains(&scan) || scan > 30_200 {
+            worst = worst.max(err);
         }
-        start += period;
+        if scan >= 30_000 && err > US {
+            settled = (scan - 30_000) as f64;
+        }
     }
-    assert!(lock.locked());
-    assert!(
-        worst <= 1.0 * US,
-        "the scan was {:.2} us off its place",
-        worst / US
-    );
+    (
+        worst / US,
+        settled,
+        lock.locked() && steer.active(),
+        skipped,
+    )
+}
+
+const REAL: [f64; 20] = [
+    100.0, 97.0, 104.0, 99.0, 330.0, 100.0, 98.0, 101.0, 112.0, 100.0, 100.0, 95.0, 700.0, 100.0,
+    101.0, 250.0, 100.0, 100.0, 99.0, 102.0,
+];
+
+#[test]
+fn the_timer_is_steered_at_the_times_a_pass_really_ends() {
+    let (worst, settled, active, skipped) = steered(|_| 0.0, &REAL);
+    eprintln!("worst {worst:.2} us, a new place reached in {settled} periods, {skipped} skipped");
+    assert!(active && skipped == 0);
+    assert!(worst <= 1.0, "the scan was {worst:.2} us off its place");
+    // 55 us at 1.25 us a period
+    assert!(settled < 60.0, "{settled} periods");
+    // passes that never end within the time their scan is remembered steer nothing and say so
+    let (.., active, skipped) = steered(|_| 0.0, &[1_300.0]);
+    assert!(!active && skipped > 1_000, "{active} {skipped}");
+}
+
+/// An interrupt so late that the period's length can no longer be written leaves that period alone: nothing is lost from
+/// the count of what was steered, and a write is never made behind the counter.
+#[test]
+fn a_period_that_is_not_steered_is_accounted_for() {
+    assert!(Steer::in_time(400, 27_000) && !Steer::in_time(26_700, 27_000));
+    let mut s = Steer::new();
+    assert_eq!(s.take(0, 270), 0);
+    assert!(s.aim(0, 1_000));
+    assert_eq!((s.take(1, 270), s.take(2, 270)), (270, 270));
+    // scan 3 was not told; a measurement of it finds the two periods before it done, and only them
+    assert!(!s.aim(3, 460), "scan 3 has not been told of yet");
+    assert_eq!(s.take(4, 270), 270);
+    assert!(s.aim(3, 460));
+    assert_eq!((s.take(5, 270), s.take(6, 270)), (190, 0));
+    // no measurement for 32 scans: not steered, and said so
+    for n in 7..45 {
+        s.take(n, 270);
+    }
+    assert!(!s.active());
+}
+
+#[test]
+fn the_tokens_place_is_not_known_from_a_report_before_the_lock() {
+    let mut t = Token::new();
+    t.taken(3, || Some(20_000), 27_000);
+    assert_eq!(t.place(), Some(20_000));
+    // the lock goes; two reports are taken without one
+    t.forget(5);
+    t.taken(5, || Some(1), 27_000);
+    assert_eq!(t.place(), None);
+    // a stamp that is not to be trusted says nothing, the next one does; then the mean, round the microframe's end
+    t.taken(6, || None, 27_000);
+    assert_eq!(t.place(), None);
+    t.taken(7, || Some(26_900), 27_000);
+    t.taken(8, || Some(700), 27_000);
+    assert_eq!(t.place(), Some(0));
 }

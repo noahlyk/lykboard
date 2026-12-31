@@ -309,7 +309,10 @@ fn path(d: &DiagWasd) -> String {
         let missing: Vec<&str> = [
             (wasd_state::HIGH_SPEED, "USB is not high speed"),
             (wasd_state::TIMER, "the timer does not scan"),
-            (wasd_state::LOCKED, "no lock on the host's frames"),
+            (
+                wasd_state::LOCKED,
+                "the scan is not held to the host's frames (no lock, no key report yet, or not steered)",
+            ),
         ]
         .iter()
         .filter(|(bit, _)| d.state & bit == 0)
@@ -328,12 +331,13 @@ fn path(d: &DiagWasd) -> String {
         format!("{:.1} %", 100.0 * f64::from(d.late) / f64::from(d.taken))
     };
     format!(
-        "{} reports, missed their token {late} (margin {} us), visit {:.1} / {:.1} us, {} refuted",
+        "{} reports, missed their token {late} (margin {} us), visit {:.1} / {:.1} us, {} refuted, scan {:.1} us off its place",
         d.reports,
         d.margin_us,
         f64::from(d.visit_mean_q4) / 16.0,
         f64::from(d.visit_max_q4) / 16.0,
-        d.refuted
+        d.refuted,
+        f64::from(d.off_q4) / 16.0
     )
 }
 
@@ -350,7 +354,7 @@ pub fn format_diag(d: &DiagWasd) -> String {
         }
     };
     format!(
-        "WASD path     {}{}{}{}{}: {}; {} visits, {} steps of moving keys, {} edges; taken over {} times\n",
+        "WASD path     {}{}{}{}{}: {}; {} visits, {} steps of moving keys, {} edges; taken over {} times; steering skipped {}, reports sent again {}, frame starts behind a visit {}\n",
         if d.state & wasd_state::ARMED != 0 {
             "runs"
         } else {
@@ -364,7 +368,10 @@ pub fn format_diag(d: &DiagWasd) -> String {
         d.visits,
         d.steps,
         d.edges,
-        d.arms
+        d.arms,
+        d.skipped,
+        d.healed,
+        d.behind
     )
 }
 
@@ -505,7 +512,7 @@ mod tests {
             t.contains("118") && t.contains("50 %") && t.contains("2.0 %"),
             "{t}"
         );
-        assert!(t.contains("no lock on the host's frames"), "{t}");
+        assert!(t.contains("not held to the host's frames"), "{t}");
         assert!(t.contains("319 edges timed"), "{t}");
         assert_eq!(format_diag(&DiagWasd::default()), "");
         assert!(format_diag(&on.path).contains("runs, meter"));

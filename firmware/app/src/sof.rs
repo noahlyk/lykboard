@@ -160,17 +160,17 @@ mod sched {
 /// in the microframe where the host took the last keyboard report (the endpoint's transfer-complete stamp) is the
 /// token's, and the scan's start is steered to `token - transfer - margin - work`, `work` being the mean time from
 /// a scan's start to a report that went first reaching the FIFO (`steno_common::early`; 130 us until one is
-/// timed). Steering is one register: the timer period that is running ends up to 1 % (1.25 us) earlier or later
-/// (`sampler::set_period`), and the periods after it are the grid's again, so a pass that comes late steers late,
-/// never twice. Without a lock, without a token seen, or with the flag off the timer runs on its own clock, as
-/// before.
+/// timed). This measures how far the scan was from its place and tells the timer (`sampler::steer`), whose interrupt
+/// makes the periods from the next scan's start on up to 1 % (1.25 us) longer or shorter until that is made up
+/// (`steno_common::sof::Steer`): a pass that ends late, or runs over several scans, steers all the same. Without a
+/// lock, without a token seen since, or with the flag off the timer runs on its own clock, as before.
 #[cfg(feature = "sof_follow")]
 pub mod follow {
     use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering::Relaxed};
     use cortex_m::peripheral::DWT;
     use lykboard_board::usb;
     use steno_common::clocks::SYSCLK_HZ;
-    use steno_common::sof::{Config, SofLock, TickExtender, stamp_to_time, ticks};
+    use steno_common::sof::{Config, SofLock, TickExtender, Token, stamp_to_time, ticks};
 
     /// The report is in the FIFO this long before the token, on average: what the spread of a key edge's pass needs
     /// (a report that misses its token waits a whole microframe).
@@ -189,6 +189,8 @@ pub mod follow {
     static FIFO_AT: AtomicU16 = AtomicU16::new(0);
     static TAKEN_AT: AtomicU16 = AtomicU16::new(0);
     static SOF_HZ: AtomicU16 = AtomicU16::new(0);
+    static SKIPPED: AtomicU16 = AtomicU16::new(0);
+    static OFF: AtomicU16 = AtomicU16::new(0);
     /// The cycle counter when a report that went first was written to the FIFO, and how many were (`hid_task`).
     static FIFO_STAMP: AtomicU32 = AtomicU32::new(0);
     static FIFO_N: AtomicU32 = AtomicU32::new(0);
@@ -199,9 +201,16 @@ pub mod follow {
         FIFO_N.store(FIFO_N.load(Relaxed).wrapping_add(1), Relaxed);
     }
 
-    /// The scan is in lock with the host's frames.
-    pub fn locked() -> bool {
-        LOCKED.load(Relaxed)
+    /// The scan is held to its place: in lock with the host's frames, the token's place in them known since (a report
+    /// has been taken), and steered.
+    pub fn held() -> bool {
+        LOCKED.load(Relaxed) && TAKEN_AT.load(Relaxed) != 0 && crate::sampler::steered()
+    }
+
+    /// For `diag`: measurements that came too late to steer by, and how far the last scan measured was from its place,
+    /// 1/16 us (positive: too early).
+    pub fn steering() -> (u16, i16) {
+        (SKIPPED.load(Relaxed), OFF.load(Relaxed) as i16)
     }
 
     /// For `diag`: on, locked; microseconds after the start of frame of the scan's start, of a first report in the
@@ -224,10 +233,8 @@ pub mod follow {
         lock: SofLock,
         ext: TickExtender,
         fed: u32,
-        taken: u32,
         fifo: u32,
-        /// The host's taking of a report, ticks after the start of frame (a running mean round the microframe).
-        token: Option<u32>,
+        token: Token,
         /// SOFs and passes since the rate was last told.
         rate_from: u32,
         passes: u16,
@@ -239,26 +246,31 @@ pub mod follow {
                 lock: SofLock::new(Config::for_clock(SYSCLK_HZ, 0)),
                 ext: TickExtender::new(),
                 fed: 0,
-                taken: 0,
                 fifo: 0,
-                token: None,
+                token: Token::new(),
                 rate_from: 0,
                 passes: 0,
             }
         }
 
-        /// After the pass of the timer scan that started at `start` (the cycle counter). `on`: the bench flag.
+        /// After the pass of the timer scan `seq`, which started at `start` (the cycle counter). `on`: the bench flag.
         /// `work`: the mean cycles from a scan's start to a first report in the FIFO, when one was timed.
         /// `visit`: while the WASD fast path runs, its own work and margin (`crate::wasd::aim`): the scan is placed
         /// for its reports, and the other keys' then have a whole microframe less that work to make the next token.
         #[cold]
         #[inline(never)]
-        pub fn step(&mut self, on: bool, start: u32, work: Option<u32>, visit: Option<(u32, u32)>) {
+        pub fn step(
+            &mut self,
+            on: bool,
+            (seq, start): (u32, u32),
+            work: Option<u32>,
+            visit: Option<(u32, u32)>,
+        ) {
             if !on {
                 if ON.swap(false, Relaxed) {
+                    crate::sampler::no_steer();
                     usb::disarm_sof();
                     self.lock.reset();
-                    self.token = None;
                     LOCKED.store(false, Relaxed);
                     for a in [&SCAN_AT, &FIFO_AT, &TAKEN_AT, &SOF_HZ] {
                         a.store(0, Relaxed);
@@ -290,7 +302,10 @@ pub mod follow {
             LOCKED.store(locked, Relaxed);
             if !locked {
                 // (the places below mean nothing without the host's grid; the token is looked for again)
-                self.token = None;
+                self.token.forget(usb::keyboard_sent().0);
+                self.fifo = FIFO_N.load(Relaxed);
+                TAKEN_AT.store(0, Relaxed);
+                crate::sampler::no_steer();
                 return;
             }
             let nominal = self.lock.config().nominal;
@@ -298,18 +313,8 @@ pub mod follow {
                 (lock.phase_of(stamp_to_time(now, now_raw, raw)) as u32).min(nominal - 1)
             };
             let (n, at) = usb::keyboard_sent();
-            if n != self.taken {
-                self.taken = n;
-                let p = place(&self.lock, at);
-                let token = self.token.map_or(p, |t| {
-                    // an eighth of the way round the shorter side
-                    let half = (nominal / 2) as i32;
-                    let d = (p as i32 - t as i32 + half).rem_euclid(nominal as i32) - half;
-                    (t as i32 + d / 8).rem_euclid(nominal as i32) as u32
-                });
-                self.token = Some(token);
-                TAKEN_AT.store(token as u16 + 1, Relaxed);
-            }
+            self.token.taken(n, || Some(place(&self.lock, at)), nominal);
+            TAKEN_AT.store(self.token.place().map_or(0, |t| t as u16 + 1), Relaxed);
             let fifo = FIFO_N.load(Relaxed);
             if fifo != self.fifo {
                 self.fifo = fifo;
@@ -319,7 +324,8 @@ pub mod follow {
                 );
             }
             SCAN_AT.store(place(&self.lock, start) as u16 + 1, Relaxed);
-            let Some(token) = self.token else {
+            let Some(token) = self.token.place() else {
+                crate::sampler::no_steer();
                 return;
             };
             let (work, margin) = visit.unwrap_or_else(|| {
@@ -331,11 +337,14 @@ pub mod follow {
             let lead = work + margin + ticks(SYSCLK_HZ, XFER_NS);
             let offset = (i64::from(token) - i64::from(lead)).rem_euclid(i64::from(nominal));
             self.lock.set_offset(offset as u32);
-            let started = stamp_to_time(now, now_raw, start);
-            // (`now` given as the start: the answer is the period that began there, whatever the time is)
-            let next = self.lock.next_start(started, started);
-            let per_tick = SYSCLK_HZ / steno_common::sampler::TIMER_HZ;
-            crate::sampler::set_period(start, (next - started) as u32 / per_tick.max(1));
+            let off = self.lock.off_by(stamp_to_time(now, now_raw, start));
+            OFF.store(
+                (off * 16 / (SYSCLK_HZ / 1_000_000) as i32) as i16 as u16,
+                Relaxed,
+            );
+            if !crate::sampler::steer(seq, off) {
+                SKIPPED.store(SKIPPED.load(Relaxed).wrapping_add(1), Relaxed);
+            }
         }
     }
 }

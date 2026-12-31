@@ -539,6 +539,10 @@ fn the_wasd_pages_round_trip() {
         visit_max_q4: 16 * 21,
         visit_mean_q4: 16 * 8 + 3,
         work_us: 71,
+        skipped: 4,
+        off_q4: -9,
+        healed: 1,
+        behind: 6,
     });
     let timed = |n: u16, sum: i32, min: i16| Timed {
         n,

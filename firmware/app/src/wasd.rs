@@ -196,7 +196,7 @@ fn usable() -> bool {
     switched_on()
         && FAULT.load(Relaxed) == 0
         && crate::sampler::running()
-        && crate::sof::follow::locked()
+        && crate::sof::follow::held()
         && lykboard_board::usb::high_speed()
         && !crate::SUSPENDED.load(Relaxed)
         && !crate::DEBUG_ON.load(Relaxed)
@@ -484,7 +484,7 @@ pub fn diag() -> DiagWasd {
         (armed(), wasd_state::ARMED),
         (has_pad(), wasd_state::PAD),
         (crate::sampler::running(), wasd_state::TIMER),
-        (crate::sof::follow::locked(), wasd_state::LOCKED),
+        (crate::sof::follow::held(), wasd_state::LOCKED),
         (lykboard_board::usb::high_speed(), wasd_state::HIGH_SPEED),
     ] {
         if on {
@@ -492,6 +492,7 @@ pub fn diag() -> DiagWasd {
         }
     }
     let (work, margin) = aim().unwrap_or((0, 0));
+    let (skipped, off_q4) = crate::sof::follow::steering();
     DiagWasd {
         flags: FLAGS.load(Relaxed),
         state,
@@ -508,6 +509,10 @@ pub fn diag() -> DiagWasd {
         visit_max_q4: sat(VISIT_MAX.load(Relaxed).saturating_mul(16) / PER_US),
         visit_mean_q4: sat(STILL_AVG.load(Relaxed) / PER_US),
         work_us: sat(work / PER_US),
+        skipped,
+        off_q4,
+        healed: HEALED.load(Relaxed),
+        behind: 0,
     }
 }
 

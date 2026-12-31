@@ -1566,6 +1566,10 @@ impl Response {
                 put16(&mut b, 36, d.visit_max_q4);
                 put16(&mut b, 38, d.visit_mean_q4);
                 put16(&mut b, 40, d.work_us);
+                put16(&mut b, 42, d.skipped);
+                put16(&mut b, 44, d.off_q4 as u16);
+                put16(&mut b, 46, d.healed);
+                put16(&mut b, 48, d.behind);
             }
             Self::DiagMeter(d) => {
                 b[0] = cmd::DIAG;
@@ -1957,6 +1961,10 @@ impl Response {
                         visit_max_q4: get16(b, 36),
                         visit_mean_q4: get16(b, 38),
                         work_us: get16(b, 40),
+                        skipped: get16(b, 42),
+                        off_q4: get16(b, 44) as i16,
+                        healed: get16(b, 46),
+                        behind: get16(b, 48),
                     }),
                     12 => {
                         let timed = |at: usize| crate::wasd_meter::Timed {
