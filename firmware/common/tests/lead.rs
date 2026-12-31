@@ -155,8 +155,8 @@ fn a_still_key_is_the_filtered_key_reading_for_reading() {
 
 /// Presses and releases at every speed, 3 to 120 LSB a scan (a key's travel in 60 ms down to 1.5 ms), under the
 /// key's own noise: both boards see exactly one press and one release each time, and the leading one sees them
-/// never later, and close to a whole scan earlier once the key moves faster than its noise band a scan (the
-/// noisiest key's 24 LSB: a travel in under 8 ms; the quietest's 9: in under 20 ms).
+/// never later, and most of a scan earlier once the key moves faster than 1.7 times its noise band a scan (the
+/// noisiest key's 24 LSB: a travel in under 5 ms; the quietest's 9: in under 13 ms).
 #[test]
 fn the_same_edges_and_earlier() {
     for (slot, band) in [(0u8, NOISE_PP), (1, NOISE_PP), (0, 9), (1, 9)] {
@@ -210,9 +210,12 @@ fn the_same_edges_and_earlier() {
                 "slot {slot} band {band} speed {speed} LSB/scan: the edge {mean:.2} scans earlier on average, later {later} of {n} times"
             );
             assert!(mean >= 0.0, "slot {slot} speed {speed}: {mean}");
+            // (a reading leads from the second one beyond the band: a key that crosses its point within its first
+            // two such readings, a travel in under 3 ms, gains less)
             if speed >= u32::from(band) * 5 / 3 {
+                let least = if speed <= 40 { 0.6 } else { 0.3 };
                 assert!(
-                    mean >= 0.6,
+                    mean >= least,
                     "slot {slot} speed {speed}: only {mean:.2} scans earlier"
                 );
                 assert_eq!(later, 0, "slot {slot} speed {speed}");
@@ -221,8 +224,8 @@ fn the_same_edges_and_earlier() {
     }
 }
 
-/// What the filter still does better: one reading that is off. The smallest single-reading glitch that lets go of a
-/// key held in mid travel under rapid trigger, for each.
+/// One reading that is off: the smallest single-reading glitch that lets go of a key held in mid travel under rapid
+/// trigger is the same leading as filtered (a reading leads only after another beyond the band on the same side).
 #[test]
 fn a_single_reading_glitch() {
     for slot in [0u8, 1] {
@@ -253,9 +256,9 @@ fn a_single_reading_glitch() {
         eprintln!(
             "slot {slot}: a glitch lets go of a held key from {lead} LSB leading, {filt} filtered"
         );
-        // well over the noise (24 LSB peak to peak); the filter's is about twice the leading one's
-        assert!(lead >= 50, "slot {slot}: {lead}");
-        assert!(filt >= lead);
+        // one reading that is off never leads: the margin is the filter's own
+        assert_eq!(lead, filt, "slot {slot}");
+        assert!(lead >= 100, "slot {slot}: {lead}");
     }
 }
 

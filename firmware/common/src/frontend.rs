@@ -179,6 +179,8 @@ struct KeyFront {
     lead_cfg: u16,
     /// A reading led since the key's last visit (`Frontend::lead_visits`).
     led: bool,
+    /// The last reading was beyond `lead` from the filtered value: 1 above it, 2 below, 0 not.
+    side: u8,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -231,6 +233,7 @@ impl KeyFront {
             active: false,
             bin: NO_BIN,
             led: false,
+            side: 0,
             lead: u16::MAX,
             lead_cfg: match cal {
                 KeyCalibration::Calibrated(c) | KeyCalibration::NoSwitch(c) => {
@@ -380,7 +383,17 @@ impl KeyFront {
         let f = self.filtered();
         self.lo = self.lo.min(f);
         self.hi = self.hi.max(f);
-        let lead = r.abs_diff(f) > self.lead;
+        // ... and the reading before it was too, on the same side: one reading that is off (a glitch) goes through
+        // the filter as ever, so a held key is let go by nothing less than before
+        let side = if r.abs_diff(f) <= self.lead {
+            0
+        } else if r > f {
+            1
+        } else {
+            2
+        };
+        let lead = side != 0 && side == self.side;
+        self.side = side;
         self.led |= lead;
         self.depth(if lead { r } else { f })
     }
@@ -466,6 +479,7 @@ impl KeyFront {
 #[derive(Clone, Copy, Debug, Default)]
 struct Saved {
     key: u8,
+    side: u8,
     acc: i32,
     lo: u16,
     hi: u16,
@@ -492,6 +506,7 @@ impl Stepped {
         Self {
             saved: [Saved {
                 key: 0,
+                side: 0,
                 acc: 0,
                 lo: 0,
                 hi: 0,
@@ -586,7 +601,8 @@ impl Frontend {
         s
     }
 
-    /// The newest reading decides, on or off (off until told).
+    /// The newest reading decides, on or off (off until told; the firmware turns it on only on the bench switch,
+    /// `lykboard-calib diag lead on`: see "Not safe yet" below).
     ///
     /// The filter (`FILTER_SHIFT` 1) puts the travel of a moving key exactly one scan behind its reading: 125 us at
     /// 8,000 scans a second, the largest single piece of a key press's latency that is not physics
@@ -599,11 +615,18 @@ impl Frontend {
     /// and so is everything the engine makes of it: no chatter is added where there is none now
     /// (`common/tests/lead.rs`: the same travels at rest, held and in between under 1.5 times the calibrated noise;
     /// the same presses and releases at every speed, a scan earlier from about 1.2 times the band a scan on).
-    /// What the filter alone still does better: a single reading that is off by more than twice the band and by a
-    /// rapid-trigger step reaches the engine whole (half of it through the filter).
+    /// A reading leads only when the one before it was beyond the band too, on the same side: a single reading that
+    /// is off (a glitch) goes through the filter as it always did, and it takes the same glitch as before to let go
+    /// of a held key. A key that really moves is beyond the band scan after scan, so this costs its first such
+    /// reading only, long before it reaches a threshold.
     ///
     /// Rest tracking, the learner and the spring timing read the filtered value as before. Changing it moves a
     /// moving key's travel by at most its lag of one scan, once.
+    ///
+    /// **Not safe yet** (review, 2026-12-30): after a fast press that led, rapid trigger's deepest point is the
+    /// reading's; when the key stops and rebounds the travel falls back onto the filtered value and may be a release
+    /// step below that point, so the key is let go and pressed again. And the band can exceed gaming's release step
+    /// (`noise_bottom` up to 60 LSB against about 53). The plan: `firmware/docs/wasd-latency.md`, "First job".
     pub fn set_lead(&mut self, on: bool) {
         if on == self.lead_on {
             return;
@@ -853,6 +876,7 @@ impl Frontend {
             };
             *save = Saved {
                 key: i as u8,
+                side: k.side,
                 acc: k.acc,
                 lo: k.lo,
                 hi: k.hi,
@@ -874,6 +898,7 @@ impl Frontend {
         for s in &done.saved[..done.n as usize] {
             let k = &mut self.keys[s.key as usize];
             k.acc = s.acc;
+            k.side = s.side;
             k.lo = s.lo;
             k.hi = s.hi;
             depths[s.key as usize] = s.depth;
