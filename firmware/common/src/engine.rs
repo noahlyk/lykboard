@@ -41,6 +41,7 @@ use crate::extras::{
 };
 use crate::frontend::{LEAD_SLOTS, Led};
 use crate::gamepad::{GamepadReport, stick_from_axes, trigger};
+use crate::gametune::unscaled;
 use crate::hid::NkroReport;
 use crate::keytable::NUM_KEYS;
 use crate::noisefloor::NoiseFloor;
@@ -153,6 +154,11 @@ pub struct Engine {
     /// Keys still on the thresholds of the slot they went down in (see the module), and whether any is.
     held_over: [bool; NUM_KEYS],
     any_held_over: bool,
+    /// Every held-over key only waits to be at rest for its tuned thresholds and runs on the slot's plain ones until
+    /// then: which keys (bit k = key k), 0 when some other key is held over. And the depth above which none of
+    /// them needs a look (`apply_held_over`).
+    waiting: u128,
+    wake_at: u16,
     /// Pressed and confirmed (confirm mode), what SOCD sees.
     conf: [bool; NUM_KEYS],
     /// The depths the last `process` ran on, valid while `memo`: a key whose depth is the same is not looked at again
@@ -215,6 +221,8 @@ impl Engine {
             conf: [false; NUM_KEYS],
             held_over: [false; NUM_KEYS],
             any_held_over: false,
+            waiting: 0,
+            wake_at: 0,
             last_depths: [0; NUM_KEYS],
             memo: false,
             steady: false,
@@ -370,12 +378,17 @@ impl Engine {
     /// what the tests compare the skipping against.
     pub const fn forget_depths(&mut self) {
         self.memo = false;
+        self.waiting = 0;
     }
 
     /// Nothing waits for the next `process` but the depths: no switch or edit to apply, no auto rapid trigger change
-    /// or held-over key to retry.
+    /// or held-over key to retry. A tuned key that waits for the finger resting on it to lift is no such key: it has
+    /// the plain thresholds, only its depth ends that, and `moved` says so then.
     pub const fn settled(&self) -> bool {
-        self.pending_slot.is_none() && !self.dirty && !self.allow_dirty && !self.any_held_over
+        self.pending_slot.is_none()
+            && !self.dirty
+            && !self.allow_dirty
+            && (!self.any_held_over || self.waiting != 0)
     }
 
     /// Key `i` actuated at the last `process` by its own thresholds (rapid trigger, the noise floor, the confirm scan),
@@ -755,6 +768,8 @@ impl Engine {
             }
         }
         self.allow_dirty = left;
+        // a waiting key's plain configuration may have changed with it
+        self.waiting = 0;
         self.memo &= !changed;
         self.stamp = self.stamp.wrapping_add(u8::from(changed));
         changed
@@ -795,32 +810,56 @@ impl Engine {
     #[cold]
     #[inline(never)]
     fn apply_held_over(&mut self, depths: &[u16; NUM_KEYS]) -> bool {
-        let mut left = false;
-        let mut changed = false;
+        if self.waiting != 0 && !self.wakes(depths) {
+            return false;
+        }
+        let (mut changed, mut left, mut only_waiting) = (false, false, true);
+        (self.waiting, self.wake_at) = (0, 0);
         for i in 0..NUM_KEYS {
             if !self.held_over[i] {
                 continue;
             }
+            let new = self.key_cfg(i);
+            let plain = self.plain_cfg(i);
             if self.rt[i].idle() {
-                let new = self.key_cfg(i);
                 if at_rest(&new, depths[i]) {
                     self.held_over[i] = false;
                     self.take(i, new, depths[i]);
                     changed = true;
                     continue;
                 }
-                let plain = self.plain_cfg(i);
                 if self.tuned(i) && self.cfg[i] != plain && at_rest(&plain, depths[i]) {
                     self.take(i, plain, depths[i]);
                     changed = true;
                 }
             }
             left = true;
+            if self.tuned(i) && self.cfg[i] == plain {
+                self.waiting |= 1 << i;
+                self.wake_at = self.wake_at.max(unscaled(&new, new.reset_point()));
+            } else {
+                only_waiting = false;
+            }
+        }
+        if !only_waiting {
+            self.waiting = 0;
         }
         self.any_held_over = left;
         self.memo &= !changed;
         self.stamp = self.stamp.wrapping_add(u8::from(changed));
         changed
+    }
+
+    /// A waiting key may be at rest by its tuned thresholds.
+    const fn wakes(&self, depths: &[u16; NUM_KEYS]) -> bool {
+        let mut left = self.waiting;
+        while left != 0 {
+            if depths[left.trailing_zeros() as usize] <= self.wake_at {
+                return true;
+            }
+            left &= left - 1;
+        }
+        false
     }
 
     /// Key `i` runs on `new` from here on, its state re-seeded from its depth.
@@ -839,6 +878,7 @@ impl Engine {
         self.allow_dirty = false;
         let switched = reseed.is_some_and(|(_, all)| all);
         self.any_held_over = false;
+        self.waiting = 0;
         for i in 0..NUM_KEYS {
             let mut new = self.key_cfg(i);
             let idle = self.rt[i].idle();

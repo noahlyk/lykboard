@@ -455,6 +455,71 @@ fn the_mark_is_stored_and_a_write_of_the_numbers_leaves_it() {
     assert_eq!((k.tune, k.actuation), (true, 500));
 }
 
+/// A key that waits for its tuned thresholds is only looked at when it is nearly up: against an engine that tries every
+/// waiting key on every scan, the same keys, configurations and words on every scan, with fingers that rest, press and
+/// lift while profiles, marks, noises and the auto rapid trigger change.
+#[test]
+fn waiting_keys_are_looked_at_in_time() {
+    let mut seed = 0xABCD_0000_1234_5671u64;
+    let mut next = |n: u32| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((seed >> 33) as u32) % n
+    };
+    let (mut a, mut b) = (gaming(20, 25), gaming(20, 25));
+    let mut depth = [0u16; NUM_KEYS];
+    let mut target = [0u16; NUM_KEYS];
+    let (mut waited, mut calm) = (0u32, 0u32);
+    for scan in 0..300_000u32 {
+        if next(30) == 0 {
+            target[[3, 9, K, 31, 60][next(5) as usize]] = match next(6) {
+                0 => next(60) as u16,
+                1 => 1000,
+                _ => 40 + next(110) as u16,
+            };
+        }
+        for (d, &t) in depth.iter_mut().zip(&target) {
+            *d = if *d < t {
+                (*d + 7).min(t)
+            } else {
+                d.saturating_sub(7).max(t)
+            };
+        }
+        if next(1500) == 0 {
+            let (what, n) = (next(5), next(u32::MAX));
+            for e in [&mut a, &mut b] {
+                match what {
+                    0 | 1 => e.activate((n % 2) as usize).unwrap(),
+                    2 => mark(e, n & 3 != 0),
+                    3 => {
+                        e.set_rt_allow(&core::array::from_fn(|i| (n >> (i % 31)) & 3 != 0));
+                    }
+                    _ => e.set_noise_floor(Some(NoiseFloor::from_calibration(&calibration(
+                        (n % 40) as u16,
+                        25,
+                    )))),
+                }
+            }
+        }
+        b.forget_depths();
+        assert_eq!(*a.process(&depth), *b.process(&depth), "scan {scan}");
+        assert_eq!((a.moved(), a.settled()), (b.moved(), b.settled()), "{scan}");
+        for i in 0..NUM_KEYS {
+            assert_eq!(
+                a.running_config(i),
+                b.running_config(i),
+                "scan {scan} key {i}"
+            );
+            assert_eq!(a.held_over(i), b.held_over(i));
+        }
+        let waits = (0..NUM_KEYS).any(|i| a.held_over(i));
+        waited += u32::from(waits);
+        calm += u32::from(waits && a.settled());
+    }
+    assert!(waited > 100_000 && calm > 5000, "{waited} {calm}");
+}
+
 /// Ten seconds a noise level, hands off: no key of 76 presses, at up to twice the stored noise, filtered or not.
 #[test]
 fn noise_alone_types_nothing() {

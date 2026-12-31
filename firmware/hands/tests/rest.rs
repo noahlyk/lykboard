@@ -26,6 +26,7 @@ use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::knob::{self, KnobOut, KnobSettings, Knobs};
 use steno_common::modes::Change;
 use steno_common::mouse::{MouseInput, MouseKeys, MouseReport};
+use steno_common::noisefloor::NoiseFloor;
 use steno_common::profile::{KeyParams, field};
 use steno_common::protocol::Request;
 use steno_common::protocol_keymap as pk;
@@ -60,6 +61,18 @@ struct Out {
     pressed: Vec<bool>,
     frame: Option<Vec<u8>>,
     dropped: u32,
+}
+
+fn calibration() -> Calibration {
+    Calibration::from_page(&CalPage {
+        keys: [KeyCal {
+            rest: REST,
+            bottom: REST + SPAN,
+            noise: 12,
+            noise_bottom: 20,
+        }; NUM_KEYS],
+        radio: false,
+    })
 }
 
 struct Side {
@@ -100,16 +113,7 @@ struct Side {
 
 impl Side {
     fn new(rests: bool, brain: bool) -> Self {
-        let page = CalPage {
-            keys: [KeyCal {
-                rest: REST,
-                bottom: REST + SPAN,
-                noise: 12,
-                noise_bottom: 20,
-            }; NUM_KEYS],
-            radio: false,
-        };
-        let cal = Calibration::from_page(&page);
+        let cal = calibration();
         let svc = ProfileService::from_pages(&[0xFF; 64], &[0xFF; 64]);
         let mut kb = Keyboard::new();
         kb.switch_to(svc.active_keymap());
@@ -640,6 +644,9 @@ struct Plan {
     /// Home-row mod-taps, tap dances, a one-shot, held, toggled and go-to layers, keymap SOCD, keys with modifiers,
     /// a command key and depth binds on the keys a session presses, in every profile but steno.
     rich: bool,
+    /// The gaming keys are tuned to their noise (`gametune`), the session goes from its slot to gaming, and a finger
+    /// rests on W A S D past the tuned point all along, but for a moment now and then.
+    resting: bool,
 }
 
 /// What a session saw, to know that it was about what it says.
@@ -653,6 +660,9 @@ struct Seen {
     /// Of the resting board: passes whose keyboard report changed, and those of them handed over early.
     changed: u32,
     changed_early: u32,
+    /// Passes in gaming with a key of W A S D still waiting for its own thresholds, and those that rested.
+    waiting: u32,
+    waiting_rested: u32,
 }
 
 /// Runs the plan; returns (passes the resting board rested, passes).
@@ -829,6 +839,21 @@ fn run_seen(plan: Plan) -> (u32, u32, Seen) {
             }
         });
     }
+    let wasd = ["R3C3", "R4C2", "R4C3", "R4C4"].map(|k| key_index(k).unwrap());
+    if plan.resting {
+        both(&mut a, &mut b, &|s| {
+            let floor = NoiseFloor::from_calibration(&calibration());
+            s.svc.engine.set_noise_floor(Some(floor));
+            let p = KeyParams {
+                tune: true,
+                ..KeyParams::gaming()
+            };
+            s.svc
+                .engine
+                .set_key_params(0, field::TUNE, KeyTarget::All, &p)
+                .unwrap();
+        });
+    }
     let mut rested = 0;
     let mut raw = [REST; NUM_KEYS];
     for pass in 0..plan.passes {
@@ -958,6 +983,14 @@ fn run_seen(plan: Plan) -> (u32, u32, Seen) {
                 }),
             }
         }
+        if plan.resting && pass == 1000 {
+            both(&mut a, &mut b, &|s| {
+                let _ = s.svc.handle(&Request::ActivateProfile {
+                    slot: 0,
+                    focus: true,
+                });
+            });
+        }
         // the fingers
         if rng.one_in(plan.press_one_in) {
             // a chord of one to five keys, landing within a few milliseconds of each other
@@ -999,7 +1032,11 @@ fn run_seen(plan: Plan) -> (u32, u32, Seen) {
             } else if f.at < 0 {
                 f.at += 1;
             }
-            let depth = f.at.clamp(0, 1040);
+            let mut depth = f.at.clamp(0, 1040);
+            // lifted for 50 ms every 3 s, one key after the other
+            if plan.resting && pass % 24_000 < 23_600 - 400 * (k as u32 % 4) && wasd.contains(&k) {
+                depth = depth.max(90);
+            }
             let noise = (rng.next() % 5) as i32 - 2;
             raw[k] = (i32::from(REST) + i32::from(SPAN) * depth / 1000 + noise) as u16;
         }
@@ -1021,6 +1058,10 @@ fn run_seen(plan: Plan) -> (u32, u32, Seen) {
         seen.mouse_passes += u32::from(oa.mouse_input.is_some());
         seen.plover += u32::from(oa.plover.is_some());
         seen.reports += u32::from(oa.reports.is_some());
+        let waits =
+            b.svc.engine.active_slot() == 0 && wasd.iter().any(|&k| b.svc.engine.held_over(k));
+        seen.waiting += u32::from(waits);
+        seen.waiting_rested += u32::from(waits && rb);
         let what = format!("pass {pass} of seed {} (rested: {rb})", plan.seed);
         same(&format!("{oa:?}"), &format!("{ob:?}"), &what);
         let whole = pass % 1024 == 0 || pass + 1 == plan.passes;
@@ -1049,6 +1090,7 @@ const BASE: Plan = Plan {
     early: false,
     lead: false,
     rich: false,
+    resting: false,
 };
 
 /// Every session above again with a key edge's report handed over first on the resting board
@@ -1234,6 +1276,35 @@ fn steno_without_a_brain_and_gaming() {
         });
         assert!(r * 10 > p * 5, "{r} of {p} rested");
     }
+}
+
+/// A finger that rests on a tuned key since gaming was entered does not keep the passes running in full.
+#[test]
+fn a_finger_resting_on_a_tuned_key_lets_the_passes_rest() {
+    for (seed, early) in [(101, false), (102, true)] {
+        let (rested, passes, seen) = run_seen(Plan {
+            seed,
+            early,
+            resting: true,
+            outside_one_in: u32::MAX,
+            press_one_in: 1500,
+            passes: 30_000,
+            ..BASE
+        });
+        assert!(rested * 10 > passes * 6, "{rested} of {passes} rested");
+        assert!(
+            seen.waiting > 3000 && seen.waiting_rested * 10 > seen.waiting * 6,
+            "{seen:?}"
+        );
+        assert!(!early || seen.changed_early * 2 > seen.changed, "{seen:?}");
+    }
+    // and with the settings changing under it
+    run(Plan {
+        seed: 103,
+        resting: true,
+        passes: 40_000,
+        ..BASE
+    });
 }
 
 #[test]
