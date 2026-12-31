@@ -44,6 +44,8 @@ const PER_US: u32 = SYSCLK_HZ / 1_000_000;
 const MARGIN_US: u8 = 10;
 /// From a scan's start to a fast report in the FIFO until one is timed: the scan, a visit of three stops, the report.
 const WORK_NS: u32 = CHAIN_NS + 3 * (STEP_NS + MUX_SETTLE_NS + conversion_ns()) + 12_000;
+/// The scan's period and the host's microframe.
+const PERIOD_US: u32 = 125;
 /// Passes between two tries at arming.
 const TRY_EVERY: u32 = 8;
 
@@ -190,7 +192,10 @@ pub fn set_switches(flags: u8, margin: u8) {
         f.set_flags(flags);
         (f.steps, f.edges, f.refuted) = (0, 0, 0);
     });
-    for c in [&VISITS, &VISIT_MAX, &STILL_AVG, &REPORTS, &TAKEN, &LATE] {
+    // (the work from the scan to the FIFO is timed anew: the scan is steered by it)
+    for c in [
+        &VISITS, &VISIT_MAX, &STILL_AVG, &REPORTS, &FIFO, &TAKEN, &LATE,
+    ] {
         c.store(0, Relaxed);
     }
     ARMS.store(0, Relaxed);
@@ -346,6 +351,10 @@ fn heal() {
 
 /// A fast report of the scan that started `c` cycles ago is in the FIFO.
 pub fn in_fifo(c: u32) {
+    // over a period: it waited in the endpoint for a host that was not asking, which is not the board's work
+    if c > PERIOD_US * PER_US {
+        return;
+    }
     if FIFO.load(Relaxed) == 0 {
         FIFO.store(c.saturating_mul(16), Relaxed);
     }
@@ -355,7 +364,7 @@ pub fn in_fifo(c: u32) {
 /// The host took a fast report `waited` cycles after it was in the FIFO.
 pub fn taken(waited: u32) {
     TAKEN.store(TAKEN.load(Relaxed).wrapping_add(1), Relaxed);
-    if waited > 125 * PER_US / 2 {
+    if waited > PERIOD_US * PER_US / 2 {
         LATE.store(LATE.load(Relaxed).wrapping_add(1), Relaxed);
     }
 }
