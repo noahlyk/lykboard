@@ -280,7 +280,8 @@ impl Board {
         }
     }
 
-    /// One period: the scan's readings, the visit's (twice), and where in the pass the visit falls (0 to 3).
+    /// One period: the scan's readings, the visit's (twice), and where in the pass the visit falls (0 to 3; 4: right
+    /// after the pass has handed its report over).
     fn period(&mut self, raw: &[u16; NUM_KEYS], x: [u16; KEYS], again: [u16; KEYS], place: u32) {
         let ms = self.period / 8;
         self.armed_periods += u32::from(self.fast.armed());
@@ -357,8 +358,13 @@ impl Board {
         if r != self.last {
             self.last = r;
             if self.fast.armed() {
-                if let Some(r) = self.fast.compose(&r) {
+                let mut slot = None;
+                self.fast.give(&r, |r| slot = Some(r));
+                if let Some(r) = slot {
                     self.send(r);
+                }
+                if place == 4 {
+                    self.visit(x, again);
                 }
             } else {
                 self.send(r);
@@ -1035,6 +1041,93 @@ fn a_stop_near_the_actuation_point_is_one_press() {
     }
 }
 
+/// A visit while the pass hands a report over: whichever is later, the host ends with what the fast path says. (Read
+/// back from the keys as they are held, so a report that overtook another shows.)
+#[test]
+fn a_visit_during_the_hand_over_is_not_overtaken() {
+    let mut rng = Rng(41);
+    let e = key_index("R3C4").unwrap();
+    let w = usize::from(DEFAULT_WASD_KEYS[W]);
+    for round in 0..400u32 {
+        let mut b = Board::new(flag::FAST, 12);
+        let mut f = [Finger::default(); NUM_KEYS];
+        for t in 0..240u32 {
+            if t == 90 {
+                // E and W within a scan or so of each other: E's report is on its way when W's visit comes
+                f[e] = Finger {
+                    at: 0.0,
+                    target: 1400.0,
+                    speed: 100.0,
+                };
+            }
+            if t == 90 + round % 4 {
+                f[w] = Finger {
+                    at: 0.0,
+                    target: 1400.0,
+                    speed: 60.0 + f64::from(rng.below(100)),
+                };
+            }
+            let mut raw = [REST; NUM_KEYS];
+            for i in 0..NUM_KEYS {
+                raw[i] = reading(i, f[i].at);
+            }
+            let x = DEFAULT_WASD_KEYS.map(|k| {
+                let g = f[usize::from(k)];
+                reading(k.into(), (g.at + 0.4 * g.speed).min(g.target))
+            });
+            b.period(&raw, x, x, 4);
+            for g in &mut f {
+                g.step();
+            }
+        }
+        assert!(b.fast.armed(), "round {round}");
+        assert_eq!(
+            b.held(),
+            b.fast.said().typed,
+            "round {round}: {:?}",
+            b.edges()
+        );
+        assert!(b.held()[W], "round {round}");
+    }
+}
+
+/// A report that never reaches the endpoint, the fast path's or the pass's: the state notices and sends it again.
+#[test]
+fn a_lost_report_is_sent_again() {
+    let mut rng = Rng(51);
+    let mut b = Board::new(flag::FAST, 12);
+    let mut f = [Finger::default(); NUM_KEYS];
+    let (mut host, mut seen, mut lost) = (NkroReport::default(), 0, 0);
+    let e = key_index("R3C4").unwrap();
+    for t in 0..100_000u32 {
+        if t % 90 == 0 {
+            let i = [usize::from(DEFAULT_WASD_KEYS[rng.below(4) as usize]), e]
+                [usize::from(rng.below(3) == 0)];
+            f[i].target = if f[i].target > 0.0 { 0.0 } else { 1400.0 };
+            f[i].speed = 80.0;
+        }
+        run_period(core::slice::from_mut(&mut b), &mut f, 0.0, &mut rng);
+        while seen < b.sent.len() {
+            // one in four is lost
+            if rng.below(4) == 0 {
+                lost += 1;
+            } else {
+                host = b.sent[seen].1;
+            }
+            seen += 1;
+        }
+        if t % 8 == 0
+            && let Some(r) = b.fast.heal(&host)
+        {
+            host = r;
+        }
+        if t % 90 == 80 && b.fast.armed() {
+            assert_eq!(USAGE.map(|u| host.contains(u)), b.fast.said().typed, "{t}");
+            assert_eq!(host, b.sent.last().map_or(host, |x| x.1), "{t}");
+        }
+    }
+    assert!(lost > 100, "{lost}");
+}
 /// A finger that rested on a tuned W since before the gaming profile came on: the key waits for it to lift, on the
 /// plain thresholds. The fast path must not take W over meanwhile (its engine would be told W is all the way up, and
 /// give it the low tuned point under the finger), and nothing presses W until the finger does.
@@ -1106,7 +1199,6 @@ fn a_bind_elsewhere_that_types_w_keeps_it_off() {
     }
     assert!(!b[0].fast.armed());
 }
-
 
 /// ... or whose knob does: the arrow knobs step in arrow usages.
 #[test]

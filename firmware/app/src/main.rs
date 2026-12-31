@@ -999,6 +999,7 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
                 r
             }
         };
+        WRITE.store(WRITING, Ordering::Relaxed);
         KEYBOARD.set_current(&r.keyboard);
         // The report before this one: when the host took it (`lykboard_board::usb::keyboard_sent`). Not timed when it
         // is still in the endpoint (this report came within the same microframe).
@@ -1029,6 +1030,7 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
         // the boot report to a host that reads only that (`steno_common::usbkbd`), else the NKRO one
         let n = KEYBOARD.encode(&r.keyboard, &mut out);
         let wrote = kb.write(&out[..n]).await;
+        WRITE.store(if wrote.is_ok() { 0 } else { FAILED }, Ordering::Relaxed);
         // Every report taken is counted on its way out: one that is in no counter never left the board
         if wrote.is_ok() {
             let now = cortex_m::peripheral::DWT::cycle_count();
@@ -1232,7 +1234,7 @@ async fn stream_task(mut out: HidWriter<'static, UsbDriver, STREAM_REPORT_LEN>) 
 )]
 fn fast_report(keyboard: NkroReport) {
     diag::report_from_visit(sampler::last_started());
-    REPORTS.signal(Reports {
+    signal_report(Reports {
         keyboard,
         ..Reports::default()
     });
@@ -1712,34 +1714,53 @@ fn edge_first(
             wireless::report(radio_link::report::Report::Keyboard(r.keyboard));
             // the pass's end finds its report sent
             last.keyboard = r.keyboard;
-            if let Some(keyboard) = whole_report(&r) {
-                r.keyboard = keyboard;
-                if REPORTS.signaled() {
-                    diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
-                }
-                diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
-                diag::report_first(given.t0, given.t_adc, given.t_gate);
-                // the report's own executor takes it from here, in its interrupt, while this pass goes on
-                REPORTS.signal(r);
+            // the report's own executor takes it from here, in its interrupt, while this pass goes on
+            let mut now = 0;
+            if give_report(&r, || now = diag::stamp_first(given.t0)) {
+                diag::report_first(given.t0, given.t_adc, given.t_gate, now);
             }
         }
     }
     pre
 }
 
-/// The keyboard report to send for the pass's `r`: with the four movement keys as the WASD fast path has them while it
-/// does (`None`: that is the one sent last), `r`'s own otherwise.
-#[cfg_attr(
-    not(all(feature = "sof_follow", feature = "wireless")),
-    allow(clippy::missing_const_for_fn)
-)]
-fn whole_report(r: &Reports) -> Option<NkroReport> {
-    if wasd::armed() && !r.bootloader {
-        wasd::compose(&r.keyboard)
-    } else {
-        Some(r.keyboard)
+/// Puts a report in the report task's slot (the newest wins).
+fn signal_report(r: Reports) {
+    if REPORTS.signaled() {
+        diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
+    }
+    diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
+    REPORTS.signal(r);
+}
+
+/// Hands the pass's report over: with the four movement keys as the WASD fast path has them while it does, and then
+/// only if that changes anything. `stamp` (what the report task reads of its times) runs just before it goes: the task
+/// preempts this one with it. Returns whether it went.
+fn give_report(r: &Reports, stamp: impl FnOnce()) -> bool {
+    if wasd::armed() {
+        return wasd::give(r, stamp);
+    }
+    stamp();
+    signal_report(*r);
+    true
+}
+
+/// The keyboard report that reached the endpoint last, unless one is on its way there; one that no report is when the
+/// last write failed.
+#[cfg(all(feature = "sof_follow", feature = "wireless"))]
+fn endpoint_has() -> Option<NkroReport> {
+    match WRITE.load(Ordering::Relaxed) {
+        _ if REPORTS.signaled() => None,
+        WRITING => None,
+        FAILED => Some(NkroReport([0xFF; NKRO_REPORT_LEN])),
+        _ => Some(KEYBOARD.current()),
     }
 }
+
+/// Where the report task is with the report it took: `WRITING` it, done, or the write `FAILED`.
+static WRITE: AtomicU8 = AtomicU8::new(0);
+const WRITING: u8 = 1;
+const FAILED: u8 = 2;
 
 /// A pass's keyboard report, changed, handed over at its end. Returns the cycles from the pass's start (`t0`).
 #[inline(never)]
@@ -1755,7 +1776,6 @@ fn hand_over(
     if went_first {
         diag::first_wrong();
     }
-    let keyboard = whole_report(r)?;
     if let Some((seq, end)) = dbg_scan {
         if REPORTS.signaled() {
             scan_shared(|s| s.debug.on_report_overwritten());
@@ -1763,14 +1783,12 @@ fn hand_over(
         REPORT_SEQ.store(seq, Ordering::Relaxed);
         REPORT_END.store(end, Ordering::Relaxed);
     }
-    if REPORTS.signaled() {
-        diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
+    let mut now = 0;
+    if !give_report(r, || now = diag::stamp_given(t0, edge)) {
+        return None;
     }
-    let reported = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0);
-    diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
-    diag::report_given(t0, t_adc, edge);
-    REPORTS.signal(Reports { keyboard, ..*r });
-    Some(reported)
+    diag::report_given(t0, t_adc, edge, now);
+    Some(now.wrapping_sub(t0))
 }
 
 /// The stages after the rapid-trigger engine on a pass that does not rest (`steno_common::rest`): the Fn + Space
@@ -2273,7 +2291,7 @@ fn scan_pass(
         // the WASD fast path lets go when this pass's report is not the keymap's alone
         open = before.first && !(calibrating || boot || dry);
         if !open && wasd::armed() {
-            wasd::close(s, calibrating || dry, &mut p.last, &mut p.last_pad);
+            wasd::close(s, &mut p.last, &mut p.last_pad);
         }
         let resting = p.rest.rests(&probe, moved);
         let t_gate = dwt();

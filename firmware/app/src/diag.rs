@@ -529,21 +529,35 @@ static LAT_FAST: AtomicBool = AtomicBool::new(false);
 static FIRST_FIFO: AtomicU32 = AtomicU32::new(0);
 static WOKE: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 
+/// What the report task reads of a pass's report as it takes it, set just before the report goes; the arguments as
+/// [`report_given`]'s. Returns the cycle counter then.
+pub fn stamp_given(t0: u32, marks: &[u32; 5]) -> u32 {
+    LAT_T0.store(t0, Relaxed);
+    LAT_KEYED.store(marks[2] != marks[0], Relaxed);
+    LAT_FIRST.store(false, Relaxed);
+    LAT_FAST.store(false, Relaxed);
+    cortex_m::peripheral::DWT::cycle_count()
+}
+
+/// [`stamp_given`] for a report that goes first.
+pub fn stamp_first(t0: u32) -> u32 {
+    LAT_T0.store(t0, Relaxed);
+    LAT_KEYED.store(true, Relaxed);
+    LAT_FIRST.store(true, Relaxed);
+    LAT_FAST.store(false, Relaxed);
+    cortex_m::peripheral::DWT::cycle_count()
+}
+
 /// A keyboard report is handed to the USB task by the pass of the scan that started at `t0` (cycle counter).
 /// `t_adc`: the scan's last key through the filter; `marks`: the gate, the end of the stages before the keymap, the
 /// end of the keymap's (all three the gate's on a pass that rested: the report is the typer's, and is not timed);
 /// then the two marks inside those stages (`edge_split`): the gestures done, the reports built.
+/// `now`: when it went ([`stamp_given`]).
 #[inline(never)]
-pub fn report_given(t0: u32, t_adc: u32, marks: &[u32; 5]) {
-    let now = cortex_m::peripheral::DWT::cycle_count();
-    let keyed = marks[2] != marks[0];
-    LAT_KEYED.store(keyed, Relaxed);
-    LAT_FIRST.store(false, Relaxed);
-    LAT_FAST.store(false, Relaxed);
-    if !keyed {
+pub fn report_given(t0: u32, t_adc: u32, marks: &[u32; 5], now: u32) {
+    if marks[2] == marks[0] {
         return;
     }
-    LAT_T0.store(t0, Relaxed);
     LAT_REPORTS.store(LAT_REPORTS.load(Relaxed).wrapping_add(1), Relaxed);
     report_at(latency::GIVEN, t0, now);
     let ends = [t_adc, marks[0], marks[1], marks[2], now];
@@ -568,12 +582,8 @@ pub fn report_given(t0: u32, t_adc: u32, marks: &[u32; 5]) {
 /// started at `t0`, before the pass's other stages. `t_adc`: the scan's last key through the filter; `t_gate`: the
 /// gate. Timed like any report of a pass in full (the latency page, the edge page's histogram and its first two
 /// stages), and on its own page.
-pub fn report_first(t0: u32, t_adc: u32, t_gate: u32) {
-    let now = cortex_m::peripheral::DWT::cycle_count();
-    LAT_KEYED.store(true, Relaxed);
-    LAT_FIRST.store(true, Relaxed);
-    LAT_FAST.store(false, Relaxed);
-    LAT_T0.store(t0, Relaxed);
+/// `now`: when it went ([`stamp_first`]).
+pub fn report_first(t0: u32, t_adc: u32, t_gate: u32, now: u32) {
     LAT_REPORTS.store(LAT_REPORTS.load(Relaxed).wrapping_add(1), Relaxed);
     FIRST_N.store(FIRST_N.load(Relaxed).wrapping_add(1), Relaxed);
     report_at(latency::GIVEN, t0, now);

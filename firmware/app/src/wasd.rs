@@ -77,6 +77,8 @@ static REPORTS: AtomicU32 = AtomicU32::new(0);
 static FIFO: AtomicU32 = AtomicU32::new(0);
 static TAKEN: AtomicU32 = AtomicU32::new(0);
 static LATE: AtomicU32 = AtomicU32::new(0);
+/// Reports sent again because the endpoint had another (`heal`).
+static HEALED: AtomicU16 = AtomicU16::new(0);
 
 #[allow(unsafe_code)]
 fn with<R>(f: impl FnOnce(&mut Fast) -> R) -> R {
@@ -222,6 +224,7 @@ pub fn aim() -> Option<(u32, u32)> {
 #[cold]
 #[inline(never)]
 pub fn rapid_trigger(s: &mut Shared, last: &mut Reports, last_pad: &mut GamepadReport) {
+    heal();
     let engine = &mut s.profiles.engine;
     let said = (usable() && engine.settled() && !CLOSING.load(Relaxed))
         .then(|| with(|f| f.follow(engine, &s.front).then(|| (f.lanes(), f.said()))))
@@ -251,22 +254,19 @@ fn release(engine: &mut Engine, last: &mut Reports, last_pad: &mut GamepadReport
         return;
     };
     back.hand_back(engine);
-    last.keyboard = back.keyboard;
+    // (what the endpoint has, when that is known: a report lost on the way is not taken for sent)
+    last.keyboard = crate::endpoint_has().unwrap_or(back.keyboard);
     if let Some(p) = back.pad {
         *last_pad = p;
     }
 }
 
-/// The pass found that its report is not the keymap's alone. `cut`: nothing goes out from here on, so the keys go back
-/// now; otherwise before the next pass's engine.
+/// The pass found that its report is not the keymap's alone (dry mode, a calibration, the boot protocol, the typer about
+/// to type): the keys go back now, before that report is made.
 #[cold]
 #[inline(never)]
-pub fn close(s: &mut Shared, cut: bool, last: &mut Reports, last_pad: &mut GamepadReport) {
-    if cut {
-        release(&mut s.profiles.engine, last, last_pad);
-    } else {
-        CLOSING.store(true, Relaxed);
-    }
+pub fn close(s: &mut Shared, last: &mut Reports, last_pad: &mut GamepadReport) {
+    release(&mut s.profiles.engine, last, last_pad);
 }
 
 /// After a pass that ran in full: the keymap may no longer have the four keys type what they did.
@@ -294,9 +294,44 @@ pub fn drop_keys() {
     with(Fast::disarm);
 }
 
-/// The pass's keyboard report `r` with the four keys' half as it is now, when that is not what was sent last.
-pub fn compose(r: &NkroReport) -> Option<NkroReport> {
-    with(|f| f.compose(r))
+/// The pass's report `r`, with the four keys' half as it is now, handed to the report task when it is not the one sent
+/// last. `stamp` runs just before that. Made and handed over in one piece, with the visits kept out: a visit between
+/// the two would have its newer report overtaken by this one, and its key stuck. Returns whether one went.
+///
+/// The bootloader key's report goes as it is, and the visits end with it: the board is about to restart.
+pub fn give(r: &Reports, stamp: impl FnOnce()) -> bool {
+    if r.bootloader {
+        READING.store(false, Relaxed);
+        CLOSING.store(true, Relaxed);
+        stamp();
+        crate::signal_report(*r);
+        return true;
+    }
+    with(|f| {
+        f.give(&r.keyboard, |keyboard| {
+            stamp();
+            crate::signal_report(Reports { keyboard, ..*r });
+        })
+    })
+}
+
+/// Every so many passes: the report sent last goes again when it is not what the endpoint has.
+fn heal() {
+    if !PASSES.load(Relaxed).is_multiple_of(TRY_EVERY) {
+        return;
+    }
+    with(|f| {
+        if let Some(host) = crate::endpoint_has()
+            && let Some(keyboard) = f.heal(&host)
+        {
+            HEALED.store(HEALED.load(Relaxed).wrapping_add(1), Relaxed);
+            crate::diag::report_untimed();
+            crate::signal_report(Reports {
+                keyboard,
+                ..Reports::default()
+            });
+        }
+    });
 }
 
 /// A fast report of the scan that started `c` cycles ago is in the FIFO.

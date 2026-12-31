@@ -900,10 +900,25 @@ impl Fast {
         true
     }
 
-    /// The pass's keyboard report is `r`: the report to send now, if that changes anything.
-    pub fn compose(&mut self, r: &NkroReport) -> Option<NkroReport> {
+    /// The pass's keyboard report is `r`: the report of both halves goes to `send`, if it is not the one sent last.
+    /// Returns whether it did.
+    ///
+    /// `send` has to hand it over there and then, while the caller still keeps the visits out: a visit between the
+    /// making of a report and its hand-over would be overtaken by the older one.
+    pub fn give(&mut self, r: &NkroReport, send: impl FnOnce(NkroReport)) -> bool {
         self.base = self.without_ours(*r);
-        self.keyboard()
+        let new = self.keyboard();
+        let any = new.is_some();
+        if let Some(r) = new {
+            send(r);
+        }
+        any
+    }
+
+    /// The report to send again when `host`, the one that last reached the endpoint with none on its way, is not the
+    /// one sent last: whatever was lost on the way (a failed write, a bus reset), a key is never left down or up.
+    pub fn heal(&self, host: &NkroReport) -> Option<NkroReport> {
+        (self.armed && *host != self.sent).then_some(self.sent)
     }
 
     fn without_ours(&self, mut r: NkroReport) -> NkroReport {
