@@ -328,6 +328,77 @@ fn a_held_down_noise_alone_is_no_recompile_without_a_mark() {
     assert!(!e.settled());
 }
 
+/// The front end and the engine as the firmware runs them, every key at `depth` thousandths past the calibrated rest.
+struct Board {
+    front: Frontend,
+    e: Engine,
+}
+
+impl Board {
+    fn new() -> Self {
+        let mut e = gaming(20, 25);
+        mark(&mut e, true);
+        let mut b = Self {
+            front: Frontend::new(&calibration(20, 25), None),
+            e,
+        };
+        b.run(0, 0.1);
+        b
+    }
+
+    fn run(&mut self, depth: u16, seconds: f64) -> bool {
+        let raw = [2100 - depth * 3 / 2; NUM_KEYS];
+        let mut depths = [0; NUM_KEYS];
+        for _ in 0..(seconds * 8000.0) as u32 {
+            self.front.process(&raw, &mut depths);
+            self.e.process(&depths);
+            let e = &self.e;
+            if e.moved() {
+                self.front.note_down(
+                    &core::array::from_fn(|i| e.actuated(i)),
+                    &core::array::from_fn(|i| e.actuation(i)),
+                );
+                self.front.set_shallow(e.tuned_keys());
+            } else {
+                self.front.note_visited(|i| (e.actuated(i), e.actuation(i)));
+            }
+        }
+        self.e.outputs()[K]
+    }
+}
+
+#[test]
+fn a_light_hold_is_not_taken_for_a_rest_that_moved() {
+    for depth in [66, 80, 110, 150] {
+        let mut b = Board::new();
+        for s in 0..60 {
+            assert!(b.run(depth, 1.0), "{depth} let go after {s} s");
+        }
+        assert_eq!(b.front.drift(K), 0);
+        assert!(!b.run(0, 0.1));
+    }
+}
+
+/// A rest that really moved past the tuned point holds the key down: a tap lets go of it at once and the new rest is
+/// then followed; without a tap it is after five minutes.
+#[test]
+fn a_moved_rest_does_not_hold_a_key_for_ever() {
+    let mut b = Board::new();
+    assert!(b.run(90, 30.0));
+    b.run(900, 0.05);
+    assert!(!b.run(90, 0.05), "a tap lets go");
+    assert!(!b.run(90, 40.0));
+    assert!(
+        b.front.drift(K).unsigned_abs() > 125,
+        "and the rest follows"
+    );
+    assert!(b.run(180, 0.1), "it presses from there");
+
+    let mut b = Board::new();
+    assert!(b.run(90, 280.0));
+    assert!(!b.run(90, 60.0));
+}
+
 #[test]
 fn the_mark_is_stored_and_a_write_of_the_numbers_leaves_it() {
     let mut set = ProfileSet::defaults();

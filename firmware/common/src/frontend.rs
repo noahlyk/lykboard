@@ -22,7 +22,9 @@
 //! way from the calibrated rest (span / 8, for good: the limit is never re-centred), so a key that is held down for an
 //! hour, or a magnet next to the board, cannot walk its rest level away. A reading that holds still just on the pressed
 //! side of rest, inside that limit, for `STUCK_VISITS` (about 10 s) is followed as rest after all: a rest a field
-//! dragged to the limit reads as a shallow press once the field is gone, and this lets it go. One key
+//! dragged to the limit reads as a shallow press once the field is gone, and this lets it go. A key that is down there
+//! by a shallow actuation point of its own (`Frontend::set_shallow`: a game key tuned to its noise) is held by a finger
+//! more likely than by a field: `HELD_STILL_VISITS` (about 5 min), and a tap lets go of it at once. One key
 //! is visited per scan, round robin (each key every 76 scans = 9.5 ms), so tracking costs the hot path a constant
 //! handful of instructions, not a pass over the keys. At power-up the offset starts from the rest reading taken
 //! during boot when that is within the limit. Every constant here is a starting point to tune on the bench.
@@ -108,6 +110,10 @@ const PIN_UNLOCK: u16 = 3000;
 /// Visits (about 9.5 s) a reading must hold still just on the pressed side of rest, inside the drift limit, before it
 /// is taken as rest after all (see `KeyFront::track`).
 const STUCK_VISITS: u16 = 1000;
+/// The same (about 5 min) while the key is down by a shallow actuation point of its own (`Frontend::set_shallow`):
+/// that still reading is most likely a finger that holds it lightly. If it is a rest that moved after all, one tap lets
+/// go of the key at once (rapid trigger), and the reading is then followed after `STUCK_VISITS`.
+const HELD_STILL_VISITS: u16 = 31_600;
 /// Keys whose spring return is timed scan by scan at once (keys in a press).
 const WATCH_SLOTS: usize = 4;
 const NO_KEY: u8 = u8::MAX;
@@ -162,6 +168,8 @@ struct KeyFront {
     /// Visits the reading has held still (within `window` of `still_at`) just on the pressed side of rest, inside the
     /// drift limit: a rest pushed there by a field that has gone away, not a press (`STUCK_VISITS`).
     stuck: u16,
+    /// The key's actuation point may lie inside the drift limit (`Frontend::set_shallow`).
+    shallow: bool,
     still_at: u16,
     /// No switch fitted: the rest level stays where it is set (no rest tracking, no boot seed, no learner).
     fixed: bool,
@@ -226,6 +234,7 @@ impl KeyFront {
             learn,
             pinned: 0,
             stuck: 0,
+            shallow: false,
             still_at: rest,
             fixed: matches!(cal, KeyCalibration::NoSwitch(_)),
             down_seen: false,
@@ -429,7 +438,9 @@ impl KeyFront {
                 self.stuck = 0;
                 self.still_at = now;
             }
-            if self.stuck < STUCK_VISITS {
+            if self.stuck < STUCK_VISITS
+                || self.shallow && self.down_seen && self.stuck < HELD_STILL_VISITS
+            {
                 return;
             }
             slow
@@ -564,6 +575,8 @@ pub struct Frontend {
     lead_on: bool,
     /// Visits (one key a scan) that found a key whose reading had led since its last visit.
     lead_visits: u32,
+    /// `set_shallow`.
+    shallow: u128,
 }
 
 impl Frontend {
@@ -596,6 +609,7 @@ impl Frontend {
             fast_shift: DRIFT_FAST_SHIFT,
             lead_on: false,
             lead_visits: 0,
+            shallow: 0,
         };
         s.distrust_outliers(cal);
         s
@@ -701,6 +715,7 @@ impl Frontend {
             k.bin = k.learn.map_or(NO_BIN, |l| SpanMedian::bin_of(&l));
             self.median.change(NO_BIN, k.bin);
         }
+        self.mark_shallow();
     }
 
     /// Replaces one key's calibration (a key locked in or wiped by the host, `calib wipe`): the filter keeps its
@@ -738,6 +753,23 @@ impl Frontend {
         for ((k, &d), &a) in self.keys.iter_mut().zip(down).zip(actuation) {
             k.down_seen |= d;
             k.act = a;
+        }
+    }
+
+    /// The keys whose actuation point may lie inside the drift limit (`Engine::tuned_keys`), bit k = key k: held
+    /// down there they are not taken for a rest that moved (`KeyFront::track`). With `note_down`.
+    pub fn set_shallow(&mut self, keys: u128) {
+        if self.shallow != keys {
+            self.shallow = keys;
+            self.mark_shallow();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn mark_shallow(&mut self) {
+        for (i, k) in self.keys.iter_mut().enumerate() {
+            k.shallow = self.shallow >> i & 1 != 0;
         }
     }
 
