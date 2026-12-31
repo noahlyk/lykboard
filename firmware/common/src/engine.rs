@@ -153,8 +153,6 @@ pub struct Engine {
     /// Keys still on the thresholds of the slot they went down in (see the module), and whether any is.
     held_over: [bool; NUM_KEYS],
     any_held_over: bool,
-    /// `tuned_keys()`, from the last `compile`.
-    tuned_keys: u128,
     /// Pressed and confirmed (confirm mode), what SOCD sees.
     conf: [bool; NUM_KEYS],
     /// The depths the last `process` ran on, valid while `memo`: a key whose depth is the same is not looked at again
@@ -217,7 +215,6 @@ impl Engine {
             conf: [false; NUM_KEYS],
             held_over: [false; NUM_KEYS],
             any_held_over: false,
-            tuned_keys: 0,
             last_depths: [0; NUM_KEYS],
             memo: false,
             steady: false,
@@ -657,7 +654,11 @@ impl Engine {
 
     /// Resets slot `n` to its named default (SOCD off). RAM only.
     pub fn load_defaults(&mut self, n: usize) -> Result<(), ProfileError> {
-        self.gentle |= n == self.keys_slot() && self.tuned_keys != 0;
+        self.gentle |= n == self.keys_slot()
+            && self
+                .slots
+                .get(n)
+                .is_some_and(|s| s.keys.iter().any(|k| k.tune));
         *self.slots.get_mut(n).ok_or(ProfileError::BadSlot)? = Profile::default_for_slot(n);
         self.touched(n);
         Ok(())
@@ -782,11 +783,6 @@ impl Engine {
         self.keys_slot() == GAMING_SLOT && self.slots[GAMING_SLOT].keys[i].tune
     }
 
-    /// The keys that are tuned in the running configuration, bit k = key k (`Frontend::set_shallow`).
-    pub const fn tuned_keys(&self) -> u128 {
-        self.tuned_keys
-    }
-
     /// Whether key `i` still runs on the thresholds of the slot it went down in (see the module).
     pub const fn held_over(&self, i: usize) -> bool {
         i < NUM_KEYS && self.held_over[i]
@@ -843,7 +839,6 @@ impl Engine {
         self.allow_dirty = false;
         let switched = reseed.is_some_and(|(_, all)| all);
         self.any_held_over = false;
-        self.tuned_keys = 0;
         for i in 0..NUM_KEYS {
             let mut new = self.key_cfg(i);
             let idle = self.rt[i].idle();
@@ -856,7 +851,6 @@ impl Engine {
             if wait && idle {
                 new = self.plain_cfg(i);
             }
-            self.tuned_keys |= u128::from(self.tuned(i)) << i;
             let changed = new != self.cfg[i];
             // A key that is down when the slot changes stays on what it went down with, until it is up; so does a key
             // not at rest when the typed-text parameters come or go (`set_text_keys`: typing's shallower actuation

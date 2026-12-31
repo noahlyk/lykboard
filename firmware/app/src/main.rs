@@ -1744,7 +1744,6 @@ fn full_stages(
     let actuated: [bool; NUM_KEYS] = core::array::from_fn(|i| s.profiles.engine.actuated(i));
     let actuation: [u16; NUM_KEYS] = core::array::from_fn(|i| s.profiles.engine.actuation(i));
     s.front.note_down(&actuated, &actuation);
-    s.front.set_shallow(s.profiles.engine.tuned_keys());
     let physical = scanned;
     // Fn + Space, three taps in a row: the raw profile (one tap leaves it). Read from the physical keys, before
     // the radio takes its chords out.

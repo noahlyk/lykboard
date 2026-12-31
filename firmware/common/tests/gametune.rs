@@ -361,7 +361,6 @@ impl Board {
                     &core::array::from_fn(|i| e.actuated(i)),
                     &core::array::from_fn(|i| e.actuation(i)),
                 );
-                self.front.set_shallow(e.tuned_keys());
             } else {
                 self.front.note_visited(|i| (e.actuated(i), e.actuation(i)));
             }

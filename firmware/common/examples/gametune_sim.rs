@@ -31,7 +31,7 @@ use steno_common::frontend::Frontend;
 use steno_common::gametune::magnet_mm100;
 use steno_common::keytable::NUM_KEYS;
 use steno_common::noisefloor::NoiseFloor;
-use steno_common::profile::{GAMING_SLOT, KeyParams, ProfileSet, field};
+use steno_common::profile::{GAMING_SLOT, KeyParams, ProfileSet, RtMode, SLOT_NAMES, field};
 
 const HZ: f64 = 8000.0;
 /// Peak-to-peak of 76 Gaussian readings, in sigma; and the raw sigma of a filtered one (`FILTER_SHIFT` 1).
@@ -79,6 +79,8 @@ struct Bench {
     fronts: [Frontend; 2],
     /// `false`: no key gets near a held-still reading, so one front end serves both (half the time).
     apart: bool,
+    /// The first front end is not told which keys are down: the rule from before it was asked (`light_hold`).
+    untold: bool,
     engines: [Engine; 2],
     down: [[bool; NUM_KEYS]; 2],
     /// Press and release edges, present and tuned.
@@ -103,6 +105,7 @@ impl Bench {
         Self {
             fronts: [front.clone(), front],
             apart: false,
+            untold: false,
             engines: [engine(&cal, false), engine(&cal, true)],
             down: [[false; NUM_KEYS]; 2],
             presses: [0; 2],
@@ -130,18 +133,18 @@ impl Bench {
                 self.fronts[n].process(&raw, &mut depths);
             }
             e.process(&depths);
+            let told = n == 1 || !self.untold;
             if !e.moved() {
                 if self.apart {
-                    self.fronts[n].note_visited(|i| (e.actuated(i), e.actuation(i)));
+                    self.fronts[n].note_visited(|i| (told && e.actuated(i), e.actuation(i)));
                 }
                 continue;
             }
             if self.apart {
                 self.fronts[n].note_down(
-                    &core::array::from_fn(|i| e.actuated(i)),
+                    &core::array::from_fn(|i| told && e.actuated(i)),
                     &core::array::from_fn(|i| e.actuation(i)),
                 );
-                self.fronts[n].set_shallow(e.tuned_keys());
             }
             for (was, &now) in self.down[n].iter_mut().zip(e.outputs()) {
                 self.presses[n] += u64::from(now && !*was);
@@ -427,6 +430,119 @@ fn light_holds() {
     });
 }
 
+/// Every profile as it comes, and with a press point of 12 % (what an owner may set) with rapid trigger and without:
+/// the rule from before (a still reading just past rest is followed after 10 s, whoever holds it) against the one that
+/// asks whether the key is down.
+fn profiles() {
+    let set = ProfileSet::defaults();
+    let mut cases = Vec::new();
+    for (slot, name) in SLOT_NAMES.iter().enumerate() {
+        let own = set.slots[slot].keys[0];
+        let light = KeyParams {
+            actuation: 120,
+            release_point: 80,
+            ..own
+        };
+        cases.push((slot, *name, "", own));
+        for (what, mode) in [("12 %, rt", RtMode::On), ("12 %, no rt", RtMode::Off)] {
+            cases.push((slot, *name, what, light.with_mode(mode)));
+        }
+    }
+    let bench = |slot: usize, p: KeyParams, scale: f64| {
+        let mut b = Bench::new(scale, true, 21);
+        for e in &mut b.engines {
+            let mut set = ProfileSet::defaults();
+            set.boot_slot = slot as u8;
+            *e = Engine::new(set);
+            e.set_noise_floor(Some(NoiseFloor::from_calibration(&calibration())));
+            e.set_key_params(slot, field::ALL, KeyTarget::All, &p)
+                .expect("valid");
+        }
+        b.apart = true;
+        b.untold = true;
+        b.stay(0.0, 0.1);
+        b
+    };
+    println!(
+        "\neach profile, a light hold of 120 s, 76 keys: down after the press, releases during the hold, still down 1 s\n\
+         after the finger left (before; now)"
+    );
+    let mut holds = Vec::new();
+    for &c in &cases {
+        for (depth, shift) in [
+            (110.0f32, 0.0f32),
+            (145.0, 0.0),
+            (150.0, 0.0),
+            (150.0, -20.0),
+            (110.0, 35.0),
+        ] {
+            for scale in [1.0, 2.0] {
+                holds.push((c, depth, shift, scale));
+            }
+        }
+    }
+    each_of(&holds, |((slot, name, what, p), depth, shift, scale)| {
+        let mut b = bench(slot, p, scale);
+        // down to 155 first, then eased to the depth held
+        b.ramp(0.0, 155.0, 20.0);
+        b.ramp(155.0, depth, 100.0);
+        b.stay(depth, 0.1);
+        let down = b.count();
+        b.clear();
+        b.stay(depth, 5.0);
+        b.stay(depth + shift, 115.0);
+        let lost = b.releases;
+        b.ramp(depth + shift, shift, 20.0);
+        b.stay(shift, 1.0);
+        let stuck = b.count();
+        format!(
+            "  {name:<7}{what:<12} {depth:>4}, rest {shift:>+4} {scale:.1}x: {}, {}, {}; {}, {}, {}",
+            down[0], lost[0], stuck[0], down[1], lost[1], stuck[1]
+        )
+    });
+    println!(
+        "\neach profile, the rest level jumps with no finger on the key, 76 keys: down after 1 s, after 20 s; 0.1 s and\n\
+         15 s after a tap; after 330 s without one (before; now)"
+    );
+    let mut jumps = Vec::new();
+    for &c in &cases {
+        for step in [100.0f32, 145.0, 150.0] {
+            for scale in [1.0, 2.0] {
+                jumps.push((c, step, scale));
+            }
+        }
+    }
+    each_of(&jumps, |((slot, name, what, p), step, scale)| {
+        let mut b = bench(slot, p, scale);
+        b.stay(step, 1.0);
+        let first = b.count();
+        b.stay(step, 19.0);
+        let later = b.count();
+        let mut tapped = bench(slot, p, scale);
+        tapped.stay(step, 2.0);
+        tapped.ramp(step, 1000.0, 15.0);
+        tapped.stay(1000.0, 0.05);
+        tapped.ramp(1000.0, step, 10.0);
+        tapped.stay(step, 0.1);
+        let tap = tapped.count();
+        tapped.stay(step, 15.0);
+        let after = tapped.count();
+        b.stay(step, 310.0);
+        let end = b.count();
+        let row = |n: usize| {
+            format!(
+                "{}, {}, {}, {}, {}",
+                first[n], later[n], tap[n], after[n], end[n]
+            )
+        };
+        format!(
+            "  {name:<7}{what:<12} {step:>4} {scale:.1}x: {}; {}",
+            row(0),
+            row(1)
+        )
+    });
+}
+
 /// The rest level of untouched keys jumps (a magnet put down, a field gone): no slow drift the tracking follows.
 fn rest_steps() {
     println!(
@@ -566,6 +682,7 @@ fn main() {
     drift_under_a_hold();
     light_holds();
     rest_steps();
+    profiles();
     rebound();
     crosstalk(hours / 5.0);
     at_rest(hours);
