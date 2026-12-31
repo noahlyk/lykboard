@@ -709,7 +709,10 @@ Read on the board (`c66b8ac`, in use, keymux running): 8,000 samples a second, 0
 535 us after the start of its scan (mean; nothing under 300), taken by the host at 538 to 602.
 
 - **Why 1,040 full passes a second.** `usbmon` on the host: 1,057 vendor requests a second, 880 of them
-  `KEY_STATUS` (keymux's level meters), the rest `PROFILE_INFO`, `GET_LAYERS`, `LEARN_STATUS`. Each went through
+  `KEY_STATUS`, the rest `PROFILE_INFO`, `GET_LAYERS`, `LEARN_STATUS`. Not keymux's, as first written here and in
+  `bf8abba`: keymux sends none of the four (`src/lykboard/wire.rs`). The WebHID page's poller sends exactly these,
+  sweep after sweep, while the page is connected (`Poller` in `tools/webhid/lib.js`), so an open page is the likely
+  source; which program it was then is not confirmed. Each went through
   four `with_shared` calls, and each of those moves the epoch that makes the next pass run in full
   (`rest::Probe::epoch`). A full pass is 233 us, so it spans two samples and then waits for the next word: a key
   edge had one chance in four of waiting behind one. That is the "sample" stage of the key edge line: 133 to
@@ -784,7 +787,7 @@ row below.
    which hides the wait states for code that runs straight on. Whether a key edge's cold pass is faster there is
    one linker-script change and one reading on the board; RM0431 3.3.2 has to be read first (not read here).
 
-**What one flash shows** (`lykboard-calib diag`, with keymux running and nobody typing, then typing): "passes ...
+**What one flash shows** (`lykboard-calib diag`, with keymux running, the WebHID page connected and nobody typing, then typing): "passes ...
 in full" near 0 % at rest (22.8 % before); "merged" standing still at rest; the key edge line's "sample" at 55 to
 65 us; the histogram's bulk moving from `<600` to `<400`; the new line "of keys ... of keymap ...". If "in full"
 stays high at rest, something else touches the shared state: `usbmon` by command byte finds it, as here.

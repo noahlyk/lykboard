@@ -443,8 +443,9 @@ const SET_TARGET_AT: usize = SET_PARAMS_AT + KEY_PARAMS_LEN;
 impl Request {
     /// The request only reads the board's state: answering it changes nothing a scan stage reads, so the scan's
     /// passes go on resting through it (`rest::Probe::epoch`). A host that polls the key status a thousand times a
-    /// second (keymux's level meters) otherwise made every eighth pass run in full. Every arm of the handlers for
-    /// these takes the state by `&` or only copies out of it (`common/tests/service.rs`).
+    /// second (as the WebHID page does while it is connected; `lykboard-calib` asks too, keymux never) otherwise made
+    /// every eighth pass run in full. Every arm of the handlers for these takes the state by `&` or only copies out
+    /// of it (`common/tests/service.rs`).
     pub const fn reads_only(&self) -> bool {
         matches!(
             self,
