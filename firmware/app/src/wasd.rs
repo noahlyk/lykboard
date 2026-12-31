@@ -64,6 +64,8 @@ static HAS_PAD: AtomicBool = AtomicBool::new(false);
 /// The keys go back before the next pass's engine: something they rely on has changed, but this pass's report is still
 /// the fast path's (the engine has not seen a key's edge of the last few microseconds, and would take it back).
 static CLOSING: AtomicBool = AtomicBool::new(false);
+/// The keys go back before the next pass's engine, whatever this pass finds: it tells the engine of a last pair.
+static LAST_WORD: AtomicBool = AtomicBool::new(false);
 /// Passes with a switch on.
 static PASSES: AtomicU32 = AtomicU32::new(0);
 /// The switches (`wasd::flag`) and the margin, from the vendor command. RAM only.
@@ -252,13 +254,14 @@ pub fn aim() -> Option<(u32, u32)> {
 }
 
 /// The rapid-trigger engine's pass while the fast path has the four keys. Falls back when something it relies on is
-/// gone: then this very pass is the ordinary one again.
-#[cold]
-#[inline(never)]
+/// gone: then this very pass is the ordinary one again, or the next one when two opposing keys have just gone down and
+/// the engine has still to hear of them in their order (`Fast::last_word`).
 ///
 /// `open`: nothing the pass knows already keeps its report from being the keymap's alone. With the steno side's word
 /// (the typer about to type) that is asked here, before the engine: an edge the pass has not told the engine yet goes
 /// back with the keys and is not taken back and made again.
+#[cold]
+#[inline(never)]
 pub fn rapid_trigger(s: &mut Shared, open: bool, last: &mut Reports, last_pad: &mut GamepadReport) {
     heal();
     let engine = &mut s.profiles.engine;
@@ -269,7 +272,13 @@ pub fn rapid_trigger(s: &mut Shared, open: bool, last: &mut Reports, last_pad: &
         && crate::steno::report_is_the_keys())
     .then(|| with(|f| f.follow(engine, &s.front).then(|| (f.lanes(), f.tell()))))
     .flatten();
-    if let Some((lanes, said)) = said {
+    let last_word = if open && said.is_none() {
+        with(|f| f.last_word().map(|w| (f.lanes(), w)))
+    } else {
+        None
+    };
+    LAST_WORD.store(last_word.is_some(), Relaxed);
+    if let Some((lanes, said)) = said.or(last_word) {
         let led = wasd::feed(
             engine,
             &lanes,
@@ -290,6 +299,7 @@ fn release(engine: &mut Engine, last: &mut Reports, last_pad: &mut GamepadReport
     READING.store(false, Relaxed);
     ARMED.store(false, Relaxed);
     HAS_PAD.store(false, Relaxed);
+    LAST_WORD.store(false, Relaxed);
     let Some(back) = unvisited(Fast::disarm) else {
         return;
     };
@@ -310,11 +320,14 @@ pub fn holds_typer() -> bool {
 }
 
 /// The pass found, after its engine, that its report is not the keymap's alone (a text window that opened): the keys go
-/// back now, before that report is made. The rest is found before the engine ([`rapid_trigger`]).
+/// back now, before that report is made. The rest is found before the engine ([`rapid_trigger`]), which may have asked for
+/// this one pass more.
 #[cold]
 #[inline(never)]
 pub fn close(s: &mut Shared, last: &mut Reports, last_pad: &mut GamepadReport) {
-    release(&mut s.profiles.engine, last, last_pad);
+    if !LAST_WORD.load(Relaxed) {
+        release(&mut s.profiles.engine, last, last_pad);
+    }
 }
 
 /// After a pass that ran in full: the keymap may no longer have the four keys type what they did.

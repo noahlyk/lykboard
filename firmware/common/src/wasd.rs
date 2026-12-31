@@ -949,13 +949,18 @@ impl Fast {
     ///
     /// Two opposing keys that went down since the pass before are told one after the other, a pass apart, in the order
     /// they came: the engine's SOCD and the keymap's would otherwise see them at once and settle it by the depth or by
-    /// the keys' places on the board, and a hand-back would change the direction under the fingers.
+    /// the keys' places on the board, and a hand-back would change the direction under the fingers. The profile's pair
+    /// says which comes first when the keymap sets the same two against each other: a key held back is not weighed
+    /// again, so of any keys that went down one at least is told in every pass.
     pub fn tell(&mut self) -> Said {
         let mut said = self.said;
-        for pair in self.plan.pairs().iter().chain(self.plan.keymap_pairs()) {
+        let profile = self.plan.pairs().len();
+        let all = self.plan.pairs().iter().chain(self.plan.keymap_pairs());
+        for (n, pair) in all.enumerate() {
             let (a, b) = pair_of(*pair);
-            let new = |n: usize| self.said.down[n] && !self.told[n];
-            if !(new(a) && new(b)) {
+            let new = |n: usize| said.down[n] && !self.told[n] && !self.plan.keys[n].pad;
+            // (the keymap sets against each other only what the profile lets through to it)
+            if !(new(a) && new(b)) || (n >= profile && !(said.out[a] && said.out[b])) {
                 continue;
             }
             // read in one visit: the one that wins is the later one, or under first input wins the earlier
@@ -971,13 +976,22 @@ impl Fast {
                 }
                 d => d > 0,
             };
-            let (first, later) = if a_later { (b, a) } else { (a, b) };
+            let later = if a_later { a } else { b };
             said.down[later] = false;
             said.out[later] = false;
-            said.out[first] = !self.plan.keys[first].pad;
         }
         self.told = said.down;
         said
+    }
+
+    /// The fast path is about to be let go: what the engine is to be told for one pass more when two opposing keys went
+    /// down since it was last told, so that it hears of them in their order. The hand-back is the pass after.
+    pub fn last_word(&mut self) -> Option<Said> {
+        if !self.armed {
+            return None;
+        }
+        let said = self.tell();
+        (said.down != self.said.down).then_some(said)
     }
 
     /// Whether the engine's thresholds and the keys' rest levels are the ones the fast path runs on. A rest level that

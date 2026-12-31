@@ -301,6 +301,8 @@ impl Board {
                 && self.fast.follow(&self.svc.engine, &self.front)
             {
                 said = Some((self.fast.lanes(), self.fast.tell()));
+            } else if let Some(last) = self.fast.last_word() {
+                said = Some((self.fast.lanes(), last));
             } else {
                 self.release();
             }
@@ -473,6 +475,24 @@ fn run_period(boards: &mut [Board], f: &mut [Finger; NUM_KEYS], sigma: f64, rng:
     for g in f {
         g.step();
     }
+}
+
+fn bind(b: &mut Board, first: u8, action: steno_common::keymap::Action) {
+    use steno_common::protocol_keymap as pk;
+    let mut actions = [steno_common::keymap::Action::NoOp; pk::ACTIONS_PER_REPORT];
+    actions[0] = action;
+    let r = b.svc.handle_keymap(
+        &pk::Request::SetKeymap {
+            slot: 0,
+            layer: 0,
+            first,
+            count: 1,
+            actions,
+        },
+        &b.kb,
+        0,
+    );
+    assert!(format!("{r:?}").contains("Ok"), "{r:?}");
 }
 
 fn pairs(b: &mut Board, mode: SocdMode) {
@@ -794,23 +814,7 @@ fn it_leaves_alone_what_it_cannot_do() {
             )
             .unwrap();
     }));
-    let bind = |b: &mut Board, id: &str, action| {
-        use steno_common::protocol_keymap as pk;
-        let mut actions = [steno_common::keymap::Action::NoOp; pk::ACTIONS_PER_REPORT];
-        actions[0] = action;
-        let r = b.svc.handle_keymap(
-            &pk::Request::SetKeymap {
-                slot: 0,
-                layer: 0,
-                first: key_index(id).unwrap() as u8,
-                count: 1,
-                actions,
-            },
-            &b.kb,
-            0,
-        );
-        assert!(format!("{r:?}").contains("Ok"), "{r:?}");
-    };
+    let bind = |b: &mut Board, id: &str, action| bind(b, key_index(id).unwrap() as u8, action);
     use steno_common::keymap::Action;
     assert!(!armed(&|b| bind(b, "R5C2", Action::Key(key::W))));
     assert!(!armed(&|b| bind(
@@ -1339,4 +1343,85 @@ fn the_meter_leaves_out_what_socd_did() {
         assert!(t.n > 90, "{t:?}");
         assert!(t.min > -100 && t.max < 700, "{t:?}");
     }
+}
+
+/// A and D go down between two passes, read in one visit or in two, under every order-bound rule of the profile with and
+/// without the keymap's own `Socd`: the host is told once, the keymap behind the fast path ends where the host is, and a
+/// fallback at any pass from that very one on changes nothing.
+#[test]
+fn a_fallback_right_after_two_opposing_presses_keeps_the_direction() {
+    use steno_common::keymap::Action;
+    let modes = [
+        SocdMode::Off,
+        SocdMode::LastInputWins,
+        SocdMode::FirstInputWins,
+        SocdMode::Neutral,
+    ];
+    let mut bad = Vec::new();
+    for mode in modes {
+        for keymap_socd in [true, false] {
+            for (first, second) in [(A, D), (D, A)] {
+                for one_visit in [true, false] {
+                    for fallback in [0, 1, 2, 3, 9, 100] {
+                        let mut b = Board::new(flag::FAST, 12);
+                        pairs(&mut b, mode);
+                        if !keymap_socd {
+                            for n in 0..KEYS {
+                                bind(&mut b, DEFAULT_WASD_KEYS[n], Action::Key(USAGE[n]));
+                            }
+                        }
+                        let mut raw = [REST; NUM_KEYS];
+                        let mut x = [REST; KEYS];
+                        for _ in 0..60 {
+                            b.period(&raw, x, x, 3);
+                        }
+                        assert!(b.fast.armed());
+                        let at = |n: usize| usize::from(DEFAULT_WASD_KEYS[n]);
+                        x[first] = reading(at(first), 1400.0);
+                        if !one_visit {
+                            // after this period's engine; the second before the next one's
+                            b.period(&raw, x, x, 3);
+                        }
+                        x[second] = reading(at(second), 1400.0);
+                        for n in [first, second] {
+                            raw[at(n)] = reading(at(n), 1400.0);
+                        }
+                        let told = b.sent.len();
+                        for t in 0..60 {
+                            b.unusable = t >= fallback;
+                            b.period(&raw, x, x, 0);
+                            // (what the visit itself reported: one report at most)
+                            let mut won = [false; KEYS];
+                            if let Some(n) = (told + 1).min(b.sent.len()).checked_sub(1) {
+                                won = USAGE.map(|u| b.sent[n].1.contains(u));
+                            }
+                            let held = b.held();
+                            let extra = b.sent.len() > told + 1;
+                            let r = b.kb.reports().keyboard;
+                            let keymap = USAGE.map(|u| r.contains(u));
+                            if extra || held != won || (t > 3 && keymap != won) {
+                                bad.push(format!(
+                                    "{mode:?}, keymap {keymap_socd}, {first} then {second}, one visit {one_visit}, \
+                                     fallback {fallback}: at {t} host {held:?}, keymap {keymap:?}, was {won:?}"
+                                ));
+                                break;
+                            }
+                        }
+                        if fallback == 100 {
+                            let down = |n: usize| b.held()[n];
+                            let ok = match mode {
+                                SocdMode::Off if !keymap_socd => down(A) && down(D),
+                                SocdMode::Neutral => !down(A) && !down(D),
+                                _ if one_visit => down(A) != down(D),
+                                SocdMode::FirstInputWins => down(first) && !down(second),
+                                _ => down(second) && !down(first),
+                            };
+                            assert!(ok, "{mode:?} {keymap_socd} {first} {second} {one_visit}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} of 192:\n{}", bad.len(), bad.join("\n"));
 }
