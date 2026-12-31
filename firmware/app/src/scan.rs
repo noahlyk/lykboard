@@ -233,17 +233,54 @@ impl steno_common::sampler::Hw for ChainHw {
 /// conversion of the cell uses ADC1's injected sequence too: it writes the list before every start, as this does, and
 /// runs only when no scan, and so no visit, can begin: `crate::sampler::quiet`.)
 #[cfg(all(feature = "sof_follow", feature = "wireless", not(feature = "poc")))]
-pub struct VisitHw;
+pub struct VisitHw {
+    /// The cycle counter at the last look for a start of frame (`usb::sof_look`).
+    looked: u32,
+    /// The ADC that never finished: nothing more is converted, and nothing waited for, in this visit.
+    hung: Option<u8>,
+}
 
-/// Polls of an injected sequence's end before it is given up on: about ten times the longest.
+/// The longest a stop's injected sequences are waited for: 5 us, its four keys on one ADC and a microsecond over. The
+/// brown-out guard's interrupt has this one's level and waits for the visit's end. In cycles, and in polls (a register
+/// read each, several cycles) should the cycle counter stand still.
 #[cfg(all(feature = "sof_follow", feature = "wireless", not(feature = "poc")))]
-const VISIT_SPINS: u32 = 2_000;
+const VISIT_WAIT: u32 = steno_common::sof::ticks(
+    SYSCLK_HZ,
+    steno_common::wasd::KEYS as u32 * steno_common::timing::conversion_ns() + 1_000,
+);
+
+#[cfg(all(feature = "sof_follow", feature = "wireless", not(feature = "poc")))]
+impl VisitHw {
+    /// A visit that begins at `t` (the cycle counter).
+    #[inline]
+    pub const fn new(t: u32) -> Self {
+        Self {
+            looked: t,
+            hung: None,
+        }
+    }
+
+    pub const fn hung(&self) -> Option<u8> {
+        self.hung
+    }
+
+    /// Looks for a start of frame, whose own interrupt waits for this one. Never more than about 3 us apart: at every
+    /// stop's settle time, which has room for it, and at the visit's end.
+    #[allow(clippy::inline_always)] // compiled into the visit, which is linked into the ITCM
+    #[inline(always)]
+    pub fn look(&mut self) {
+        self.looked = lykboard_board::usb::sof_look(self.looked);
+    }
+}
 
 #[cfg(all(feature = "sof_follow", feature = "wireless", not(feature = "poc")))]
 #[allow(clippy::inline_always)] // compiled into the chain's handler, which is linked into the ITCM
 impl steno_common::wasd::Hw for VisitHw {
     #[inline(always)]
     fn convert(&mut self, stop: &steno_common::wasd::Stop) {
+        if self.hung.is_some() {
+            return;
+        }
         gpio(SELECT_PINS[0].port)
             .bsrr()
             .write_value(pac::gpio::regs::Bsrr(
@@ -257,6 +294,7 @@ impl steno_common::wasd::Hw for VisitHw {
                 adc(n).sr().write_value(pac::adc::regs::Sr(0x33));
             }
         }
+        self.look();
         for _ in 0..SETTLE_CYCLES {
             if cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t) >= SETTLE_CYCLES {
                 break;
@@ -271,6 +309,10 @@ impl steno_common::wasd::Hw for VisitHw {
 
     #[inline(always)]
     fn wait(&mut self, stop: &steno_common::wasd::Stop) -> Result<(), usize> {
+        if let Some(n) = self.hung {
+            return Err(usize::from(n));
+        }
+        let t = cortex_m::peripheral::DWT::cycle_count();
         for n in 0..3 {
             if stop.adcs & (1 << n) == 0 {
                 continue;
@@ -278,7 +320,10 @@ impl steno_common::wasd::Hw for VisitHw {
             let mut spins = 0;
             while !adc(n).sr().read().jeoc() {
                 spins += 1;
-                if spins > VISIT_SPINS {
+                if spins > VISIT_WAIT
+                    || cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t) > VISIT_WAIT
+                {
+                    self.hung = Some(n as u8);
                     return Err(n);
                 }
             }

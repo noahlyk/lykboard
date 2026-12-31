@@ -87,24 +87,34 @@ fn with<R>(f: impl FnOnce(&mut Fast) -> R) -> R {
     critical_section::with(|_| f(unsafe { &mut *addr_of_mut!(FAST).cast::<Fast>() }))
 }
 
-/// The scan's last interrupt, when the scan is in the ring: the four keys again. In the ITCM with the interrupt.
-#[allow(clippy::inline_always, unsafe_code)]
+/// The scan's last interrupt, when the scan is in the ring: the four keys again. Off, a load and a branch.
+#[allow(clippy::inline_always)]
 #[inline(always)]
 pub fn visit() {
-    if !READING.load(Relaxed) {
-        return;
+    if READING.load(Relaxed) {
+        visit_keys();
     }
+}
+
+/// In the ITCM like the interrupt, but a function of its own: compiled into it, its registers were saved and restored
+/// by each of a scan's nine interrupts, fast path or not.
+#[allow(unsafe_code)]
+#[unsafe(link_section = ".itcm.scan")]
+#[inline(never)]
+fn visit_keys() {
     let t = DWT::cycle_count();
     // SAFETY: the timer's interrupt is the highest there is, and every other use masks it (`with`).
     let fast = unsafe { &mut *addr_of_mut!(FAST).cast::<Fast>() };
-    match wasd::sample(fast.visit_plan(), &mut VisitHw) {
-        Ok(x) => {
-            let busy = fast.still(&x);
-            if busy != 0 {
-                moving(fast, &x, busy);
-            }
+    let mut hw = VisitHw::new(t);
+    if let Ok(x) = wasd::sample(fast.visit_plan(), &mut hw) {
+        let busy = fast.still(&x);
+        if busy != 0 {
+            moving(fast, &x, busy, &mut hw);
         }
-        Err(adc) => failed(adc),
+    }
+    hw.look();
+    if let Some(adc) = hw.hung() {
+        failed(adc);
     }
     visited(t);
 }
@@ -112,10 +122,8 @@ pub fn visit() {
 /// A key that moves, or is not where nothing can happen. In flash: the still keys, nearly every visit, never come
 /// here.
 #[inline(never)]
-fn moving(fast: &mut Fast, x: &[u16; wasd::KEYS], busy: u8) {
-    let out = fast.moving(x, busy, |visit, slot| {
-        wasd::sample_one(visit, slot, &mut VisitHw)
-    });
+fn moving(fast: &mut Fast, x: &[u16; wasd::KEYS], busy: u8, hw: &mut VisitHw) {
+    let out = fast.moving(x, busy, |visit, slot| wasd::sample_one(visit, slot, hw));
     if let Some(r) = out.keyboard {
         REPORTS.store(REPORTS.load(Relaxed).wrapping_add(1), Relaxed);
         crate::fast_report(r);
@@ -127,15 +135,17 @@ fn moving(fast: &mut Fast, x: &[u16; wasd::KEYS], busy: u8) {
 
 #[cold]
 #[inline(never)]
-fn failed(adc: usize) {
+fn failed(adc: u8) {
     READING.store(false, Relaxed);
-    FAULT.store(1 + adc as u8, Relaxed);
+    FAULT.store(1 + adc, Relaxed);
 }
 
 /// The visit's count and time (in flash: nothing waits for it).
 #[inline(never)]
 fn visited(t: u32) {
-    let c = DWT::cycle_count().wrapping_sub(t);
+    let now = DWT::cycle_count();
+    lykboard_board::usb::held_until(now);
+    let c = now.wrapping_sub(t);
     VISITS.store(VISITS.load(Relaxed).wrapping_add(1), Relaxed);
     VISIT_MAX.fetch_max(c, Relaxed);
     crate::diag::average(&STILL_AVG, c);
@@ -512,7 +522,7 @@ pub fn diag() -> DiagWasd {
         skipped,
         off_q4,
         healed: HEALED.load(Relaxed),
-        behind: 0,
+        behind: sat(lykboard_board::usb::sof_behind()),
     }
 }
 
