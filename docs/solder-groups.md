@@ -211,9 +211,10 @@ From `docs/order/tracker.csv`, as of the last update. Nothing here is bought yet
 | F5 flat 1u keycaps, rest to 76 | 71 | 0 | 71 | HOLD |
 | Case (6 mm) + 15 button caps, MJF PA12 black smooth | 17 parts | 0 | 17 | HOLD |
 | M2 x 6.0 F-F brass hex standoffs (assortment kit, AF not stated) | 30 | 0 | 30 | ORDERED |
-| Top screw M2 x 8 countersunk (length without head), black Phillips | 30 | confirm | confirm | CONFIRM OWNED |
+| Upper spacer 1.30: printed one-piece ring (cad/stl/spacer-1.30-plate.stl) | 30 | 0 | 30 | TO PRINT |
+| Top screw M2 x 5 countersunk (length without head), black Phillips | 50 | 0 | 50 | ORDERED |
 | Bottom screw M2 x 4 countersunk (length without head), black Phillips | 50 | 0 | 50 | ORDERED |
-| Adhesive feet, black, 0.6 mm high (FOOT_H; 1.0 mm adds 0.4 mm to the 25.35 mm height), about 10 mm dia. | 6 | 0 | 6 | TO BUY |
+| Adhesive feet, black, 0.6 mm high (FOOT_H; 1.0 mm adds 0.4 mm to the 23.05 mm height), about 10 mm dia. | 6 | 0 | 6 | TO BUY |
 | Black matte paint pen or acrylic paint | 1 | 0 | 1 | TO BUY |
 | Spring + pin for push-push eject (OPTIONAL) | 1 + 1 | 0 | 2 | OPTIONAL |
 

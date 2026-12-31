@@ -388,7 +388,7 @@ through the board's own USB-C (switch U304; TP13/TP14 as the fallback).
 
 Tracked once, with how to verify, in `../docs/STATUS.md` 2 (hardware) and 3 (owner decisions), and
 `../docs/bringup.md`. In short:
-1. Switch dimensions from a sample: plate height (3.60 above the PCB as built, 1.30 by the drawing: `docs/STATUS.md` "Switch seat"), peg fit, stem height, window fit.
+1. Switch dimensions from a sample: plate height (1.30 above the PCB: `docs/STATUS.md` "Switch seat"), peg fit, stem height, window fit.
 2. Hall sensor vs the Jade magnet: field through 1.2 mm, clipping, polarity.
 3. USB HS on the F723 internal PHY at 8 kHz (discovery board first).
 4. USB4105-GF-A-060: stake length, 3.31 mm height, board edge (0.575 mm more overhang than the GCT drawing), plug fit,

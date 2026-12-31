@@ -15,7 +15,7 @@ hardware yet.** State and open items: `docs/STATUS.md`. Design: `docs/ARCHITECTU
 | MCU | STM32F723VET6 ("hands"): internal USB HS PHY, 10 × 8:1 muxes into 3 ADCs, 48 µs scan (calculated) |
 | Steno brain | ESP32-S3R8 + 128 MB flash (64 MB works too) ("brain", rev B): dictionaries + solver over SPI; the F723 types the result (`docs/ARCHITECTURE.md` §5) |
 | PCB | 4 layers, 1.2 mm, about 254.8 × 132.8 mm, all parts on the underside, USB-C at the back |
-| Case | printed tray + 1.2 mm FR4 plate, 22 M2 posts, 20.05 mm tall with caps and feet |
+| Case | printed tray + 1.2 mm FR4 plate, 22 M2 posts, 23.05 mm tall with caps and feet |
 | Firmware | profiles, rapid trigger, SOCD, runtime keymaps and layers, mod-tap, mouse keys, analog WASD, depth binds, steno link, DFU (`firmware/README.md`) |
 | License | GPL-3.0-or-later |
 
@@ -38,12 +38,14 @@ cd firmware && cargo test && cargo fw-build && cargo fw-flash
    0.4 mm) and U401 (WSON-8) with their 0402s while the board is bare; then the STM32 (LQFP-100), USB-C, the USB switch
    U304 and ESD part, crystals, power chain, muxes, decoupling and the R1C1 sensor stage. Check bridges under
    magnification, power up on a current-limited supply, run `docs/bringup.md` B2-B4 **before** the other 75 sensor
-   stages (SOT-23 sensor, 2.2 k, 22 nF, 100 nF each). Switches last, from the top, with the plate fitted.
+   stages (SOT-23 sensor, 2.2 k, 22 nF, 100 nF each). Switches last and not soldered (magnetic, two
+   pegs): clip all 76 **into the plate from above first**, all the same way round, then plate and switches together onto the
+   board (`cad/ASSEMBLY.md` "Assembly order").
 4. First flash (`firmware/README.md` "Flash"): install the udev rule, bridge PP1, plug in the USB-C, `dfu-util` the
    bootloader, remove the bridge, `cargo fw-flash`. Needs Y1 and U304; SWD (J2) and the ROM UART are the fallbacks.
 5. `lykboard-calib info`, `calibrate`, `status` (clipping margin near 0 = the sensor saturates).
-6. Case: print the two halves (`cad/stl/`), glue the lap joint, posts and screws per `cad/ASSEMBLY.md`, plate on
-   0.15 mm film tape, 1.0 mm feet.
+6. Case: print from `fab/print-6mm/` (its README has the settings), glue the lap joint, posts, 22 printed 1.30 rings and
+   screws per `cad/ASSEMBLY.md`, 0.6 mm feet. No tape.
 
 ## Repo
 

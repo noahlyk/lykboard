@@ -2,6 +2,15 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits, from `private/purchased.md` and from re-running the checks on the dates named; current status and open items are in `STATUS.md`. The keyboard PCB and the FR4 plate are ordered and shipped (12-13, 12-16); nothing has been assembled and no firmware has run on a board. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-31 (case back to the plate 1.30 above the PCB; upper spacers back)
+
+- **Why:** the 3.60 mm gap the case was raised for on 12-29 was a mounting mistake, not the switch: the plate lay on top of the rims of switches already in the board. The switches clip into the plate from above first (Gateron: rim to case bottom 2.50, plate 1.20, so 1.30). Found and confirmed by the owner, one switch tried.
+- **Back:** `PLATE_GAP` 1.30, case 10.35 high, cap top to feet 23.05, top screws M2x5 (an M2x8 on top now hits the bottom screw), 22 printed 1.30 upper spacers (all alike, OD 4.0, bore 2.3) as a normal part, on the print and shopping lists.
+- **Kept from 12-29:** the power button cap carried by the switch (same fit and travel: it depends on the board and the wall, not on the plate), one-piece rings without washers, no tape, `print_set.py`. The wall top is where it was with the tape.
+- **Against the 12-28 case (964fdce):** the same solid except the power button area. A case printed from that set fits, with its old button cap; the new cap needs the new case.
+- New check `upper spacers vs neighbours` (0.43 mm to the nearest switch, 0.18 at worst); the screw check says which other lengths collide. `make cad`: 0 FAIL, 3 WARN.
+- `lykboard.sc` rebuilt headless from the 6 mm case (it still showed the 8 mm one); `sc_build.py` knows the hook latch. Nothing printed.
+
 ## 2026-12-31 (W A S D: read again just before the host asks; the latency measured on the board; all off by default)
 
 - **The WASD fast path** (`common/src/wasd.rs`, `app/src/wasd.rs`, `firmware/docs/wasd-latency.md`): in the gaming profile the four movement keys are read once more when the scan is done, in the scan timer's interrupt, and their report is handed over from there; the scan is steered so that this is just before the host's IN token. Digital, analog and Rocket League modes, SOCD (A to D is one report), press and release. Falls back to the ordinary scan by itself, a held key held. Switches, RAM only: `lykboard-calib latency wasd set fast [rc] [quick] [predict] [margin=US]`, `latency wasd off`.

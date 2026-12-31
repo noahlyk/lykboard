@@ -1,12 +1,14 @@
 # Manufacturing: what to request, from whom, in what order
 
-Scope: the parts the owner cannot buy off the shelf: **PCB** (optionally assembly), **top plate**, **case** (2 halves, lap joint), **feet**. Electronics are bought by the owner (docs/shopping-list.md).
+Scope: the parts the owner cannot buy off the shelf: **PCB** (optionally assembly), **top plate**, **case** (2 halves, lap joint), **upper spacers** (printed), **feet**. Electronics are bought by the owner (docs/shopping-list.md).
 
 **Rule 0: nothing is uploaded, quoted by form, or ordered until the owner has said yes to that exact file and vendor.** No vendor gets the whole repo. `make fabpack` writes `cad/fab/` (git-ignored, about 11 MB); its `MANIFEST.md` lists every file with a SHA-256. Send only the files named per part below, and write the SHA-256 of what was sent into the order notes.
 
 Vendor facts below were looked up on **2026-11-28** (URLs per line). "not found" means the page or search did not give it; nothing is guessed. **No price or lead time for these exact parts was found anywhere**; all prices need a live quote (the vendors quote instantly after upload, so the owner does that step).
 
 ## 1. Files to send (all in `cad/fab/` after `make fabpack`)
+
+`cad/fab/` is git-ignored and only as new as the date in its `MANIFEST.md` (a folder from 2026-12-14 is the old 8 mm design: do not use it). Printing at home: `fab/print-6mm/`.
 
 | Part | Send | Format | Notes |
 |---|---|---|---|
@@ -18,6 +20,7 @@ Vendor facts below were looked up on **2026-11-28** (URLs per line). "not found"
 | Case, CNC | `case-left.step`, `case-right.step` (one file per part, one solid each) | STEP | |
 | Case, 3D print | `case-left.stl`, `case-right.stl` | STL, mm | One-piece `cad/stl/case.stl` (259.4 x 137.4 x 11.95) also exists, see 3b. |
 | Dongle shell, 3D print | `dongle-shell-bottom.stl`, `dongle-shell-top.stl` (+ `.step`) | STL, mm | Two halves of the 2.4 GHz receiver shell, 5 sets, see 3b. Written by `make fabpack` from `cad/receiver/` (branch `wireless-receiver`). |
+| Upper spacers | `cad/stl/spacer-1.30-plate.stl` (30 rings; not in `cad/fab/`) | STL, mm | printed at home, 3c |
 | Feet | no file: off-the-shelf (below) | | |
 
 Format acceptance (looked up):
@@ -240,9 +243,9 @@ Sources: https://jlc3dp.com/help/article/3d-printing-design-guideline, https://w
 
 Orientation (print): case halves floor down; caps face down; dongle halves cavity up; carrier groove up; none needs supports on MJF / SLS.
 
-## 3c. Standoffs, screws and feet
+## 3c. Standoffs, spacers, screws and feet
 
-- **The case is the 6 mm one, stack as built 2026-12-29** (cad/ASSEMBLY.md "Post stack and opening the case"): 22 x M2 x 6 F-F hex (3.0 to 3.2 AF, in floor sockets, no round one), top **M2x8** and bottom M2x4 countersunk, **no upper spacers, no washers, no tape**: the plate sits 3.6 above the PCB on the switches and comes off with the 22 screws. Optional printed 3.6 ring: `cad/stl/spacer-3.60-plate.stl` (an STL, nothing to buy). The line below is the 8 mm case.
+- **The case is the 6 mm one** (cad/ASSEMBLY.md "Post stack and opening the case"): 22 x M2 x 6 F-F hex (3.0 to 3.2 AF, in floor sockets, no round one), **22 printed upper spacers 1.30 high** (`cad/stl/spacer-1.30-plate.stl`, 30 rings, OD 4.0, bore 2.3), top **M2x5** and bottom M2x4 countersunk, no washers, no tape: the plate comes off with the 22 screws. Print files: `fab/print-6mm/`. The line below is the 8 mm case.
 - **Lower standoffs (22)**: M2 female-female hex, **8.0 mm, 4.0 mm across flats** (the stocked standard: Wurth WA-SBRII 970080244; there is no stocked 3.5 AF), 25 with spares. **H22 takes a round M2 F-F standoff OD 3.0 instead** (pad of U303 pin 3 is 1.95 mm from the hole centre, the 4.0 hex reaches 2.0; `STANDOFF_ROUND`, `make cad` checks it). Hardware lines: `docs/order/hardware.csv`.
 - **Feet**: 6 stock self-adhesive pads, **0.6 mm high** (the floor is now 2.0 and the screw heads are flush; the total height with feet is unchanged). Confirm the count after the case is built.
 
