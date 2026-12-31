@@ -1,5 +1,6 @@
 //! The gaming keys tuned to their noise (`gametune`) against the present thresholds, on the same simulated readings:
-//! false presses at rest, a held key let go, a resting finger, drift, chatter of real presses, and the time gained.
+//! false presses at rest, a held key let go, light holds, a resting finger, drift and jumps of the rest level, crosstalk,
+//! bounce after a release, chatter of real presses, and the time gained.
 //!
 //!     cargo run --release -p steno-common --example gametune_sim [board-hours, default 1]
 //!
@@ -74,7 +75,10 @@ fn engine(cal: &Calibration, tuned: bool) -> Engine {
 /// The board with both engines on the same readings.
 struct Bench {
     cal: Vec<KeyCal>,
-    front: Frontend,
+    /// One for each engine: what a front end takes for rest depends on what its engine has down.
+    fronts: [Frontend; 2],
+    /// `false`: no key gets near a held-still reading, so one front end serves both (half the time).
+    apart: bool,
     engines: [Engine; 2],
     down: [[bool; NUM_KEYS]; 2],
     /// Press and release edges, present and tuned.
@@ -97,7 +101,8 @@ impl Bench {
             _ => unreachable!(),
         });
         Self {
-            front,
+            fronts: [front.clone(), front],
+            apart: false,
             engines: [engine(&cal, false), engine(&cal, true)],
             down: [[false; NUM_KEYS]; 2],
             presses: [0; 2],
@@ -120,11 +125,23 @@ impl Bench {
             *r = (level + self.noise.next() * sigma as f32).round() as u16;
         }
         let mut depths = [0u16; NUM_KEYS];
-        self.front.process(&raw, &mut depths);
         for (n, e) in self.engines.iter_mut().enumerate() {
+            if n == 0 || self.apart {
+                self.fronts[n].process(&raw, &mut depths);
+            }
             e.process(&depths);
             if !e.moved() {
+                if self.apart {
+                    self.fronts[n].note_visited(|i| (e.actuated(i), e.actuation(i)));
+                }
                 continue;
+            }
+            if self.apart {
+                self.fronts[n].note_down(
+                    &core::array::from_fn(|i| e.actuated(i)),
+                    &core::array::from_fn(|i| e.actuation(i)),
+                );
+                self.fronts[n].set_shallow(e.tuned_keys());
             }
             for (was, &now) in self.down[n].iter_mut().zip(e.outputs()) {
                 self.presses[n] += u64::from(now && !*was);
@@ -146,6 +163,19 @@ impl Bench {
             let d = from + (to - from) * (i + 1) as f32 / n as f32;
             self.scan(|_| d);
         }
+    }
+}
+
+impl Bench {
+    /// Every key at `depth` for `seconds`.
+    fn stay(&mut self, depth: f32, seconds: f64) {
+        for _ in 0..(seconds * HZ) as u64 {
+            self.scan(|_| depth);
+        }
+    }
+
+    fn count(&self) -> [usize; 2] {
+        self.down.map(|d| d.iter().filter(|&&x| x).count())
     }
 }
 
@@ -363,6 +393,146 @@ fn drift_under_a_hold() {
     }
 }
 
+/// A key held lightly for two minutes, the rest level staying or moving 40 thousandths after 5 s.
+fn light_holds() {
+    println!(
+        "\nheld lightly and still for 120 s, 76 keys: down after the press, releases during the hold, still down 1 s after\n\
+         the finger left (present; tuned)"
+    );
+    let mut cases = Vec::new();
+    for shift in [0.0f32, 40.0] {
+        for depth in [65.0f32, 80.0, 100.0, 125.0, 150.0] {
+            for scale in [1.0, 2.0] {
+                cases.push((shift, depth, scale));
+            }
+        }
+    }
+    each_of(&cases, |(shift, depth, scale)| {
+        let mut b = Bench::new(scale, true, 17);
+        b.apart = true;
+        b.ramp(0.0, depth, 20.0);
+        b.stay(depth, 0.1);
+        let down = b.count();
+        b.clear();
+        b.stay(depth, 5.0);
+        b.stay(depth + shift, 115.0);
+        let lost = b.releases;
+        b.ramp(depth + shift, shift, 20.0);
+        b.stay(shift, 1.0);
+        let stuck = b.count();
+        format!(
+            "  {depth:>4} thousandths, rest +{shift:<3} {scale:.1}x: {}, {}, {}; {}, {}, {}",
+            down[0], lost[0], stuck[0], down[1], lost[1], stuck[1]
+        )
+    });
+}
+
+/// The rest level of untouched keys jumps (a magnet put down, a field gone): no slow drift the tracking follows.
+fn rest_steps() {
+    println!(
+        "\nthe rest level jumps with no finger on the key, 76 keys: down after 0.1 s, after 20 s, after a tap, after\n\
+         330 s without one (present; tuned)"
+    );
+    let mut cases = Vec::new();
+    for step in [40.0f32, 50.0, 60.0, 80.0, 100.0, 125.0, 150.0] {
+        for scale in [1.0, 2.0] {
+            cases.push((step, scale));
+        }
+    }
+    each_of(&cases, |(step, scale)| {
+        let run = |tap: bool| {
+            let mut b = Bench::new(scale, true, 18);
+            b.apart = true;
+            b.stay(0.0, 0.5);
+            b.stay(step, 0.1);
+            let first = b.count();
+            b.stay(step, 20.0);
+            let later = b.count();
+            if tap {
+                b.ramp(step, 900.0, 30.0);
+                b.ramp(900.0, step, 30.0);
+                b.stay(step, 0.1);
+            } else {
+                b.stay(step, 310.0);
+            }
+            (first, later, b.count())
+        };
+        let (first, later, tapped) = run(true);
+        let (_, _, waited) = run(false);
+        format!(
+            "  {step:>4} thousandths {scale:.1}x: {}, {}, {}, {}; {}, {}, {}, {}",
+            first[0], later[0], tapped[0], waited[0], first[1], later[1], tapped[1], waited[1]
+        )
+    });
+}
+
+/// A key let go fast comes up in 10 ms, hits its stop and bounces back down: |sin| at 60 Hz dying with 8 ms.
+fn rebound() {
+    println!(
+        "\nbounce at the top after a 10 ms spring return (a guess at its shape: 60 Hz, dying in 8 ms), 20 x 76 releases:\n\
+         presses nobody made (present / tuned) by the first bounce's height, mm linear, mm by the field"
+    );
+    each_of(
+        &[20.0f32, 40.0, 60.0, 80.0, 100.0, 125.0, 150.0, 200.0],
+        |high| {
+            let mut line = format!(
+                "  {high:>4} {:>5.2} {:>5.2} ",
+                high * 0.0035,
+                f64::from(magnet_mm100(high as u16)) / 100.0
+            );
+            for scale in [1.0, 1.5, 2.0] {
+                let mut b = Bench::new(scale, true, 19);
+                // the first peak is a quarter period in, already damped
+                let quarter = 1.0 / 240.0f64;
+                let peak = (-quarter / 0.008).exp();
+                for _ in 0..20 {
+                    b.ramp(0.0, 1000.0, 15.0);
+                    b.stay(1000.0, 0.05);
+                    b.ramp(1000.0, 0.0, 10.0);
+                    for n in 0..(0.1 * HZ) as u32 {
+                        let t = f64::from(n) / HZ;
+                        let swing = (t * 60.0 * std::f64::consts::TAU).sin().abs();
+                        let d = f64::from(high) * (-t / 0.008).exp() * swing / peak;
+                        b.scan(|_| d as f32);
+                    }
+                }
+                line += &format!(
+                    "  {scale:.1}x: {:>4} / {:>4}",
+                    b.presses[0] - 1520,
+                    b.presses[1] - 1520
+                );
+            }
+            line
+        },
+    );
+}
+
+/// Every other key is typed on (8 presses a second); the keys between see a share of it (`pcb/README.md` 5.2: at most
+/// 5 LSB calculated at 22 nF, 7 at 0.27 %).
+fn crosstalk(hours: f64) {
+    println!(
+        "\ncrosstalk of 7 LSB from a neighbour pressed 8 times a second, {hours} board-hours x 38 idle keys: presses on\n\
+         them (present / tuned)"
+    );
+    each(|(scale, filter)| {
+        let mut b = Bench::new(scale, filter, 20);
+        let mut hit = [0u64; 2];
+        for n in 0..(hours * 3600.0 * HZ) as u64 {
+            let at = (n % 1000) as f32;
+            let d = if at < 400.0 {
+                (at / 120.0).min(1.0)
+            } else {
+                (1.0 - (at - 400.0) / 80.0).max(0.0)
+            };
+            b.scan(|i| if i % 2 == 0 { d * 1000.0 } else { d * 5.0 });
+            for (h, down) in hit.iter_mut().zip(&b.down) {
+                *h += u64::from(down.iter().skip(1).step_by(2).any(|&x| x));
+            }
+        }
+        format!("  {:<22} {} / {}", label(scale, filter), hit[0], hit[1])
+    });
+}
+
 fn each(f: impl Fn((f64, bool)) -> String + Sync) {
     each_of(&NOISES, f);
 }
@@ -394,6 +564,10 @@ fn main() {
     resting_finger();
     presses();
     drift_under_a_hold();
+    light_holds();
+    rest_steps();
+    rebound();
+    crosstalk(hours / 5.0);
     at_rest(hours);
     held(hours);
     drift(hours);
