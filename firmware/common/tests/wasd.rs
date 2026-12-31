@@ -1034,3 +1034,50 @@ fn a_stop_near_the_actuation_point_is_one_press() {
         }
     }
 }
+
+/// A finger that rested on a tuned W since before the gaming profile came on: the key waits for it to lift, on the
+/// plain thresholds. The fast path must not take W over meanwhile (its engine would be told W is all the way up, and
+/// give it the low tuned point under the finger), and nothing presses W until the finger does.
+#[test]
+fn a_finger_resting_on_a_tuned_key_types_nothing() {
+    let w = usize::from(DEFAULT_WASD_KEYS[W]);
+    for rest_at in [70.0, 100.0, 130.0, 160.0, 200.0] {
+        let mut b = [Board::tuned(flag::FAST, 9, true)];
+        let _ = b[0].svc.handle(&Request::ActivateProfile {
+            slot: 1,
+            focus: true,
+        });
+        let mut f = [Finger::default(); NUM_KEYS];
+        let mut rng = Rng(3);
+        f[w] = Finger {
+            at: 0.0,
+            target: rest_at,
+            speed: 10.0,
+        };
+        for _ in 0..200 {
+            run_period(&mut b, &mut f, 0.5, &mut rng);
+        }
+        let _ = b[0].svc.handle(&Request::ActivateProfile {
+            slot: 0,
+            focus: true,
+        });
+        for t in 0..4_000 {
+            b[0].unusable = t % 700 > 650;
+            run_period(&mut b, &mut f, 0.5, &mut rng);
+            assert!(!b[0].held()[W], "a finger at {rest_at} LSB, period {t}");
+        }
+        // it lifts: then the key is tuned, and the fast path has it
+        f[w].target = 0.0;
+        b[0].unusable = false;
+        for _ in 0..200 {
+            run_period(&mut b, &mut f, 0.5, &mut rng);
+        }
+        assert!(b[0].fast.armed(), "{rest_at}");
+        f[w].target = 1400.0;
+        for _ in 0..200 {
+            run_period(&mut b, &mut f, 0.5, &mut rng);
+        }
+        assert!(b[0].held()[W]);
+    }
+}
+

@@ -501,7 +501,8 @@ pub fn plan(
     for (slot, k) in keys.iter_mut().enumerate() {
         let i = usize::from(keys_at[slot]);
         let cfg = engine.running_config(i)?;
-        if !run.rt[i].idle() || kb.is_pressed(i) {
+        // (held over: a tuned key that waits, on the plain thresholds, for a finger resting on it to lift)
+        if !run.rt[i].idle() || kb.is_pressed(i) || engine.held_over(i) {
             return None;
         }
         let types = if run.extras.mode == WasdMode::Analog && run.extras.map.on_pad(slot) {
@@ -878,6 +879,9 @@ impl Fast {
             return false;
         }
         for (k, &i) in self.plan.keys.iter_mut().zip(&self.plan.keys_at) {
+            if engine.held_over(usize::from(i)) {
+                return false;
+            }
             let rest = front.rest(usize::from(i));
             if rest != k.geo.rest {
                 let Some(geo) = front.geometry(usize::from(i)) else {
