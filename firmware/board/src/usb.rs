@@ -291,6 +291,12 @@ fn phyc_init() {
     crate::delay_us(2_000, SYSCLK_HZ); // ST: "2ms Delay required to get internal phy clock stable"
 }
 
+/// The bus runs at high speed: a microframe of 125 us, the keyboard asked once in each.
+#[must_use]
+pub fn high_speed() -> bool {
+    !full_speed()
+}
+
 /// The bus enumerated at full speed (a full-speed hub or port), see `steno_common::usbfs`.
 fn full_speed() -> bool {
     regs().dsts().read().enumspd() != Dspd::HIGH_SPEED

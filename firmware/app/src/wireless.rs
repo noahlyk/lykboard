@@ -970,6 +970,19 @@ pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] 
             WORK.signal(());
             result::OK
         }
+        #[cfg(feature = "sof_follow")]
+        Some(Request::Wasd(set)) => {
+            if let Some((flags, margin)) = set {
+                crate::wasd::set_switches(flags, margin);
+                crate::shared_touched();
+            }
+            // answered whether a radio is there or not
+            let mut answer = STATUS.lock(Cell::get).encode(buf[0], result::OK);
+            answer[17] = BENCH.load(Ordering::Relaxed) as u8;
+            answer[18] = flags();
+            (answer[19], answer[20]) = crate::wasd::switches();
+            return answer;
+        }
         Some(Request::SwitchOffUsb(set)) => {
             // the keyboard's own setting: answered whether a radio is there or not
             if let Some(on) = set {

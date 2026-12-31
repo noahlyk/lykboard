@@ -1,0 +1,489 @@
+//! The WASD fast path on the board (`steno_common::wasd`): the four movement keys read again when the scan is done, in
+//! the timer's interrupt, and their report handed over from there.
+//!
+//! The interrupt's part is [`visit`] and what it calls: while `READING` is set it alone touches `FAST` outside a
+//! critical section. The scan task's part is everything else, each access under one (about a microsecond: arming
+//! copies the plan, `compose` two reports), so a visit waits for the task that long at most.
+//!
+//! **It falls back by itself.** Every pass asks [`usable`] before its engine runs: the switch, the timer's scan, the
+//! lock on the host's frames, high speed, no suspend, no bench measuring, no failed conversion. When one is gone
+//! ([`rapid_trigger`]), or the pass's own gate closes ([`close`]) or the keymap no longer has the keys as they were
+//! ([`recheck`]),
+//! the keys go back to the engine as they are, a held key held, and the ordinary scan has them from that pass on. It is
+//! armed again when everything holds and the four keys are up.
+//!
+//! UNVERIFIED on hardware: all of it.
+
+use core::cell::RefCell;
+use core::mem::MaybeUninit;
+use core::ptr::addr_of_mut;
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
+
+use cortex_m::peripheral::DWT;
+use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, ThreadModeRawMutex};
+use embassy_sync::channel::Channel;
+use steno_common::clocks::SYSCLK_HZ;
+use steno_common::diag::{DiagMeter, DiagWasd, wasd_state};
+use steno_common::engine::Engine;
+use steno_common::gamepad::GamepadReport;
+use steno_common::hid::NkroReport;
+use steno_common::keymap::Reports;
+use steno_common::keytable::SCAN_STEPS;
+use steno_common::sampler::{CHAIN_NS, LAST_NS, STEP_NS};
+use steno_common::timing::{MUX_SETTLE_NS, conversion_ns};
+use steno_common::wasd::{self, Fast, flag};
+use steno_common::wasd_meter::Meter;
+
+use crate::scan::VisitHw;
+use crate::{Pass, Shared, hot, scan_shared};
+
+const PER_US: u32 = SYSCLK_HZ / 1_000_000;
+/// The report is in the FIFO this long before the host's token on average, unless the host tool sets another
+/// (`wasd margin`): the spread of the interrupt's and the report task's work.
+const MARGIN_US: u8 = 10;
+/// From a scan's start to a fast report in the FIFO until one is timed: the scan, a visit of three stops, the report.
+const WORK_NS: u32 = CHAIN_NS + 3 * (STEP_NS + MUX_SETTLE_NS + conversion_ns()) + 12_000;
+/// Passes between two tries at arming.
+const TRY_EVERY: u32 = 8;
+
+/// In SRAM (0.8 KB, the DTCM is at its limit), behind the data cache; written by [`init`] before anything reads it.
+#[unsafe(link_section = ".sram")]
+static mut FAST: MaybeUninit<Fast> = MaybeUninit::uninit();
+/// The interrupt visits the keys.
+static READING: AtomicBool = AtomicBool::new(false);
+/// The four keys are the fast path's (the scan task's view; `READING` too unless a conversion failed).
+static ARMED: AtomicBool = AtomicBool::new(false);
+static HAS_PAD: AtomicBool = AtomicBool::new(false);
+/// The keys go back before the next pass's engine: something they rely on has changed, but this pass's report is still
+/// the fast path's (the engine has not seen a key's edge of the last few microseconds, and would take it back).
+static CLOSING: AtomicBool = AtomicBool::new(false);
+/// Passes with a switch on.
+static PASSES: AtomicU32 = AtomicU32::new(0);
+/// The switches (`wasd::flag`) and the margin, from the vendor command. RAM only.
+static FLAGS: AtomicU8 = AtomicU8::new(0);
+static MARGIN: AtomicU8 = AtomicU8::new(0);
+/// 0, or 1 + the ADC whose conversion never finished: off until the next power-up.
+static FAULT: AtomicU8 = AtomicU8::new(0);
+
+// For the page
+static VISITS: AtomicU32 = AtomicU32::new(0);
+static ARMS: AtomicU16 = AtomicU16::new(0);
+static VISIT_MAX: AtomicU32 = AtomicU32::new(0);
+static STILL_AVG: AtomicU32 = AtomicU32::new(0);
+static REPORTS: AtomicU32 = AtomicU32::new(0);
+/// From a scan's start to its fast report in the FIFO (mean, as `diag::average`), fast reports the host took and
+/// those of them it took more than half a microframe after they were in.
+static FIFO: AtomicU32 = AtomicU32::new(0);
+static TAKEN: AtomicU32 = AtomicU32::new(0);
+static LATE: AtomicU32 = AtomicU32::new(0);
+
+#[allow(unsafe_code)]
+fn with<R>(f: impl FnOnce(&mut Fast) -> R) -> R {
+    // SAFETY: with every interrupt masked neither the visit nor another thread-mode user runs; the reference ends
+    // with `f`, which calls nothing that takes another.
+    critical_section::with(|_| f(unsafe { &mut *addr_of_mut!(FAST).cast::<Fast>() }))
+}
+
+/// The scan's last interrupt, when the scan is in the ring: the four keys again. In the ITCM with the interrupt.
+#[allow(clippy::inline_always, unsafe_code)]
+#[inline(always)]
+pub fn visit() {
+    if !READING.load(Relaxed) {
+        return;
+    }
+    let t = DWT::cycle_count();
+    // SAFETY: the timer's interrupt is the highest there is, and every other use masks it (`with`).
+    let fast = unsafe { &mut *addr_of_mut!(FAST).cast::<Fast>() };
+    match wasd::sample(fast.visit_plan(), &mut VisitHw) {
+        Ok(x) => {
+            let busy = fast.still(&x);
+            if busy != 0 {
+                moving(fast, &x, busy);
+            }
+        }
+        Err(adc) => failed(adc),
+    }
+    visited(t);
+}
+
+/// A key that moves, or is not where nothing can happen. In flash: the still keys, nearly every visit, never come
+/// here.
+#[inline(never)]
+fn moving(fast: &mut Fast, x: &[u16; wasd::KEYS], busy: u8) {
+    let out = fast.moving(x, busy, |visit, slot| {
+        wasd::sample_one(visit, slot, &mut VisitHw)
+    });
+    if let Some(r) = out.keyboard {
+        REPORTS.store(REPORTS.load(Relaxed).wrapping_add(1), Relaxed);
+        crate::fast_report(r);
+    }
+    if let Some(p) = out.pad {
+        crate::GAMEPAD.signal(p);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn failed(adc: usize) {
+    READING.store(false, Relaxed);
+    FAULT.store(1 + adc as u8, Relaxed);
+}
+
+/// The visit's count and time (in flash: nothing waits for it).
+#[inline(never)]
+fn visited(t: u32) {
+    let c = DWT::cycle_count().wrapping_sub(t);
+    VISITS.store(VISITS.load(Relaxed).wrapping_add(1), Relaxed);
+    VISIT_MAX.fetch_max(c, Relaxed);
+    crate::diag::average(&STILL_AVG, c);
+}
+
+/// The switch is on (whether it runs or not): the scan follows the host's frames.
+pub fn switched_on() -> bool {
+    FLAGS.load(Relaxed) & flag::FAST != 0
+}
+
+pub fn metering() -> bool {
+    FLAGS.load(Relaxed) & flag::METER != 0
+}
+
+/// Any switch: the pass has [`end_of_pass`] to run.
+#[inline]
+pub fn any() -> bool {
+    FLAGS.load(Relaxed) != 0
+}
+
+#[inline]
+pub fn armed() -> bool {
+    ARMED.load(Relaxed)
+}
+
+/// The gamepad report is the fast path's.
+#[inline]
+pub fn has_pad() -> bool {
+    HAS_PAD.load(Relaxed)
+}
+
+/// `(flags, margin in microseconds)` as the vendor command set them.
+pub fn switches() -> (u8, u8) {
+    (FLAGS.load(Relaxed), MARGIN.load(Relaxed))
+}
+
+/// The vendor command: the switches and the margin (0: the default), the page's counts from nothing.
+pub fn set_switches(flags: u8, margin: u8) {
+    FLAGS.store(flags & flag::ALL, Relaxed);
+    MARGIN.store(margin, Relaxed);
+    with(|f| {
+        f.set_flags(flags);
+        (f.steps, f.edges, f.refuted) = (0, 0, 0);
+    });
+    for c in [&VISITS, &VISIT_MAX, &STILL_AVG, &REPORTS, &TAKEN, &LATE] {
+        c.store(0, Relaxed);
+    }
+    ARMS.store(0, Relaxed);
+    METER.lock(|m| {
+        if let Some(m) = m.borrow_mut().as_deref_mut() {
+            m.clear();
+        }
+    });
+}
+
+/// Everything outside the pass that the fast path relies on.
+fn usable() -> bool {
+    switched_on()
+        && FAULT.load(Relaxed) == 0
+        && crate::sampler::running()
+        && crate::sof::follow::locked()
+        && lykboard_board::usb::high_speed()
+        && !crate::SUSPENDED.load(Relaxed)
+        && !crate::DEBUG_ON.load(Relaxed)
+}
+
+/// Cycles from a scan's start to its report in the FIFO, and the margin before the token: where the scan is to be in
+/// the host's microframe while the fast path runs (`sof::follow`). `None`: it does not.
+pub fn aim() -> Option<(u32, u32)> {
+    if !armed() {
+        return None;
+    }
+    let work = match FIFO.load(Relaxed) / 16 {
+        0 => steno_common::sof::ticks(SYSCLK_HZ, WORK_NS),
+        c => c,
+    };
+    let margin = match MARGIN.load(Relaxed) {
+        0 => MARGIN_US,
+        m => m,
+    };
+    Some((work, u32::from(margin) * PER_US))
+}
+
+/// The rapid-trigger engine's pass while the fast path has the four keys. Falls back when something it relies on is
+/// gone: then this very pass is the ordinary one again.
+#[cold]
+#[inline(never)]
+pub fn rapid_trigger(s: &mut Shared, last: &mut Reports, last_pad: &mut GamepadReport) {
+    let engine = &mut s.profiles.engine;
+    let said = (usable() && engine.settled() && !CLOSING.load(Relaxed))
+        .then(|| with(|f| f.follow(engine, &s.front).then(|| (f.lanes(), f.said()))))
+        .flatten();
+    if let Some((lanes, said)) = said {
+        let led = wasd::feed(
+            engine,
+            &lanes,
+            &said,
+            s.front.leads(),
+            &s.distance,
+            hot::rapid_trigger,
+        );
+        s.front.led(led);
+    } else {
+        release(engine, last, last_pad);
+        crate::led_rapid_trigger(s);
+    }
+}
+
+/// The four keys go back to the engine as they are, and the pass learns what the host was sent last.
+fn release(engine: &mut Engine, last: &mut Reports, last_pad: &mut GamepadReport) {
+    READING.store(false, Relaxed);
+    ARMED.store(false, Relaxed);
+    HAS_PAD.store(false, Relaxed);
+    let Some(back) = with(Fast::disarm) else {
+        return;
+    };
+    back.hand_back(engine);
+    last.keyboard = back.keyboard;
+    if let Some(p) = back.pad {
+        *last_pad = p;
+    }
+}
+
+/// The pass found that its report is not the keymap's alone. `cut`: nothing goes out from here on, so the keys go back
+/// now; otherwise before the next pass's engine.
+#[cold]
+#[inline(never)]
+pub fn close(s: &mut Shared, cut: bool, last: &mut Reports, last_pad: &mut GamepadReport) {
+    if cut {
+        release(&mut s.profiles.engine, last, last_pad);
+    } else {
+        CLOSING.store(true, Relaxed);
+    }
+}
+
+/// After a pass that ran in full: the keymap may no longer have the four keys type what they did.
+#[cold]
+#[inline(never)]
+pub fn recheck(s: &Shared) {
+    let holds = with(|f| {
+        f.keymap_holds(
+            &s.kb,
+            s.profiles.keymap_for(false),
+            s.profiles.modes.raw(),
+            s.profiles.keymap_gen(),
+        )
+    });
+    if !holds {
+        CLOSING.store(true, Relaxed);
+    }
+}
+
+/// The scans failed and every key was released (`release_all`): the four keys too.
+pub fn drop_keys() {
+    READING.store(false, Relaxed);
+    ARMED.store(false, Relaxed);
+    HAS_PAD.store(false, Relaxed);
+    with(Fast::disarm);
+}
+
+/// The pass's keyboard report `r` with the four keys' half as it is now, when that is not what was sent last.
+pub fn compose(r: &NkroReport) -> Option<NkroReport> {
+    with(|f| f.compose(r))
+}
+
+/// A fast report of the scan that started `c` cycles ago is in the FIFO.
+pub fn in_fifo(c: u32) {
+    if FIFO.load(Relaxed) == 0 {
+        FIFO.store(c.saturating_mul(16), Relaxed);
+    }
+    crate::diag::average(&FIFO, c);
+}
+
+/// The host took a fast report `waited` cycles after it was in the FIFO.
+pub fn taken(waited: u32) {
+    TAKEN.store(TAKEN.load(Relaxed).wrapping_add(1), Relaxed);
+    if waited > 125 * PER_US / 2 {
+        LATE.store(LATE.load(Relaxed).wrapping_add(1), Relaxed);
+    }
+}
+
+/// The end of a pass while a switch is on: arms the fast path when it can be, and feeds the meter. `open`: the pass's
+/// own part of the gate. `t0`: the scan's start.
+#[cold]
+#[inline(never)]
+pub fn end_of_pass(p: &Pass, open: bool, t0: u32) {
+    let passes = PASSES.load(Relaxed).wrapping_add(1);
+    PASSES.store(passes, Relaxed);
+    let try_now = passes.is_multiple_of(TRY_EVERY);
+    if open && try_now && !armed() && usable() {
+        scan_shared(|s| {
+            let Some(plan) = plan(s) else {
+                return;
+            };
+            let flags = FLAGS.load(Relaxed);
+            with(|f| f.arm(&plan, flags, p.last.keyboard, p.last_pad));
+            CLOSING.store(false, Relaxed);
+            HAS_PAD.store(plan.has_pad(), Relaxed);
+            ARMED.store(true, Relaxed);
+            ARMS.store(ARMS.load(Relaxed).wrapping_add(1), Relaxed);
+            READING.store(true, Relaxed);
+        });
+    }
+    if metering() {
+        METER.lock(|m| {
+            if let Some(m) = m.borrow_mut().as_deref_mut() {
+                scan_shared(|s| measure(m, s, p, try_now, t0));
+            }
+        });
+    }
+}
+
+fn plan(s: &Shared) -> Option<wasd::Plan> {
+    wasd::plan(
+        &s.profiles.engine,
+        &s.front,
+        &s.kb,
+        s.profiles.keymap_for(false),
+        s.profiles.modes.raw(),
+        s.profiles.keymap_gen(),
+    )
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The meter
+
+/// In SRAM: only the scan task and the vendor task touch it, and it is off but for a measurement.
+#[unsafe(link_section = ".sram")]
+static mut METER_MEM: MaybeUninit<Meter> = MaybeUninit::uninit();
+static METER: Mutex<ThreadModeRawMutex, RefCell<Option<&'static mut Meter>>> =
+    Mutex::new(RefCell::new(None));
+/// The usages of the four keys the meter times.
+static USAGES: [AtomicU8; wasd::KEYS] = [const { AtomicU8::new(0) }; wasd::KEYS];
+/// The reports written to the endpoint while it is on: the four keys' bits and the host's count before it.
+static WRITTEN: Channel<CriticalSectionRawMutex, (u8, u32), 8> = Channel::new();
+/// The one that is still in the endpoint, + 1 << 8 (0: none), and its count.
+static WAITING: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+
+/// Once, before the scan task starts.
+#[allow(unsafe_code)]
+pub fn init() {
+    // SAFETY: called once, before the scan starts: nothing else touches either yet (`READING` is false), and
+    // `METER_MEM` has no other name.
+    let m = unsafe {
+        (*addr_of_mut!(FAST)).write(Fast::new());
+        (*addr_of_mut!(METER_MEM)).write(Meter::new(PER_US))
+    };
+    METER.lock(|c| *c.borrow_mut() = Some(m));
+}
+
+/// `hid_task` wrote `r` to the endpoint; the host had taken `before` reports.
+pub fn written(r: &NkroReport, before: u32) {
+    let mut bits = 0;
+    for (n, u) in USAGES.iter().enumerate() {
+        let u = u.load(Relaxed);
+        if u != 0 && r.contains(u) {
+            bits |= 1 << n;
+        }
+    }
+    let _ = WRITTEN.try_send((bits, before));
+}
+
+fn measure(m: &mut Meter, s: &Shared, p: &Pass, try_now: bool, t0: u32) {
+    let (stamp, keymap_gen) = (s.profiles.engine.steps_stamp(), s.profiles.keymap_gen());
+    if !m.fits(stamp, keymap_gen) {
+        if try_now && let Some(plan) = plan(s) {
+            m.set(plan);
+            for (to, from) in USAGES.iter().zip(m.usages()) {
+                to.store(from, Relaxed);
+            }
+        }
+        return;
+    }
+    // when each select state's inputs were sampled, from the scan's start (the chain's own arithmetic)
+    const EVERY_NS: u32 = (CHAIN_NS - LAST_NS) / SCAN_STEPS as u32;
+    m.scan(&p.keys, &s.front, |state| {
+        let ns = STEP_NS + MUX_SETTLE_NS + u32::from(state) * EVERY_NS;
+        t0.wrapping_add(steno_common::sof::ticks(SYSCLK_HZ, ns))
+    });
+    // the reports the host has taken since
+    let (count, at) = lykboard_board::usb::keyboard_sent();
+    loop {
+        let (bits, before) = match WAITING[0].load(Relaxed) {
+            0 => {
+                let Ok(w) = WRITTEN.try_receive() else {
+                    break;
+                };
+                w
+            }
+            w => (w as u8, WAITING[1].load(Relaxed)),
+        };
+        match count.wrapping_sub(before) {
+            0 => {
+                WAITING[0].store(u32::from(bits) | 1 << 8, Relaxed);
+                WAITING[1].store(before, Relaxed);
+                break;
+            }
+            1 => m.taken(bits, at),
+            _ => m.missed(bits),
+        }
+        WAITING[0].store(0, Relaxed);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The pages
+
+pub fn diag() -> DiagWasd {
+    let sat = |v: u32| v.min(u32::from(u16::MAX)) as u16;
+    let (steps, edges, refuted) = with(|f| (f.steps, f.edges, f.refuted));
+    let mut state = 0;
+    for (on, bit) in [
+        (armed(), wasd_state::ARMED),
+        (has_pad(), wasd_state::PAD),
+        (crate::sampler::running(), wasd_state::TIMER),
+        (crate::sof::follow::locked(), wasd_state::LOCKED),
+        (lykboard_board::usb::high_speed(), wasd_state::HIGH_SPEED),
+    ] {
+        if on {
+            state |= bit;
+        }
+    }
+    let (work, margin) = aim().unwrap_or((0, 0));
+    DiagWasd {
+        flags: FLAGS.load(Relaxed),
+        state,
+        fault: FAULT.load(Relaxed),
+        margin_us: (margin / PER_US) as u8,
+        arms: ARMS.load(Relaxed),
+        visits: VISITS.load(Relaxed),
+        steps,
+        edges,
+        refuted: sat(refuted),
+        reports: REPORTS.load(Relaxed),
+        taken: TAKEN.load(Relaxed),
+        late: LATE.load(Relaxed),
+        visit_max_q4: sat(VISIT_MAX.load(Relaxed).saturating_mul(16) / PER_US),
+        visit_mean_q4: sat(STILL_AVG.load(Relaxed) / PER_US),
+        work_us: sat(work / PER_US),
+    }
+}
+
+pub fn meter() -> DiagMeter {
+    METER.lock(|m| {
+        m.borrow()
+            .as_deref()
+            .map_or_else(DiagMeter::default, |m| DiagMeter {
+                press: m.press,
+                release: m.release,
+                alone: m.alone,
+            })
+    })
+}

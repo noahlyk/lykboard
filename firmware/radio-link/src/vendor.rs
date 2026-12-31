@@ -54,6 +54,12 @@ pub mod cmd {
     /// Retired: hub mode (a second, 100 mA USB configuration, firmware 48f0c80 to 0450ee4). The one configuration asks
     /// 100 mA now; a firmware since answers it `BAD_ARGUMENT`. Never reuse the code.
     pub const RETIRED_HUB_MODE: u8 = 0xED;
+    /// Keyboard only. The switches of the WASD fast path and its latency meter (RAM only, off at power-up).
+    ///
+    /// Byte 1 is 0 to read them, 1 to set them to byte 2 (`steno_common::wasd::flag`) with byte 3 the margin before
+    /// the host's token in microseconds (0: the firmware's own); setting starts the counts of `Diag` pages 11 and 12
+    /// over. Every answer of a firmware that knows it has the switches in byte 19 and the margin in byte 20.
+    pub const WASD: u8 = 0xEE;
     pub const LAST: u8 = 0xEF;
 }
 
@@ -134,6 +140,8 @@ pub enum Request {
     Swd(crate::swd_service::Request),
     /// The switch rule: `None` reads it, `Some(true)`: the switch out turns the keyboard off on USB too.
     SwitchOffUsb(Option<bool>),
+    /// The WASD fast path's switches and margin (microseconds): `None` reads them.
+    Wasd(Option<(u8, u8)>),
 }
 
 impl Request {
@@ -166,6 +174,10 @@ impl Request {
                 b[..2]
                     .copy_from_slice(&[cmd::SWITCH_OFF_USB, set.map_or(0, |on| 1 + u8::from(on))]);
             }
+            Self::Wasd(None) => b[0] = cmd::WASD,
+            Self::Wasd(Some((flags, margin))) => {
+                b[..4].copy_from_slice(&[cmd::WASD, 1, flags, margin]);
+            }
         }
         b
     }
@@ -192,7 +204,11 @@ impl Request {
             Self::PairSlot(k) => ToRadio::PairSlot(k),
             Self::ForgetSlot(k) => ToRadio::ForgetSlot(k),
             // answered by the keyboard itself, never sent on
-            Self::Bench(_) | Self::EnterDfu | Self::Swd(_) | Self::SwitchOffUsb(_) => {
+            Self::Bench(_)
+            | Self::EnterDfu
+            | Self::Swd(_)
+            | Self::SwitchOffUsb(_)
+            | Self::Wasd(_) => {
                 return Err(result::BAD_ARGUMENT);
             }
             Self::Hosts => ToRadio::GetStatus,
@@ -232,6 +248,11 @@ impl Request {
                 0 => None,
                 1 => Some(false),
                 2 => Some(true),
+                _ => return None,
+            }),
+            cmd::WASD => Self::Wasd(match b[1] {
+                0 => None,
+                1 => Some((b[2], b[3])),
                 _ => return None,
             }),
             _ => return None,

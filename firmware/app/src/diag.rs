@@ -522,6 +522,8 @@ static FIRST_OWN: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static FIRST_HIST: [AtomicU16; FIRST_HIST_US.len() + 1] =
     [const { AtomicU16::new(0) }; FIRST_HIST_US.len() + 1];
 static LAT_FIRST: AtomicBool = AtomicBool::new(false);
+/// ... or one of the WASD fast path's (`crate::wasd`).
+static LAT_FAST: AtomicBool = AtomicBool::new(false);
 /// From a scan's start to its report that went first in the FIFO: the recent mean (as `PHASE_AVG`), and whether
 /// one was timed.
 static FIRST_FIFO: AtomicU32 = AtomicU32::new(0);
@@ -537,6 +539,7 @@ pub fn report_given(t0: u32, t_adc: u32, marks: &[u32; 5]) {
     let keyed = marks[2] != marks[0];
     LAT_KEYED.store(keyed, Relaxed);
     LAT_FIRST.store(false, Relaxed);
+    LAT_FAST.store(false, Relaxed);
     if !keyed {
         return;
     }
@@ -569,6 +572,7 @@ pub fn report_first(t0: u32, t_adc: u32, t_gate: u32) {
     let now = cortex_m::peripheral::DWT::cycle_count();
     LAT_KEYED.store(true, Relaxed);
     LAT_FIRST.store(true, Relaxed);
+    LAT_FAST.store(false, Relaxed);
     LAT_T0.store(t0, Relaxed);
     LAT_REPORTS.store(LAT_REPORTS.load(Relaxed).wrapping_add(1), Relaxed);
     FIRST_N.store(FIRST_N.load(Relaxed).wrapping_add(1), Relaxed);
@@ -599,6 +603,26 @@ pub fn first_wrong() {
 /// timed.
 pub fn report_untimed() {
     LAT_KEYED.store(false, Relaxed);
+    LAT_FAST.store(false, Relaxed);
+}
+
+/// A keyboard report of the WASD fast path is handed over, from the interrupt that ends the scan that started at `t0`:
+/// timed from there on the latency page like any other. (Plain stores: the interrupt cannot be cut short by the pass.
+/// A pass that was in the middle of its own hand-over loses its report's time, not the report.)
+#[cfg_attr(
+    not(all(feature = "sof_follow", feature = "wireless")),
+    allow(dead_code)
+)]
+pub fn report_from_visit(t0: u32) {
+    LAT_T0.store(t0, Relaxed);
+    LAT_KEYED.store(true, Relaxed);
+    LAT_FIRST.store(false, Relaxed);
+    LAT_FAST.store(true, Relaxed);
+}
+
+/// The report last handed over is the WASD fast path's.
+pub fn report_fast() -> bool {
+    LAT_FAST.load(Relaxed)
 }
 
 /// The scan start of the report last handed over, when it is timed (the USB task reads it as it takes the report).

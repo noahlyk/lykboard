@@ -199,6 +199,11 @@ pub mod follow {
         FIFO_N.store(FIFO_N.load(Relaxed).wrapping_add(1), Relaxed);
     }
 
+    /// The scan is in lock with the host's frames.
+    pub fn locked() -> bool {
+        LOCKED.load(Relaxed)
+    }
+
     /// For `diag`: on, locked; microseconds after the start of frame of the scan's start, of a first report in the
     /// FIFO and of the host's taking one (0: not known; a place in the first microsecond reads 1); SOFs a second.
     pub fn status() -> (bool, bool, [u8; 3], u16) {
@@ -244,9 +249,11 @@ pub mod follow {
 
         /// After the pass of the timer scan that started at `start` (the cycle counter). `on`: the bench flag.
         /// `work`: the mean cycles from a scan's start to a first report in the FIFO, when one was timed.
+        /// `visit`: while the WASD fast path runs, its own work and margin (`crate::wasd::aim`): the scan is placed
+        /// for its reports, and the other keys' then have a whole microframe less that work to make the next token.
         #[cold]
         #[inline(never)]
-        pub fn step(&mut self, on: bool, start: u32, work: Option<u32>) {
+        pub fn step(&mut self, on: bool, start: u32, work: Option<u32>, visit: Option<(u32, u32)>) {
             if !on {
                 if ON.swap(false, Relaxed) {
                     usb::disarm_sof();
@@ -315,9 +322,13 @@ pub mod follow {
             let Some(token) = self.token else {
                 return;
             };
-            let lead = work.unwrap_or(ticks(SYSCLK_HZ, WORK_NS))
-                + ticks(SYSCLK_HZ, MARGIN_NS)
-                + ticks(SYSCLK_HZ, XFER_NS);
+            let (work, margin) = visit.unwrap_or_else(|| {
+                (
+                    work.unwrap_or(ticks(SYSCLK_HZ, WORK_NS)),
+                    ticks(SYSCLK_HZ, MARGIN_NS),
+                )
+            });
+            let lead = work + margin + ticks(SYSCLK_HZ, XFER_NS);
             let offset = (i64::from(token) - i64::from(lead)).rem_euclid(i64::from(nominal));
             self.lock.set_offset(offset as u32);
             let started = stamp_to_time(now, now_raw, start);

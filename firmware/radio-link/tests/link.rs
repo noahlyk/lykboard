@@ -233,6 +233,9 @@ fn vendor_commands_round_trip() {
         Request::SwitchOffUsb(None),
         Request::SwitchOffUsb(Some(false)),
         Request::SwitchOffUsb(Some(true)),
+        Request::Wasd(None),
+        Request::Wasd(Some((0, 0))),
+        Request::Wasd(Some((0x1F, 12))),
     ] {
         assert_eq!(Request::decode(&r.encode()), Some(r));
         assert!((cmd::FIRST..=cmd::LAST).contains(&r.encode()[0]));

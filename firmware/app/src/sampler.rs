@@ -15,6 +15,9 @@
 //! the `Scanner` alone (`start` and `stop` take it), and the radio board's injected conversion on ADC1 may only
 //! start in the quiet part of a period (`quiet`).
 //!
+//! While the WASD fast path is armed (`crate::wasd`) a scan's last interrupt goes on to read four keys again: about
+//! 8 us more, on the injected channels, beside the scan's sequences and their DMA.
+//!
 //! **Fallback.** The scan task's loop is still there and is what runs when the timer does not: before the first scan,
 //! on the cell's slower tiers, with the bench flag (`lykboard-calib diag sampler loop`), after a step of a timer scan
 //! never finished or no sample came for 2 ms (then until the next power-up), and for the whole power-up after a
@@ -171,6 +174,8 @@ fn on_compare() {
             LAST_END.store(cortex_m::peripheral::DWT::cycle_count(), Relaxed);
             WORD_AT.store(t, Relaxed);
             WAKE.signal(());
+            // the scan is whole and the ADCs are free: the movement keys once more (`crate::wasd`)
+            crate::wasd::visit();
         }
         Next::Fault(adc) => stopped_on(adc),
     }
@@ -433,6 +438,11 @@ pub fn scan_cycles() -> (u32, u32) {
 /// The cycle counter at the entry of the interrupt that last woke the scan task.
 pub fn word_at() -> u32 {
     WORD_AT.load(Relaxed)
+}
+
+/// The cycle counter at the first interrupt of the scan last started.
+pub fn last_started() -> u32 {
+    LAST_START.load(Relaxed)
 }
 
 /// The cycle counter at scan `seq`'s first interrupt.

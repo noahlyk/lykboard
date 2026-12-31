@@ -64,6 +64,13 @@ const SPACE_KEY: usize = match steno_common::keytable::key_index(steno_common::r
     None => panic!("no Space key in pcb/layout.json"),
 };
 mod store;
+/// The WASD fast path: with the scan's lock on the host's frames, and its switches, which are the wireless board's
+/// vendor commands. Without either there is only this.
+#[cfg(all(feature = "sof_follow", feature = "wireless"))]
+mod wasd;
+#[cfg(not(all(feature = "sof_follow", feature = "wireless")))]
+#[path = "wasd_off.rs"]
+mod wasd;
 #[cfg(feature = "wireless")]
 mod wireless;
 
@@ -225,7 +232,8 @@ static REPORTS_WRITTEN: Channel<CriticalSectionRawMutex, (u32, u32, u32), 4> = C
 /// Latest consumer usage; its own task so a host that never polls that interface cannot block key reports.
 static CONSUMER: Signal<ThreadModeRawMutex, ConsumerReport> = Signal::new();
 /// Latest left stick (analog WASD). Only the newest matters: a stick is a state, not a stream of events.
-static GAMEPAD: Signal<ThreadModeRawMutex, GamepadReport> = Signal::new();
+/// Taken on the keyboard report's executor (`hid_exec`): the WASD fast path gives it from the scan timer's interrupt.
+static GAMEPAD: Signal<CriticalSectionRawMutex, GamepadReport> = Signal::new();
 /// Latest depth frame; a reader that is slower than the scan skips frames (the frame number shows it).
 static STREAM: Signal<ThreadModeRawMutex, [u8; STREAM_REPORT_LEN]> = Signal::new();
 /// Mouse motion not sent yet. Motion is relative, so unlike the other reports it must add up while the host is slow
@@ -453,6 +461,7 @@ async fn main(spawner: Spawner) {
     // The scan's hot code into the ITCM, before anything can call it (`itcm.rs`)
     itcm::load();
     steno::init();
+    wasd::init();
     diag::boot();
     // From here on a hang resets the board. The scan task feeds it; so does every flash erase.
     watchdog::start(p.IWDG);
@@ -866,9 +875,10 @@ fn start_usb(
     spawn_named(spawner, task::USB, usb_task(usb).unwrap());
     // not named: its polls are an interrupt's, inside whatever task it preempts (`lykboard_board::tasktime`); the
     // report's latency is timed by itself (`diag`, pages 8 and 9)
-    hid_exec::start().spawn(hid_task(kb).unwrap());
+    let reports = hid_exec::start();
+    reports.spawn(hid_task(kb).unwrap());
+    reports.spawn(gamepad_task(pad).unwrap());
     spawn_named(spawner, task::CONSUMER, consumer_task(consumer).unwrap());
-    spawn_named(spawner, task::GAMEPAD, gamepad_task(pad).unwrap());
     spawn_named(spawner, task::STREAM, stream_task(depth_stream).unwrap());
     spawn_named(spawner, task::MOUSE, mouse_task(mouse).unwrap());
     spawn_named(spawner, task::PLOVER, plover_task(plover_hid).unwrap());
@@ -992,14 +1002,18 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
         KEYBOARD.set_current(&r.keyboard);
         // The report before this one: when the host took it (`lykboard_board::usb::keyboard_sent`). Not timed when it
         // is still in the endpoint (this report came within the same microframe).
-        if let Some((Some(t0), sent)) = timed.take() {
+        if let Some((Some(t0), sent, fast)) = timed.take() {
             let (n, at) = lykboard_board::usb::keyboard_sent();
             if n.wrapping_sub(sent) == 1 {
                 diag::report_at(latency::HOST, t0, at);
+                if let Some(since) = fast {
+                    wasd::taken(at.wrapping_sub(since));
+                }
             }
         }
         // (only a report of a pass that ran in full is timed: the typer's have no scan that saw their key)
         let t0 = diag::report_t0();
+        let fast = diag::report_fast();
         if r.bootloader {
             // Let the host see every key released before the device disappears, but never wait for a host that
             // is not polling (suspended, or a BIOS that stopped reading): the reboot must happen.
@@ -1017,10 +1031,17 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
         let wrote = kb.write(&out[..n]).await;
         // Every report taken is counted on its way out: one that is in no counter never left the board
         if wrote.is_ok() {
+            let now = cortex_m::peripheral::DWT::cycle_count();
             if let Some(t0) = t0 {
-                diag::report_at(latency::FIFO, t0, cortex_m::peripheral::DWT::cycle_count());
+                diag::report_at(latency::FIFO, t0, now);
+                if fast {
+                    wasd::in_fifo(now.wrapping_sub(t0));
+                }
             }
-            timed = Some((t0, sent_before));
+            timed = Some((t0, sent_before, fast.then_some(now)));
+            if wasd::metering() {
+                wasd::written(&r.keyboard, sent_before);
+            }
             diag::REPORTS_SENT.fetch_add(1, Ordering::Relaxed);
         } else {
             diag::REPORT_WRITE_ERRORS.fetch_add(1, Ordering::Relaxed);
@@ -1037,7 +1058,8 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
     }
 }
 
-/// The keyboard report's own executor: `hid_task` alone, polled in an interrupt of the lowest priority.
+/// The keyboard report's own executor: `hid_task` (and the gamepad's, which has the same work to do and the same
+/// reason to be here), polled in an interrupt of the lowest priority.
 ///
 /// Every other task shares the thread-mode executor, where a woken task waits for whichever task holds the CPU and
 /// for every task woken after it (the run queue is a stack). Read on the board (`bc6df27`): a report was in the
@@ -1201,6 +1223,19 @@ async fn stream_task(mut out: HidWriter<'static, UsbDriver, STREAM_REPORT_LEN>) 
         let f = STREAM.wait().await;
         let _ = out.write(&f).await;
     }
+}
+
+/// A keyboard report of the WASD fast path (`wasd`), from the scan timer's interrupt.
+#[cfg_attr(
+    not(all(feature = "sof_follow", feature = "wireless")),
+    allow(dead_code)
+)]
+fn fast_report(keyboard: NkroReport) {
+    diag::report_from_visit(sampler::last_started());
+    REPORTS.signal(Reports {
+        keyboard,
+        ..Reports::default()
+    });
 }
 
 /// What the scan task keeps from one pass to the next.
@@ -1578,9 +1613,10 @@ async fn scan_task(
         #[cfg(feature = "sof_follow")]
         // (and so does a pass of anything but the timer's scan: the loop, a gated scan, a fault)
         follow.step(
-            sof_follow() && in_steps && timed,
+            (sof_follow() || wasd::switched_on()) && in_steps && timed,
             t0,
             diag::first_fifo_cycles(),
+            wasd::aim(),
         );
         #[cfg(not(feature = "sof_lock"))]
         let _ = reported;
@@ -1674,18 +1710,67 @@ fn edge_first(
         if r.keyboard != last.keyboard {
             #[cfg(feature = "wireless")]
             wireless::report(radio_link::report::Report::Keyboard(r.keyboard));
-            if REPORTS.signaled() {
-                diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
-            }
-            diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
-            diag::report_first(given.t0, given.t_adc, given.t_gate);
-            // the report's own executor takes it from here, in its interrupt, while this pass goes on
-            REPORTS.signal(r);
             // the pass's end finds its report sent
             last.keyboard = r.keyboard;
+            if let Some(keyboard) = whole_report(&r) {
+                r.keyboard = keyboard;
+                if REPORTS.signaled() {
+                    diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
+                }
+                diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
+                diag::report_first(given.t0, given.t_adc, given.t_gate);
+                // the report's own executor takes it from here, in its interrupt, while this pass goes on
+                REPORTS.signal(r);
+            }
         }
     }
     pre
+}
+
+/// The keyboard report to send for the pass's `r`: with the four movement keys as the WASD fast path has them while it
+/// does (`None`: that is the one sent last), `r`'s own otherwise.
+#[cfg_attr(
+    not(all(feature = "sof_follow", feature = "wireless")),
+    allow(clippy::missing_const_for_fn)
+)]
+fn whole_report(r: &Reports) -> Option<NkroReport> {
+    if wasd::armed() && !r.bootloader {
+        wasd::compose(&r.keyboard)
+    } else {
+        Some(r.keyboard)
+    }
+}
+
+/// A pass's keyboard report, changed, handed over at its end. Returns the cycles from the pass's start (`t0`).
+#[inline(never)]
+fn hand_over(
+    r: &Reports,
+    went_first: bool,
+    dbg_scan: Option<(u32, u32)>,
+    t0: u32,
+    t_adc: u32,
+    edge: &[u32; 5],
+) -> Option<u32> {
+    // the report that went first is not the one this pass ends with, after dry mode, the typer and the knobs
+    if went_first {
+        diag::first_wrong();
+    }
+    let keyboard = whole_report(r)?;
+    if let Some((seq, end)) = dbg_scan {
+        if REPORTS.signaled() {
+            scan_shared(|s| s.debug.on_report_overwritten());
+        }
+        REPORT_SEQ.store(seq, Ordering::Relaxed);
+        REPORT_END.store(end, Ordering::Relaxed);
+    }
+    if REPORTS.signaled() {
+        diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
+    }
+    let reported = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0);
+    diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
+    diag::report_given(t0, t_adc, edge);
+    REPORTS.signal(Reports { keyboard, ..*r });
+    Some(reported)
 }
 
 /// The stages after the rapid-trigger engine on a pass that does not rest (`steno_common::rest`): the Fn + Space
@@ -1951,6 +2036,9 @@ fn full_stages(
     let quiet = quiet && rig.radio_calm(&s.distance);
     let calm = quiet && !edges && !s.profiles.engine.moved();
     *prev_out = *s.profiles.engine.outputs();
+    if wasd::armed() {
+        wasd::recheck(s);
+    }
     rest.ran(
         calm,
         quiet,
@@ -2100,6 +2188,7 @@ fn scan_pass(
     let mut knob = knob::KnobOut::default();
     let mut gaming = false;
     let mut went_first = false;
+    let mut open = false;
     // Dry mode: everything runs, only the output to the host is cut (`steno_common::dry`).
     let dry = scan_shared(|s| {
         if DRY_CLEAR.swap(false, Ordering::Relaxed) {
@@ -2139,7 +2228,9 @@ fn scan_pass(
         let slot = s.profiles.target_slot();
         let boot = BOOT_PROTOCOL.load(Ordering::Relaxed);
         gaming = !boot && s.profiles.engine.active_slot() == steno::GAMING_SLOT;
-        if s.front.leads().is_empty() && !s.profiles.engine.on_trial() {
+        if wasd::armed() {
+            wasd::rapid_trigger(s, &mut p.last, &mut p.last_pad);
+        } else if s.front.leads().is_empty() && !s.profiles.engine.on_trial() {
             hot::rapid_trigger(&mut s.profiles.engine, &s.distance);
         } else {
             led_rapid_trigger(s);
@@ -2179,6 +2270,11 @@ fn scan_pass(
         let moved = moved || !rig.radio_calm(&s.distance);
         // (asked before `rests`, which forgets the pass before when it says no)
         let quiet = p.rest.quiet_at(&probe);
+        // the WASD fast path lets go when this pass's report is not the keymap's alone
+        open = before.first && !(calibrating || boot || dry);
+        if !open && wasd::armed() {
+            wasd::close(s, calibrating || dry, &mut p.last, &mut p.last_pad);
+        }
         let resting = p.rest.rests(&probe, moved);
         let t_gate = dwt();
         diag::record_part(pass_phase::FRONT, t_front.wrapping_sub(t_in));
@@ -2341,7 +2437,9 @@ fn scan_pass(
         queue_mouse(m);
     }
     if pad != p.last_pad {
-        GAMEPAD.signal(pad);
+        if !wasd::has_pad() {
+            GAMEPAD.signal(pad);
+        }
         p.last_pad = pad;
     }
     if r.consumer != p.last.consumer {
@@ -2354,24 +2452,7 @@ fn scan_pass(
         wireless::report(radio_link::report::Report::Keyboard(r.keyboard));
     }
     if r.keyboard != p.last.keyboard || r.bootloader != p.last.bootloader {
-        if let Some((seq, end)) = dbg_scan {
-            if REPORTS.signaled() {
-                scan_shared(|s| s.debug.on_report_overwritten());
-            }
-            REPORT_SEQ.store(seq, Ordering::Relaxed);
-            REPORT_END.store(end, Ordering::Relaxed);
-        }
-        if REPORTS.signaled() {
-            diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
-        }
-        // the report that went first is not the one this pass ends with, after dry mode, the typer and the knobs
-        if went_first {
-            diag::first_wrong();
-        }
-        reported = Some(cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0));
-        diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
-        diag::report_given(t0, t_adc, &edge);
-        REPORTS.signal(r);
+        reported = hand_over(&r, went_first, dbg_scan, t0, t_adc, &edge);
     }
     if (wake || r != p.last)
         && SUSPENDED.load(Ordering::Relaxed)
@@ -2380,6 +2461,9 @@ fn scan_pass(
         WAKE.signal(());
     }
     p.last = r;
+    if wasd::any() {
+        wasd::end_of_pass(p, open, t0);
+    }
     let t_end = cortex_m::peripheral::DWT::cycle_count();
     if in_steps {
         diag::STEPPED.fetch_add(1, Ordering::Relaxed);
@@ -2400,6 +2484,7 @@ fn scan_pass(
 
 /// carries on (status, DFU, calibration commands).
 fn release_all() {
+    wasd::drop_keys();
     with_shared(|s| {
         s.kb = Keyboard::new();
         s.kb.switch_to(s.profiles.active_keymap());
@@ -2655,6 +2740,8 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 7 => Response::DiagRest(diag::rest()),
                 8 => Response::DiagSampler(diag::sampler()),
                 9 => Response::DiagEdge(diag::edge()),
+                11 => Response::DiagWasd(wasd::diag()),
+                12 => Response::DiagMeter(wasd::meter()),
                 10 => Response::DiagFirst(diag::first(peek_shared(|s| {
                     (s.front.lead(), s.front.lead_visits())
                 }))),

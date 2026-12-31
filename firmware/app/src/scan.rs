@@ -227,6 +227,74 @@ impl steno_common::sampler::Hw for ChainHw {
     }
 }
 
+/// The registers a visit of the WASD fast path uses (`steno_common::wasd`): the mux selects, and each ADC's injected
+/// sequence, which has its own channel list, start bit, end flag and data registers, so the scan's sequences and their
+/// DMA streams are left as they are. The settle time and the sampling time are the scan's. (The radio board's
+/// conversion of the cell uses ADC1's injected sequence too: it writes the list before every start, as this does, and
+/// runs only when no scan, and so no visit, can begin: `crate::sampler::quiet`.)
+#[cfg(all(feature = "sof_follow", feature = "wireless", not(feature = "poc")))]
+pub struct VisitHw;
+
+/// Polls of an injected sequence's end before it is given up on: about ten times the longest.
+#[cfg(all(feature = "sof_follow", feature = "wireless", not(feature = "poc")))]
+const VISIT_SPINS: u32 = 2_000;
+
+#[cfg(all(feature = "sof_follow", feature = "wireless", not(feature = "poc")))]
+#[allow(clippy::inline_always)] // compiled into the chain's handler, which is linked into the ITCM
+impl steno_common::wasd::Hw for VisitHw {
+    #[inline(always)]
+    fn convert(&mut self, stop: &steno_common::wasd::Stop) {
+        gpio(SELECT_PINS[0].port)
+            .bsrr()
+            .write_value(pac::gpio::regs::Bsrr(
+                CHAIN_SELECT[usize::from(stop.step) % SCAN_STEPS],
+            ));
+        let t = cortex_m::peripheral::DWT::cycle_count();
+        for (n, &jsqr) in stop.jsqr.iter().enumerate() {
+            if stop.adcs & (1 << n) != 0 {
+                adc(n).jsqr().write_value(pac::adc::regs::Jsqr(jsqr));
+                // JEOC and JSTRT are cleared by a 0, the flags written 1 stay
+                adc(n).sr().write_value(pac::adc::regs::Sr(0x33));
+            }
+        }
+        for _ in 0..SETTLE_CYCLES {
+            if cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t) >= SETTLE_CYCLES {
+                break;
+            }
+        }
+        for n in 0..3 {
+            if stop.adcs & (1 << n) != 0 {
+                adc(n).cr2().modify(|w| w.set_jswstart(true));
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn wait(&mut self, stop: &steno_common::wasd::Stop) -> Result<(), usize> {
+        for n in 0..3 {
+            if stop.adcs & (1 << n) == 0 {
+                continue;
+            }
+            let mut spins = 0;
+            while !adc(n).sr().read().jeoc() {
+                spins += 1;
+                if spins > VISIT_SPINS {
+                    return Err(n);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn reading(&self, read: steno_common::wasd::Read) -> u16 {
+        adc(usize::from(read.adc) % 3)
+            .jdr(usize::from(read.rank) % 4)
+            .read()
+            .0 as u16
+    }
+}
+
 impl Scanner {
     /// Takes the peripherals it drives so nothing else can claim them.
     pub fn new(
