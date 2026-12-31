@@ -1081,3 +1081,40 @@ fn a_finger_resting_on_a_tuned_key_types_nothing() {
     }
 }
 
+/// Another key whose depth bind types one of the four letters: the report's bit would not be the fast path's alone.
+#[test]
+fn a_bind_elsewhere_that_types_w_keeps_it_off() {
+    use steno_common::extras::{DepthBind, bind_flag};
+    let mut b = [Board::new(flag::FAST, 12)];
+    b[0].svc
+        .engine
+        .set_bind(
+            0,
+            0,
+            DepthBind {
+                key: key_index("R5C2").unwrap() as u8,
+                depth: 900,
+                usage: key::W,
+                flags: bind_flag::ENABLED | bind_flag::HOLD,
+            },
+        )
+        .unwrap();
+    let mut f = [Finger::default(); NUM_KEYS];
+    let mut rng = Rng(1);
+    for _ in 0..20 {
+        run_period(&mut b, &mut f, 0.0, &mut rng);
+    }
+    assert!(!b[0].fast.armed());
+}
+
+
+/// ... or whose knob does: the arrow knobs step in arrow usages.
+#[test]
+fn an_arrow_knob_types_its_arrow() {
+    use steno_common::knob;
+    let code = |name| knob::by_name(name).unwrap();
+    assert_eq!(knob::usage(code("up")), Some(key::UP));
+    assert_eq!(knob::usage(code("left")), Some(key::LEFT));
+    let keyed = (0..=u8::MAX).filter_map(knob::usage).count();
+    assert_eq!(keyed, 4, "the four arrows and no other end");
+}

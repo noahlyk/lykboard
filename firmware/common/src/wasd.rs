@@ -536,11 +536,13 @@ pub fn plan(
         }
     }
     let (keymap_pairs, n_keymap_pairs) = keymap_pairs(&keys)?;
+    // a depth bind on one of the four, or one elsewhere that types what one of them does
+    let types = |u: u8| keys.iter().any(|k| !k.pad && k.usage == u);
     if run
         .extras
         .binds
         .iter()
-        .any(|b| b.enabled() && keys_at.contains(&b.key))
+        .any(|b| b.enabled() && (keys_at.contains(&b.key) || types(b.usage)))
     {
         return None;
     }
@@ -657,6 +659,7 @@ fn may_type(a: Action, ours: &impl Fn(u8) -> bool) -> bool {
         Action::ModTap(t, h) => ours(t) || ours(h),
         Action::TapDance(t, d) => sub(t) || sub(d),
         Action::Socd(u, v) => ours(u) || ours(v),
+        Action::Knob(code) => crate::knob::usage(code).is_some_and(ours),
         _ => false,
     }
 }

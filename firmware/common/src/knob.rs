@@ -444,6 +444,14 @@ pub fn by_name(name: &str) -> Option<u8> {
     (0..2 * NUM_KNOBS as u8).find(|&c| self::name(c) == Some(name))
 }
 
+/// The keyboard usage a step of an end types, for an arrow knob.
+pub fn usage(code: u8) -> Option<u8> {
+    match find(code).map(|(k, end)| KNOBS[k].out[end]) {
+        Some(Output::Key(u)) => Some(u),
+        _ => None,
+    }
+}
+
 /// The name of an end.
 pub fn name(code: u8) -> Option<&'static str> {
     find(code).map(|(k, end)| KNOBS[k].names[end])
