@@ -29,7 +29,10 @@ pub const fn switched_on() -> bool {
 pub const fn aim() -> Option<(u32, u32)> {
     None
 }
-pub const fn rapid_trigger(_: &mut Shared, _: &mut Reports, _: &mut GamepadReport) {}
+pub const fn holds_typer() -> bool {
+    false
+}
+pub const fn rapid_trigger(_: &mut Shared, _: bool, _: &mut Reports, _: &mut GamepadReport) {}
 pub const fn close(_: &mut Shared, _: &mut Reports, _: &mut GamepadReport) {}
 pub const fn recheck(_: &Shared) {}
 pub const fn drop_keys() {}

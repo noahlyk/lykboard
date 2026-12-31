@@ -1015,7 +1015,7 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
         // (only a report of a pass that ran in full is timed: the typer's have no scan that saw their key)
         let t0 = diag::report_t0();
         let fast = diag::report_fast();
-        if r.bootloader {
+        if r.bootloader || BOOT_ASKED.load(Ordering::Relaxed) {
             // Let the host see every key released before the device disappears, but never wait for a host that
             // is not polling (suspended, or a BIOS that stopped reading): the reboot must happen.
             let n = KEYBOARD.encode(&NkroReport::default(), &mut out);
@@ -1031,6 +1031,9 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
         let n = KEYBOARD.encode(&r.keyboard, &mut out);
         let wrote = kb.write(&out[..n]).await;
         WRITE.store(if wrote.is_ok() { 0 } else { FAILED }, Ordering::Relaxed);
+        if wrote.is_err() {
+            BOOT_ASKED.store(false, Ordering::Relaxed);
+        }
         // Every report taken is counted on its way out: one that is in no counter never left the board
         if wrote.is_ok() {
             let now = cortex_m::peripheral::DWT::cycle_count();
@@ -1730,6 +1733,9 @@ fn signal_report(r: Reports) {
         diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
     }
     diag::REPORTS_GIVEN.fetch_add(1, Ordering::Relaxed);
+    if r.bootloader && WRITE.load(Ordering::Relaxed) == WRITING {
+        BOOT_ASKED.store(true, Ordering::Relaxed);
+    }
     REPORTS.signal(r);
 }
 
@@ -1761,6 +1767,9 @@ fn endpoint_has() -> Option<NkroReport> {
 static WRITE: AtomicU8 = AtomicU8::new(0);
 const WRITING: u8 = 1;
 const FAILED: u8 = 2;
+/// The bootloader key's report came while the one before it waited in the endpoint: the reboot is still meant when a
+/// newer report has taken its place in the slot. Not kept past a failed write (a cable pulled before it was taken).
+static BOOT_ASKED: AtomicBool = AtomicBool::new(false);
 
 /// A pass's keyboard report, changed, handed over at its end. Returns the cycles from the pass's start (`t0`).
 #[inline(never)]
@@ -2247,7 +2256,12 @@ fn scan_pass(
         let boot = BOOT_PROTOCOL.load(Ordering::Relaxed);
         gaming = !boot && s.profiles.engine.active_slot() == steno::GAMING_SLOT;
         if wasd::armed() {
-            wasd::rapid_trigger(s, &mut p.last, &mut p.last_pad);
+            wasd::rapid_trigger(
+                s,
+                !(calibrating || boot || dry),
+                &mut p.last,
+                &mut p.last_pad,
+            );
         } else if s.front.leads().is_empty() && !s.profiles.engine.on_trial() {
             hot::rapid_trigger(&mut s.profiles.engine, &s.distance);
         } else {
@@ -2445,7 +2459,10 @@ fn scan_pass(
         let delivered = !REPORTS.signaled();
         #[cfg(feature = "wireless")]
         let delivered = delivered && wireless::paced(ms);
-        wake = steno::typing(&mut r.keyboard, &mut consumer, ms, delivered, suspended);
+        // (text that came up in this very pass: the four keys go back first, before the next pass's engine)
+        if !wasd::holds_typer() {
+            wake = steno::typing(&mut r.keyboard, &mut consumer, ms, delivered, suspended);
+        }
         r.consumer = ConsumerReport::new(consumer);
         r
     };

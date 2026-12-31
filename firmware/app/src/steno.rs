@@ -160,6 +160,21 @@ pub fn before_scan(
     })
 }
 
+/// The keyboard report is the keymap's own as far as the steno side goes: the keys pass through, the typer has nothing to
+/// type. For the WASD fast path, before the engine and again before the typer's turn.
+#[cfg_attr(
+    not(all(feature = "sof_follow", feature = "wireless")),
+    allow(dead_code)
+)]
+#[cold]
+#[inline(never)]
+pub fn report_is_the_keys() -> bool {
+    STENO.lock(|s| {
+        let s = s.borrow();
+        s.keys.passes_keys() && s.typer.rests() && !s.tagteam.leave_pending()
+    })
+}
+
 /// The steno filter would do nothing on the same keys at any later time (`ScanKeys::calm`).
 pub fn keys_calm() -> bool {
     STENO.lock(|s| s.borrow().keys.calm())

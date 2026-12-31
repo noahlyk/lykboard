@@ -255,12 +255,20 @@ pub fn aim() -> Option<(u32, u32)> {
 /// gone: then this very pass is the ordinary one again.
 #[cold]
 #[inline(never)]
-pub fn rapid_trigger(s: &mut Shared, last: &mut Reports, last_pad: &mut GamepadReport) {
+///
+/// `open`: nothing the pass knows already keeps its report from being the keymap's alone. With the steno side's word
+/// (the typer about to type) that is asked here, before the engine: an edge the pass has not told the engine yet goes
+/// back with the keys and is not taken back and made again.
+pub fn rapid_trigger(s: &mut Shared, open: bool, last: &mut Reports, last_pad: &mut GamepadReport) {
     heal();
     let engine = &mut s.profiles.engine;
-    let said = (usable() && engine.settled() && !CLOSING.load(Relaxed))
-        .then(|| with(|f| f.follow(engine, &s.front).then(|| (f.lanes(), f.tell()))))
-        .flatten();
+    let said = (open
+        && !CLOSING.load(Relaxed)
+        && usable()
+        && engine.settled()
+        && crate::steno::report_is_the_keys())
+    .then(|| with(|f| f.follow(engine, &s.front).then(|| (f.lanes(), f.tell()))))
+    .flatten();
     if let Some((lanes, said)) = said {
         let led = wasd::feed(
             engine,
@@ -293,8 +301,16 @@ fn release(engine: &mut Engine, last: &mut Reports, last_pad: &mut GamepadReport
     }
 }
 
-/// The pass found that its report is not the keymap's alone (dry mode, a calibration, the boot protocol, the typer about
-/// to type): the keys go back now, before that report is made.
+/// The typer has text that came up in this pass (a stroke's, a macro's) while the fast path has the four keys: its turn
+/// waits a pass, before whose engine the keys go back. Its letters would lose W, A, S and D otherwise, which are the
+/// fast path's in every report it has a half of.
+#[inline]
+pub fn holds_typer() -> bool {
+    armed() && !crate::steno::report_is_the_keys()
+}
+
+/// The pass found, after its engine, that its report is not the keymap's alone (a text window that opened): the keys go
+/// back now, before that report is made. The rest is found before the engine ([`rapid_trigger`]).
 #[cold]
 #[inline(never)]
 pub fn close(s: &mut Shared, last: &mut Reports, last_pad: &mut GamepadReport) {
