@@ -14,10 +14,12 @@
 //!
 //! UNVERIFIED on hardware: all of it.
 
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::mem::MaybeUninit;
 use core::ptr::addr_of_mut;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{
+    AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed, Ordering::SeqCst, compiler_fence,
+};
 
 use cortex_m::peripheral::DWT;
 use embassy_sync::blocking_mutex::Mutex;
@@ -52,6 +54,8 @@ const TRY_EVERY: u32 = 8;
 /// In SRAM (0.8 KB, the DTCM is at its limit), behind the data cache; written by [`init`] before anything reads it.
 #[unsafe(link_section = ".sram")]
 static mut FAST: MaybeUninit<Fast> = MaybeUninit::uninit();
+/// What the keymap has to go on saying while it is armed: the scan task's own copy, asked with the visits running.
+static BOUND: Mutex<ThreadModeRawMutex, Cell<Option<wasd::Bound>>> = Mutex::new(Cell::new(None));
 /// The interrupt visits the keys.
 static READING: AtomicBool = AtomicBool::new(false);
 /// The four keys are the fast path's (the scan task's view; `READING` too unless a conversion failed).
@@ -87,6 +91,19 @@ fn with<R>(f: impl FnOnce(&mut Fast) -> R) -> R {
     // SAFETY: with every interrupt masked neither the visit nor another thread-mode user runs; the reference ends
     // with `f`, which calls nothing that takes another.
     critical_section::with(|_| f(unsafe { &mut *addr_of_mut!(FAST).cast::<Fast>() }))
+}
+
+/// The state without masking an interrupt: only while `READING` is false, when the visits leave it alone. (It is
+/// copied whole when the keys change hands.)
+#[allow(unsafe_code)]
+fn unvisited<R>(f: impl FnOnce(&mut Fast) -> R) -> R {
+    debug_assert!(!READING.load(Relaxed));
+    compiler_fence(SeqCst);
+    // SAFETY: `READING` is false, so no visit touches it, and this runs in thread mode like every other user: none cuts
+    // another short. The reference ends with `f`, which calls nothing that takes another.
+    let r = f(unsafe { &mut *addr_of_mut!(FAST).cast::<Fast>() });
+    compiler_fence(SeqCst);
+    r
 }
 
 /// The scan's last interrupt, when the scan is in the ring: the four keys again. Off, a load and a branch.
@@ -265,7 +282,7 @@ fn release(engine: &mut Engine, last: &mut Reports, last_pad: &mut GamepadReport
     READING.store(false, Relaxed);
     ARMED.store(false, Relaxed);
     HAS_PAD.store(false, Relaxed);
-    let Some(back) = with(Fast::disarm) else {
+    let Some(back) = unvisited(Fast::disarm) else {
         return;
     };
     back.hand_back(engine);
@@ -288,8 +305,8 @@ pub fn close(s: &mut Shared, last: &mut Reports, last_pad: &mut GamepadReport) {
 #[cold]
 #[inline(never)]
 pub fn recheck(s: &Shared) {
-    let holds = with(|f| {
-        f.keymap_holds(
+    let holds = BOUND.lock(Cell::get).is_some_and(|b| {
+        b.holds(
             &s.kb,
             s.profiles.keymap_for(false),
             s.profiles.modes.raw(),
@@ -306,7 +323,7 @@ pub fn drop_keys() {
     READING.store(false, Relaxed);
     ARMED.store(false, Relaxed);
     HAS_PAD.store(false, Relaxed);
-    with(Fast::disarm);
+    unvisited(Fast::disarm);
 }
 
 /// The pass's report `r`, with the four keys' half as it is now, handed to the report task when it is not the one sent
@@ -383,7 +400,9 @@ pub fn end_of_pass(p: &Pass, open: bool, t0: u32) {
                 return;
             };
             let flags = FLAGS.load(Relaxed);
-            with(|f| f.arm(&plan, flags, p.last.keyboard, p.last_pad));
+            READING.store(false, Relaxed);
+            unvisited(|f| f.arm(&plan, flags, p.last.keyboard, p.last_pad));
+            BOUND.lock(|b| b.set(Some(plan.bound())));
             CLOSING.store(false, Relaxed);
             HAS_PAD.store(plan.has_pad(), Relaxed);
             ARMED.store(true, Relaxed);

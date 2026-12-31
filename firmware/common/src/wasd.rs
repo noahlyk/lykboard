@@ -560,7 +560,7 @@ pub fn plan(
         stamp: engine.steps_stamp(),
         keymap_gen,
     };
-    (plan.keymap_holds(kb, map, raw, keymap_gen) && plan.alone(map)).then_some(plan)
+    (plan.bound().holds(kb, map, raw, keymap_gen) && plan.alone(map)).then_some(plan)
 }
 
 /// The pairs of keys that a keymap `Socd` sets against each other; `None` when they are not each other's.
@@ -607,6 +607,36 @@ fn typed(kb: &Keyboard, map: &Keymap, raw: &[bool; NUM_KEYS], i: usize) -> Optio
     }
 }
 
+/// What the keymap had the four keys type when the plan was made.
+#[derive(Clone, Copy, Debug)]
+pub struct Bound {
+    /// Key, usage, and the usage a keymap `Socd` sets against it; `None`: on the pad.
+    keys: [Option<(u8, u8, u8)>; KEYS],
+    keymap_gen: u32,
+}
+
+impl Bound {
+    /// The keymap still has the four keys type what they did when the plan was made, and nothing in it waits: asked
+    /// after every pass that ran in full (a layer, an edit, a one-shot modifier). `keymap_gen`:
+    /// `ProfileService::keymap_gen`.
+    pub fn holds(
+        &self,
+        kb: &Keyboard,
+        map: &Keymap,
+        raw: &[bool; NUM_KEYS],
+        keymap_gen: u32,
+    ) -> bool {
+        // (time_idle: no one-shot or tap dance in flight that one of the four keys would use up or end)
+        keymap_gen == self.keymap_gen
+            && kb.engine().time_idle()
+            && self
+                .keys
+                .iter()
+                .flatten()
+                .all(|&(i, u, against)| typed(kb, map, raw, usize::from(i)) == Some((u, against)))
+    }
+}
+
 impl Plan {
     fn pairs(&self) -> &[SocdPair] {
         &self.pairs[..usize::from(self.n_pairs).min(2)]
@@ -621,22 +651,15 @@ impl Plan {
         self.pad
     }
 
-    /// The keymap still has the four keys type what they did when the plan was made, and nothing in it waits: asked
-    /// after every pass that ran in full (a layer, an edit, a one-shot modifier). `keymap_gen`:
-    /// `ProfileService::keymap_gen`.
-    pub fn keymap_holds(
-        &self,
-        kb: &Keyboard,
-        map: &Keymap,
-        raw: &[bool; NUM_KEYS],
-        keymap_gen: u32,
-    ) -> bool {
-        // (time_idle: no one-shot or tap dance in flight that one of the four keys would use up or end)
-        keymap_gen == self.keymap_gen
-            && kb.engine().time_idle()
-            && self
-                .typing_keys()
-                .all(|(i, k)| typed(kb, map, raw, i) == Some((k.usage, k.against)))
+    /// What the keymap has to go on saying, for the scan task to keep: asking needs nothing of the visits' state.
+    pub fn bound(&self) -> Bound {
+        Bound {
+            keys: core::array::from_fn(|n| {
+                let k = &self.keys[n];
+                (!k.pad).then_some((self.keys_at[n], k.usage, k.against))
+            }),
+            keymap_gen: self.keymap_gen,
+        }
     }
 
     fn typing_keys(&self) -> impl Iterator<Item = (usize, &Key)> + '_ {
@@ -872,17 +895,6 @@ impl Fast {
             keys: self.plan.keys_at,
             pad: self.plan.keys.map(|k| k.pad),
         }
-    }
-
-    /// [`Plan::keymap_holds`] of the plan it runs on.
-    pub fn keymap_holds(
-        &self,
-        kb: &Keyboard,
-        map: &Keymap,
-        raw: &[bool; NUM_KEYS],
-        keymap_gen: u32,
-    ) -> bool {
-        self.plan.keymap_holds(kb, map, raw, keymap_gen)
     }
 
     /// The switches change while it runs.

@@ -21,7 +21,7 @@ use steno_common::profile::{KeyParams, field};
 use steno_common::protocol::Request;
 use steno_common::service::ProfileService;
 use steno_common::socd::{SocdMode, SocdPair};
-use steno_common::wasd::{self, Fast, Hw, KEYS, Read, Stop, Visit, flag, plan};
+use steno_common::wasd::{self, Bound, Fast, Hw, KEYS, Read, Stop, Visit, flag, plan};
 use steno_common::wasd_meter::Meter;
 
 const REST: u16 = 2000;
@@ -175,6 +175,7 @@ struct Board {
     svc: ProfileService,
     kb: Keyboard,
     fast: Fast,
+    bound: Option<Bound>,
     /// The switches; the fast path is wanted at all.
     flags: u8,
     closing: bool,
@@ -231,6 +232,7 @@ impl Board {
             svc,
             kb,
             fast: Fast::new(),
+            bound: None,
             flags,
             closing: false,
             distance: [0; NUM_KEYS],
@@ -343,7 +345,7 @@ impl Board {
             self.svc.engine.cycle_wasd();
         }
         if self.fast.armed()
-            && !self.fast.keymap_holds(
+            && !self.bound.unwrap().holds(
                 &self.kb,
                 self.svc.keymap_for(false),
                 self.svc.modes.raw(),
@@ -396,6 +398,7 @@ impl Board {
             )
         {
             self.closing = false;
+            self.bound = Some(p.bound());
             self.fast.arm(&p, self.flags, self.last, self.last_pad);
         }
         if place == 3 {
