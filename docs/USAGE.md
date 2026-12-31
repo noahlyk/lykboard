@@ -1030,8 +1030,9 @@ presses, and once it is sure it **locks in**: the values are saved and the key s
   or `calib wipe` that key. When 3 of your last 8 presses go more than an eighth past a locked key's range (it was
   locked shallow), the range grows, an eighth at most per press, and is saved again. The rest level follows
   temperature drift but never more than an eighth of the travel from the calibrated one. A key you hold down, however
-  lightly, is not taken for drift; one that a magnet holds down lets go after a tap (with rapid trigger at once,
-  without 10 s later), or by itself after about 5 minutes.
+  lightly, is not taken for drift; one that a magnet holds down lets go after a full press (with rapid trigger at
+  once, without 10 s later; a shallow tap does not do it), or mostly by itself after a minute. The price: a key held just
+  past its press point by a **perfectly** still finger lets go after a minute; an ordinary finger is not that still.
 - **Noise sets the thresholds.** Each calibrated key's measured rest noise raises its top dead zone, rapid-trigger
   sensitivity, release hysteresis and actuation to what its noise needs (never lowers them, wired and wireless), so
   noise cannot actuate or chatter.
@@ -1200,15 +1201,15 @@ calib gametune save                 # keep it: stores the gaming profile (what t
 - **Only lower, only when sure.** A key that is still learning, has no rest noise measured or a high one, or does not run
   rapid trigger (Shift, Ctrl, layer keys) keeps the present values; the table says why. Rapid trigger steps change only
   on keys whose held-down noise is measured, and at the board's noise they stay as they are.
-- **The limit is your finger, not the noise.** A finger that rests heavily on a key can press it. If a key fires while
+- **The limit is your finger,** as long as the measured noise is right (simulated). A finger that rests heavily on a key can press it. If a key fires while
   you only rest on it: `calib gametune off --keys <key>`.
 - **A key that types twice** after a fast release may be bouncing at the top (from about 0.8 mm, estimated; not measured on
   this board): the same `off --keys` for it.
 - **On and off** take effect on a key when it is up: a held key is neither let go nor pressed. Entering the profile, the
   tuned points wait the same way, but a key that is already past gaming's **own** press point (about 1.5 mm, estimated;
   0.50 linear) while it is still up in typing is pressed by the switch, tuned or not: gaming presses earlier than typing.
-- **A magnet put down next to the board** can hold a tuned key down where the present thresholds would not notice. Tap the
-  key: it lets go at once (without a tap, after about 5 minutes; a key without rapid trigger 10 s after the tap).
+- **A magnet put down next to the board** can hold a tuned key down where the present thresholds would not notice. Press the
+  key fully: it lets go at once (left alone, after about a minute).
 
 ## Rapid trigger: auto mode
 
