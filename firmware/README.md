@@ -816,7 +816,11 @@ from round seven's readings and from the host's counts.
   with. Outside steno and the boot protocol 82 % (typing) and 78 % (gaming) of the key edges' reports go first, 55 %
   with a mod-tap keymap; the rest are keys landing within a pass or two of another, keys under Fn, and whatever
   has a mod-tap or tap dance on the clock.
-- **A key moving faster than its noise is read where it is** (`Frontend::set_lead`). The travel is the reading's own
+- **A key moving faster than its noise is read where it is** (`Frontend::set_lead`; **off by default** since the
+  review of the same day, `lykboard-calib diag lead on` turns it on in RAM: after a fast press that led, rapid
+  trigger's deepest point is the reading's own, and a key that stops and rebounds falls back onto the filtered
+  travel, possibly a release step below it: let go and pressed again. The rebound's shape is assumed, not measured;
+  the fix is planned in `firmware/docs/wasd-latency.md`, "First job"). The travel is the reading's own
   when the reading is further from the filtered value than the key's whole noise band (`KeyCal::noise` or
   `noise_bottom`, peak to peak, 6 to 60 LSB), the filtered one's otherwise. The filtered value holds half the
   reading, so the two are half the reading's step apart: noise of the calibrated band puts them at most half a band
@@ -825,9 +829,10 @@ from round seven's readings and from the host's counts.
   board): not one scan on which a travel or an output differs from the filtered board's, so nothing is added where
   there is no chatter now. Presses and releases at 3 to 120 LSB a scan: the same edges, never later, 0.95 to 1.0
   scan earlier once the key moves faster than its band a scan (the noisiest key: its travel in under 8 ms; the
-  quietest, 9 LSB: under 20 ms), nothing below. What the filter alone still does better: one reading that is off
-  lets go of a held key from 55 LSB (gaming's 4 % rapid-trigger step) or 82 (typing) instead of 109 or 163; noise
-  is 24. Off in the steno profile (strokes are judged by depth and speed as tuned). Rest tracking, the learner and
+  quietest, 9 LSB: under 20 ms), nothing below. A reading leads only when the one before it was beyond the band on
+  the same side, so one reading that is off goes through the filter as ever: it takes the same glitch as before to
+  let go of a held key (109 LSB in gaming, 163 in typing; without that rule 55 and 82), and the gain starts at
+  about 1.7 bands a scan. Off in the steno profile (strokes are judged by depth and speed as tuned). Rest tracking, the learner and
   the spring timing read the filtered value as before (tested).
 - **The scan can follow the host's frames** (`app/src/sof.rs` `follow`, **off** unless `lykboard-calib diag sof on`).
   The OTG interrupt stamps each start of frame (8,000 interrupts a second while on), `SofLock` tracks them, the
@@ -850,16 +855,17 @@ not read; the last column is the page that shows it after one flash):
 |---|---|---|---|
 | Per-key RC | 48 | 48 | - |
 | Wait for the next scan | 62 | 62 | - |
-| Filter lag | 125 | 0 for a key faster than its noise band a scan, 125 below | page 10 "newest reading": visits > 0 while typing, 0 at rest |
+| Filter lag | 125 | 125 (with `diag lead on`: 0 for a key faster than 1.7 noise bands a scan) | page 10 "newest reading": off; on: visits > 0 while typing, 0 at rest |
 | Scan start to its last key filtered | 55 to 65 | 55 to 65 | key edge "sample" |
 | Engine, gate | 24 | 24 | key edge "engine" |
 | Keys + keymap + out | 230 to 330 | about 35: the keymap's press and the report, 2,310 instructions on the host (`hands/examples/first_cost.rs`, `perf stat`) at the 3.2 cycles an instruction of a cold key edge; 11 if it ran warm | page 10 "after the gate" |
 | **Scan start to the USB FIFO** | **330 to 420** | **125 to 135** | page 10 histogram: the bulk under 130 or 150 |
 | Wait for the host's IN token | 62 to 67 | 62 to 67 (about 24 with `diag sof on`) | latency "taken by the host" less "in the USB FIFO" |
-| **Key at its actuation point to the host** | **630 to 720** | **about 300 to 315 for a fast press (about 260 to 275 with `diag sof on`), 425 to 440 for a slow one** | |
+| **Key at its actuation point to the host** | **630 to 720** | **425 to 440 as flashed** (385 to 400 with `diag sof on`; 300 to 315 for a fast press with `diag lead on`, 260 to 275 with both) | |
 
-So a press fast enough to lead should be under the 0.4 ms measured for a Wooting 80HE, and a slow one about level
-with it, **if the board shows these numbers**; until page 10 is read this is arithmetic. The reports that do not go
+So as flashed the board should be about level with the 0.4 ms measured for a Wooting 80HE, and under it with the
+frames followed or with a press fast enough to lead (both off until tried), **if the board shows these numbers**;
+until page 10 is read this is arithmetic. The reports that do not go
 first (steno, Fn, a mod-tap undecided) are round seven's 630 to 720.
 
 **The floor, term by term** (what no firmware removes on this board without predicting; mean and worst):
@@ -883,9 +889,10 @@ nothing is guessed. Below it a keyboard has to report a press before it has seen
 
 **One flash shows** (`lykboard-calib diag`, typing in the typing or gaming profile): "report first on: N key reports
 ... (0 the walk then replaced)", its histogram's bulk under 130 or 150 us, "after the gate" 30 to 40; "newest
-reading on ... K key visits" growing while typing and standing still at rest; the latency line's "taken by the
+reading off" (after `diag lead on`: "K key visits" growing while typing and standing still at rest, and no doubled
+letters after hard presses); the latency line's "taken by the
 host" about 65 us after the FIFO. **If something is wrong:** `diag first off` (every report at its pass's end, as
-round seven), `diag lead off` (the filtered travel alone); both RAM only, back at the next power-up. A "replaced"
+round seven); RAM only, back at the next power-up. A "replaced"
 count above 0 names a condition of `early` that is wrong: the board still sends the right report (the walk's), a
 125 us to 400 us glitch of the wrong one before it. Then `diag sof on`, typing: "host's frames on, in lock", the
 three places in the microframe, and "taken by the host" less "in the USB FIFO" near 24.
