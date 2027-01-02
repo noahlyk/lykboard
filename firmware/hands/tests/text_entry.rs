@@ -232,6 +232,57 @@ fn fn_esc_is_still_caps_lock() {
     assert_eq!(b.reports, [vec![k::Q], vec![]], "still typed text");
 }
 
+/// A letter still held when Enter or Esc is pressed (the next key rolled over it) comes before it for the brain, also
+/// a home-row one, which the keymap types only as it is let go: Enter searched for the word without it, and after Esc
+/// it was on screen once the brain had counted what to take back.
+#[test]
+fn a_letter_rolled_into_enter_or_esc_comes_before_it() {
+    for (end, told_as) in [(enter_key(&steno()), typed::CONFIRM), (ESC, typed::ESCAPE)] {
+        for usage in k::A..=k::Z {
+            let map = Keymap::default_for_slot(TYPING);
+            let i = (0..steno_common::keytable::NUM_KEYS)
+                .find(|&i| matches!(map.layers[0][i], Action::Key(u) | Action::ModTap(u, _) if u == usage))
+                .expect("a key for the letter");
+            let mut b = steno();
+            b.keys.set_text_entry(false, true);
+            b.wait(3);
+            b.clear();
+            told(&mut b);
+            let mut typist = steno_hands::typist::Typist::new();
+            let mut seen = Vec::new();
+            for (key, down, ms) in [
+                (id(i), true, 30),
+                (end, true, 20),
+                (id(i), false, 20),
+                (end, false, 60),
+            ] {
+                b.held[idx(key)] = down;
+                for _ in 0..ms {
+                    b.scan();
+                    let mut report = steno_common::hid::NkroReport::default();
+                    for &u in b.reports.last().into_iter().flatten() {
+                        report.set(u);
+                    }
+                    let link = &mut b.link;
+                    typist.observe(&report, 0, None, b.ms, |c| {
+                        link.key(c);
+                    });
+                }
+                seen.extend(told(&mut b));
+            }
+            let letter = char::from(b'a' + (usage - k::A));
+            assert_eq!(
+                seen,
+                [
+                    Told::Keys(letter.to_string()),
+                    Told::Keys(told_as.to_string())
+                ],
+                "{letter} then {end}"
+            );
+        }
+    }
+}
+
 /// A link with a live brain that translates, and a board that knows it.
 fn up() -> (TagTeam, HandsLink) {
     let mut link = HandsLink::new(b"test", 0);

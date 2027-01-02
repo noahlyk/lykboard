@@ -41,6 +41,14 @@ impl ModeSwitch {
         self.now
     }
 
+    /// Esc ended the typed text: steno again now, not only with every key up. The caller keeps the keys still down
+    /// out of it until they are up.
+    pub const fn end_text(&mut self) {
+        if matches!(self.now, Mode::Text) {
+            self.now = Mode::Steno;
+        }
+    }
+
     /// Called every scan: `steno_profile` the active profile is the steno one, `brain_alive` strokes have somewhere to
     /// go (the link is up, or keymux takes them),
     /// `all_up` no key is down. Returns the mode for this scan.

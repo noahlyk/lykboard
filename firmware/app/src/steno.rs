@@ -797,8 +797,7 @@ mod task {
                 } => {
                     // A full queue cuts the text (the brain is told: `fence_if_dropped`); strokes are held back
                     // before it comes to that (`pace_strokes`)
-                    let _ = typer.backspaces(usize::from(backspaces));
-                    let _ = typer.text(text);
+                    let _ = typer.output(hands.answered_stroke(), backspaces, text);
                 }
                 Event::Command {
                     kind: CommandKind::KeyCombo,

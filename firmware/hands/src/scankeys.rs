@@ -28,6 +28,7 @@ use crate::depthstroke::DepthStroke;
 use crate::link::HandsLink;
 use crate::mode::{Mode, ModeSwitch};
 use steno_common::crack::is_off;
+use steno_common::hid::key as k;
 use steno_common::keymap::Action;
 use steno_common::keymap::Keyboard;
 use steno_common::keymaps::Keymap;
@@ -54,6 +55,15 @@ const TOP_LEFT: usize = at("R1C1");
 const ESC: usize = at("R4C1");
 const FN: usize = at("R6C11");
 
+/// How long a letter is held down for the PC in the brain's own window: less than the shortest repeat delay in use
+/// (200 ms, `crate::typist`).
+const TEXT_HOLD_MS: u32 = 160;
+/// A held Backspace there: let go after [`TEXT_HOLD_MS`], pressed again after so many steps, then every other step.
+const ERASE_STEP_MS: u32 = 24;
+const ERASE_AFTER: u32 = 6;
+/// The longest Esc or Enter waits for the letters before it.
+const OWED_MS: u32 = 50;
+
 /// What the keymap's layers above the base say about a key.
 pub trait Layers {
     /// The keymap has the key down.
@@ -66,6 +76,14 @@ pub trait Layers {
     fn unbound(&self, key: usize) -> bool;
     /// The key is Enter on the base layer and no layer above binds it.
     fn enters(&self, _key: usize) -> bool {
+        false
+    }
+    /// The usage the key is, a plain key on the base layer with no layer above that binds it (a modifier is none).
+    fn plain(&self, _key: usize) -> Option<u8> {
+        None
+    }
+    /// A tap the keymap decided on is still on its way out.
+    fn tapping(&self) -> bool {
         false
     }
 }
@@ -116,6 +134,19 @@ impl Layers for KeymapLayers<'_> {
     fn enters(&self, key: usize) -> bool {
         !self.binds(key)
             && self.map.layers[0].get(key) == Some(&Action::Key(steno_common::hid::key::ENTER))
+    }
+
+    fn plain(&self, key: usize) -> Option<u8> {
+        match self.map.layers[0].get(key) {
+            Some(&Action::Key(u)) if !steno_common::hid::key::is_modifier(u) => {
+                (!self.binds(key)).then_some(u)
+            }
+            _ => None,
+        }
+    }
+
+    fn tapping(&self) -> bool {
+        self.kb.busy()
     }
 }
 
@@ -191,6 +222,13 @@ pub struct ScanKeys {
     text_board: bool,
     /// Esc ended the typed text here, until neither window asks for it
     text_off: bool,
+    /// Esc or Enter for the brain's window (`link::keys`), and when it was pressed: sent once the letters of the keys
+    /// still down with it are out ([`Self::text_key`])
+    owed: Option<(char, u32)>,
+    /// Since when each plain key of the brain's window is down (in steps of 8 ms, 0: up), and its
+    /// Backspace (ms): [`Self::text_held`]
+    text_since: [u8; NUM_KEYS],
+    erasing: Option<u32>,
     /// Something outside a scan changed what the next one works with (a setter with a new value, `clear`,
     /// `reset_engine`, `send_early`): [`Self::calm`] is false until a scan has run on it ...
     touched: bool,
@@ -226,6 +264,9 @@ impl ScanKeys {
             text_host: false,
             text_board: false,
             text_off: false,
+            owed: None,
+            text_since: [0; NUM_KEYS],
+            erasing: None,
             touched: true,
             settling: true,
         }
@@ -263,9 +304,10 @@ impl ScanKeys {
 
     /// Outside the steno profile the filter hands every key on that is not muted: steno is off for good (`Mode`
     /// switches only with every key up, so steno may still run after its profile was left) and no machine-mode keys
-    /// are being held back. One of the conditions of a key edge's report first (`steno_common::early`).
+    /// are being held back, nor is the brain's own window up (its Esc and Enter). One of the conditions of a key edge's
+    /// report first (`steno_common::early`).
     pub fn passes_keys(&self) -> bool {
-        self.mode.mode() == Mode::Plain && !self.machine
+        self.mode.mode() == Mode::Plain && !self.machine && !self.text_board
     }
 
     pub const fn calm(&self) -> bool {
@@ -500,6 +542,9 @@ impl ScanKeys {
         for (k, l) in own.iter_mut().zip(&self.layered) {
             *k &= !*l;
         }
+        if self.owed.is_some() {
+            self.pay(link, layers.tapping(), ms);
+        }
         let report = steno_profile && mode.reports();
         let was = self.mode.mode();
         let steno_mode = self.mode.update_text(
@@ -568,7 +613,11 @@ impl ScanKeys {
                     }
                 }
             }
-            if steno_mode == Mode::Text && !self.quiet {
+            // (the brain's own window may be up with another profile on, too: its Esc and Enter are the same there)
+            if !self.quiet
+                && (steno_mode == Mode::Text
+                    || steno_mode == Mode::Plain && self.text_board && !self.text_off)
+            {
                 self.text_keys(link, &mut keys, layers, ms);
             }
             return Scan { keys, any_down };
@@ -631,7 +680,7 @@ impl ScanKeys {
     /// A window takes typed text ([`Mode::Text`]): Esc, and Enter for the brain's own window, are the window's, not
     /// the keymap's. Esc ends the typed text here at once (whatever the window does) and is keymux's escape (a stroke
     /// with no keys) or the brain's (`keys::ESCAPE`); Enter confirms the brain's window (`keys::CONFIRM`). Each stays
-    /// out of the keymap until it is let go. A key a layer above holds (Fn + Esc) is the layer's.
+    /// out of the keymap until it is let go ([`Self::text_key`]). A key a layer above holds (Fn + Esc) is the layer's.
     #[cold]
     #[inline(never)]
     fn text_keys(
@@ -649,16 +698,103 @@ impl ScanKeys {
             if !esc && (self.text_host || !layers.enters(i)) {
                 continue;
             }
-            keys[i] = false;
-            self.muted[i] = true;
-            if esc {
-                self.text_off = true;
-                self.touched = true;
+            self.text_key(link, keys, layers.tapping(), esc, ms);
+            return;
+        }
+        if self.text_board && !self.text_host {
+            self.text_held(keys, layers, ms);
+        }
+    }
+
+    /// Esc (`esc`) or Enter for the window. Every key down with it is let go here and stays out until it is up, and
+    /// after Esc the board is steno at once: a letter pressed before Esc is up would else still be typed, onto the
+    /// screen, in the middle of the window's erasing. The brain hears of Esc and Enter after the letters of those keys: a
+    /// home-row letter still held is typed by being let go, and one that came after Enter was missing in the word, one
+    /// that came after Esc was erased in place of the window's first character.
+    fn text_key(
+        &mut self,
+        link: &mut HandsLink,
+        keys: &mut [bool; NUM_KEYS],
+        tapping: bool,
+        esc: bool,
+        ms: u32,
+    ) {
+        let others = keys.iter().filter(|&&d| d).count() > 1;
+        for (k, m) in keys.iter_mut().zip(self.muted.iter_mut()) {
+            *m |= *k;
+            *k = false;
+        }
+        self.text_since = [0; NUM_KEYS];
+        self.erasing = None;
+        self.touched = true;
+        if esc {
+            self.text_off = true;
+            self.mode.end_text();
+            if link.diverting() && self.text_host {
                 link.escape(ms);
-            } else {
-                let _ = link.key(typed::CONFIRM);
+                return;
             }
         }
+        self.owed = Some((if esc { typed::ESCAPE } else { typed::CONFIRM }, ms));
+        if !others && !tapping {
+            self.pay(link, false, ms.wrapping_add(1));
+        }
+    }
+
+    /// The Esc or Enter owed goes to the brain, once the letters before it are out (the scan after it was pressed at the
+    /// soonest; `tapping`: one is still on its way, for [`OWED_MS`] at most).
+    #[cold]
+    #[inline(never)]
+    fn pay(&mut self, link: &mut HandsLink, tapping: bool, ms: u32) {
+        self.touched = true;
+        if let Some((c, at)) = self.owed {
+            let waited = ms.wrapping_sub(at);
+            if waited > 0 && (!tapping || waited >= OWED_MS) {
+                self.owed = None;
+                // (with keymux's own window open too, `escape` would be keymux's: this one is the brain's window's)
+                if c == typed::ESCAPE && !link.diverting() {
+                    link.escape(ms);
+                } else {
+                    let _ = link.key(c);
+                }
+            }
+        }
+    }
+
+    /// The keys held in the brain's window. It takes its line back by counting, so the PC must not repeat a key the
+    /// board does not see repeated: a letter is let go after [`TEXT_HOLD_MS`], and a held Backspace repeats here, each
+    /// one counted. (A key held until the PC may repeat it made the brain give the window up, its text left behind.)
+    fn text_held(&mut self, keys: &mut [bool; NUM_KEYS], layers: &impl Layers, ms: u32) {
+        let now = ((ms >> 3) as u8).max(1);
+        let mut erasing = None;
+        for i in 0..NUM_KEYS {
+            if !keys[i] || self.layered[i] {
+                self.text_since[i] = 0;
+                continue;
+            }
+            match layers.plain(i) {
+                None => {}
+                Some(k::BACKSPACE) => {
+                    self.touched = true;
+                    let since = *erasing.insert(self.erasing.unwrap_or(ms));
+                    let held = ms.wrapping_sub(since);
+                    if held >= TEXT_HOLD_MS {
+                        let phase = (held - TEXT_HOLD_MS) / ERASE_STEP_MS;
+                        keys[i] = phase >= ERASE_AFTER && phase.is_multiple_of(2);
+                    }
+                }
+                Some(_) => {
+                    self.touched = true;
+                    if self.text_since[i] == 0 {
+                        self.text_since[i] = now;
+                    } else if u32::from(now.wrapping_sub(self.text_since[i])) >= TEXT_HOLD_MS >> 3 {
+                        keys[i] = false;
+                        self.muted[i] = true;
+                    }
+                }
+            }
+        }
+        self.erasing = erasing;
     }
 
     /// `down` with the keys crack assist adds (nothing without depths or with every level off). Whatever calibration

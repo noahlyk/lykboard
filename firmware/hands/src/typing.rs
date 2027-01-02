@@ -371,6 +371,34 @@ impl Typer {
         Ok(())
     }
 
+    /// [`Self::backspaces`] for a line the brain's own window takes back (Esc, or the next stroke, while it is still
+    /// being typed): a character still waiting in the queue is taken out of it, never having been on screen, and only
+    /// the others are taken back with a Backspace. The same text on screen, without typing all of the line first. A
+    /// stroke's answer keeps [`Self::backspaces`]: its keys are keymux's, one by one.
+    pub fn take_back(&mut self, n: usize) -> Result<(), Full> {
+        let mut left = n;
+        while left > 0
+            && self.len > 0
+            && matches!(
+                self.steps[(self.head + self.len - 1) % QUEUE],
+                Step::Char(_)
+            )
+        {
+            self.len -= 1;
+            left -= 1;
+        }
+        self.backspaces(left)
+    }
+
+    /// The brain's output for the stroke `answers` (`HandsLink::answered_stroke`; 0: for none, its own window's).
+    pub fn output(&mut self, answers: u32, backspaces: u16, text: &str) -> Result<(), Full> {
+        if answers == 0 && text.is_empty() {
+            return self.take_back(usize::from(backspaces));
+        }
+        self.backspaces(usize::from(backspaces))?;
+        self.text(text)
+    }
+
     /// Queue `text`.
     pub fn text(&mut self, text: &str) -> Result<(), Full> {
         for c in text.chars() {
