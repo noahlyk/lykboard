@@ -12,7 +12,10 @@
 //! (`steno-dict-pack` of the same steno folder); the sample also `RUNS` (lyk's `out/lyk/02-lyk-backups.json`, every
 //! `STEP`th line, default 700).
 
-#![allow(clippy::cast_possible_truncation)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::literal_string_with_formatting_args
+)]
 
 use std::cell::Cell;
 use steno_brain_core::session::{Identity, Session};
@@ -529,6 +532,54 @@ fn city_typed_on_the_board_is_city() {
         r.strike(&city_keys());
     }
     assert_eq!(r.screen, "city city city");
+}
+
+/// A stroke of the board's add window that the solver is still reading, others and a typed letter waiting behind it, and
+/// Esc: the window closes now, all of it, and nothing more comes of those strokes.
+#[test]
+fn esc_does_not_wait_for_a_stroke_the_window_still_reads() {
+    use steno_brain_core::link::{BrainLink, Out};
+    let Some((lex, _)) = images() else {
+        eprintln!("skipped: LYK_LEXICON and LYK_DICT not set");
+        return;
+    };
+    let city = Layout::lyk().parse_stroke("STWEU").expect("a stroke");
+    let mut dict = steno_engine::dict::Builder::new();
+    dict.add_table([(vec![1], "{:add_translation}".into())]);
+    let image: &'static [u8] = Box::leak(dict.finish(1).into_boxed_slice());
+    for behind in 0..3 {
+        let mut b = brain(lex, image, Clock::Board);
+        let mut link = BrainLink::new();
+        b.stroke(&mut link, 1, 1, 0, 0);
+        assert!(b.prompt().is_some());
+        let mut seq = 2;
+        // Strokes until one is not read at its first go
+        while !b.busy() && seq < 40 {
+            b.stroke(&mut link, seq, city | 1 << (seq % 22), 0, 0);
+            seq += 1;
+        }
+        assert!(b.busy(), "a stroke the solver needs long for");
+        for _ in 0..behind {
+            b.stroke(&mut link, seq, city, 0, 0);
+            seq += 1;
+        }
+        b.keys(&mut link, "\u{1b}");
+        assert!(b.prompt().is_none() && !b.busy(), "{behind} behind it");
+        // What is on screen by what was queued: nothing
+        let mut screen = String::new();
+        for out in link.take_queued() {
+            if let Out::Output {
+                backspaces, text, ..
+            } = out
+            {
+                for _ in 0..backspaces {
+                    assert!(screen.pop().is_some(), "the application's text");
+                }
+                screen.push_str(&text);
+            }
+        }
+        assert_eq!(screen, "");
+    }
 }
 
 /// lyk's backups (outline -> word, the words its rules make outlines for that no dictionary holds: the solver's), every

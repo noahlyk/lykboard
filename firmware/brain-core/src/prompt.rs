@@ -7,8 +7,9 @@
 //! to the outline. The same confirm saves it into the dictionary overlay (keymux pulls it into `00-user.json`), the
 //! prompt is erased. An empty translation cancels.
 //!
-//! **Lookup**: `lookup? ` then the word, confirmed the same way; the line becomes `word = OUTLINE, OUTLINE ` (the
-//! shortest first) and the next stroke erases it (`*`, the confirm or the lookup stroke only erase it; any other
+//! **Lookup**: `lookup? ` then the word, confirmed the same way; the line goes on `lookup? word = OUTLINE, OUTLINE `
+//! (the shortest first; the word stays where it is, so nothing is taken back and typed again before the answer) and the
+//! next stroke erases it (`*`, the confirm or the lookup stroke only erase it; any other
 //! stroke then does what it always does).
 //!
 //! **Typed by hand**: while the word (or the translation) is being written the F723 makes the steno keys plain QWERTY
@@ -16,7 +17,8 @@
 //! confirms ([`Prompt::enter`]; the board keeps the key) and Esc cancels; the keys are steno again once the prompt
 //! has moved on.
 //!
-//! **Cancel**: Escape erases and ends it. A focus change or click ends it without erasing (the caret is elsewhere).
+//! **Cancel**: Escape erases and ends it, at once, whatever is still being read or searched
+//! ([`crate::steno::Brain::keys`]). A focus change or click ends it without erasing (the caret is elsewhere).
 //!
 //! This module holds what is on screen and the state machine; [`crate::steno::Brain`] translates the strokes and
 //! reports what they made.
@@ -120,6 +122,11 @@ impl Prompt {
     /// Whether the translation (or word) has anything in it.
     pub const fn has_text(&self) -> bool {
         !self.text.is_empty()
+    }
+
+    /// The word (or translation) so far, as it will be confirmed.
+    pub fn word(&self) -> &str {
+        self.text.trim()
     }
 
     /// The line the prompt stands for now.
@@ -248,7 +255,7 @@ impl Prompt {
     }
 
     fn confirm(&mut self) -> Next {
-        let text = String::from(self.text.trim());
+        let text = String::from(self.word());
         match self.kind {
             _ if text.is_empty() => Next::Close(self.erase()),
             Kind::Add => {
@@ -265,7 +272,8 @@ impl Prompt {
     /// The looked up word's outlines, written.
     pub fn answer(&mut self, word: &str, outlines: &[String]) -> Vec<OutputOp> {
         self.stage = Stage::Result;
-        let mut line = String::from(word);
+        let mut line = String::from("lookup? ");
+        line.push_str(word);
         line.push_str(" = ");
         if outlines.is_empty() {
             line.push('?');
@@ -276,18 +284,23 @@ impl Prompt {
         self.show(line)
     }
 
-    /// Text typed by hand reached the screen (a Backspace takes one off). Only the text stage takes it: elsewhere the
-    /// caret's text is no longer the prompt's, so it ends without erasing (`false`).
+    /// Text typed by hand reached the screen (a Backspace takes one off). The text stage takes it. A letter that comes
+    /// while the word is searched (the next key, pressed before Enter was up) is no part of the word, but it is on
+    /// screen after it: the answer or the erasing takes it back. Elsewhere the caret's text is no longer the prompt's,
+    /// so it ends without erasing (`false`).
     pub fn by_hand(&mut self, c: char) -> bool {
-        if self.stage != Stage::Text {
+        let text = self.stage == Stage::Text;
+        if !text && self.stage != Stage::Searching {
             return false;
         }
         if c == steno_protocol::link::keys::BACKSPACE {
             self.shown.pop();
-            self.text.pop();
+            if text {
+                self.text.pop();
+            }
         } else {
             self.shown.push(c);
-            if self.text.len() + c.len_utf8() <= MAX_TEXT {
+            if text && self.text.len() + c.len_utf8() <= MAX_TEXT {
                 self.text.push(c);
             }
         }

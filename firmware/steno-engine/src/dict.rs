@@ -131,11 +131,55 @@ impl Table<'_> {
     }
 }
 
-/// (Board) Where a pass over the entries is ([`PackedDict::scan`]): the entry it comes to next, and where that lies.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Scan {
+/// (Board) A pass over the entries for the translations that begin with one letter ([`PackedDict::walk`]): begun when
+/// the first letter of a word is known, long before the word is, and asked for the word at the end
+/// ([`PackedDict::walked`]). It keeps four bytes for each of those entries (a tenth of the dictionary at most), not
+/// the whole dictionary's.
+#[derive(Clone, Debug)]
+pub struct Walk {
+    /// The first byte of the translations looked for, lower case
+    first: u8,
+    /// The entry the pass comes to next, and where that lies
     entry: usize,
     at: usize,
+    /// What was read of the image last
+    block: Vec<u8>,
+    /// The entries found: where each lies (24 bits) and the low byte of its translation's hash. In lists of
+    /// [`FOUND`], so none is ever copied to grow
+    found: Vec<Vec<u32>>,
+}
+
+/// The longest translation a [`Walk`] finds.
+pub const WALK_TEXT: usize = 255;
+/// Entries a list of [`Walk::found`] holds.
+const FOUND: usize = 1024;
+/// The offsets a [`Walk`] can keep: below this (16 MB of entries).
+const WALK_BLOB: usize = 1 << 24;
+
+impl Walk {
+    /// A pass for the words that begin as `word` does, whatever the case. `None` for no word, or one too long.
+    pub fn new(word: &str) -> Option<Self> {
+        let &first = word.as_bytes().first()?;
+        (word.len() <= WALK_TEXT).then(|| Self {
+            first: first.to_ascii_lowercase(),
+            entry: 0,
+            at: 0,
+            block: Vec::new(),
+            found: Vec::new(),
+        })
+    }
+
+    /// Whether this pass finds `word`.
+    pub fn finds(&self, word: &str) -> bool {
+        word.len() <= WALK_TEXT
+            && word.as_bytes().first().map(u8::to_ascii_lowercase) == Some(self.first)
+    }
+}
+
+/// The byte of a translation a [`Walk`] keeps: of its hash in lower case.
+fn mark(text: &[u8]) -> u8 {
+    let h = fnv(text.iter().map(u8::to_ascii_lowercase));
+    (h ^ (h >> 16)) as u8
 }
 
 /// A packed dictionary, borrowed from its image (mapped whole, or read through a page window).
@@ -331,72 +375,88 @@ impl<'a> PackedDict<'a> {
         })
     }
 
-    /// Every outline whose translation is `word`, ignoring ASCII case, in one sequential pass over the entries
-    /// (read in blocks, so a paged image is walked once): `found(strokes, exact)`, `exact` when the case matches too.
-    pub fn outlines_of(&self, word: &str, mut found: impl FnMut(&[u32], bool)) {
-        let mut scan = Scan::default();
-        while !self.scan(&mut scan, usize::MAX, word, &mut found) {}
+    /// Every outline whose translation is `word`, ignoring ASCII case: `found(strokes, exact)`, `exact` when the case
+    /// matches too. The whole pass at once ([`Walk`]).
+    pub fn outlines_of(&self, word: &str, found: impl FnMut(&[u32], bool)) {
+        if let Some(mut walk) = Walk::new(word) {
+            while !self.walk(&mut walk) {}
+            self.walked(&walk, word, found);
+        }
     }
 
-    /// (Board) [`Self::outlines_of`] a piece at a time: up to `entries` more entries of the pass `scan` is on.
-    /// True when the pass is over. The whole pass reads every byte of the image (megabytes of flash): the brain's
-    /// loop cannot be away for that, so it takes it in pieces between its link's transfers.
-    pub fn scan(
-        &self,
-        scan: &mut Scan,
-        entries: usize,
-        word: &str,
-        mut found: impl FnMut(&[u32], bool),
-    ) -> bool {
-        if word.len() > SCAN_BLOCK / 2 {
+    /// (Board) One block (8 KB) further with the pass `walk`; true when it is over. The whole pass reads every byte of
+    /// the entries (megabytes of flash): the brain's loop cannot be away for that, so it takes it block by block
+    /// between its link's transfers.
+    pub fn walk(&self, walk: &mut Walk) -> bool {
+        let Walk {
+            first,
+            entry,
+            at,
+            block,
+            found,
+        } = walk;
+        let over = self.blob.len().min(WALK_BLOB);
+        if *entry >= self.entries.count || *at >= over {
+            block.clear();
+            block.shrink_to_fit();
             return true;
         }
-        let mut block = alloc::vec![0u8; SCAN_BLOCK];
-        let (mut base, mut have) = (0, 0);
-        let mut at = scan.at;
-        let mut strokes = Vec::new();
-        let upto = scan.entry.saturating_add(entries).min(self.entries.count);
-        while scan.entry < upto {
-            // The head (stroke count, strokes, text length) and a text no longer than `word` fit one block
-            let want = (3 + 4 * 255 + word.len()).min(self.blob.len() - at.min(self.blob.len()));
-            if have == 0 || at < base || at + want > base + have {
-                base = at.min(self.blob.len());
-                have = SCAN_BLOCK.min(self.blob.len() - base);
-                self.blob.read(base, &mut block[..have]);
-            }
-            let head = block.get(at - base..have).unwrap_or_default();
-            let Some(&n) = head.first() else {
-                scan.entry = self.entries.count;
-                return true;
+        let base = *at;
+        block.resize(SCAN_BLOCK.min(self.blob.len() - base), 0);
+        self.blob.read(base, block);
+        while *entry < self.entries.count && *at < over {
+            let head = block.get(*at - base..).unwrap_or_default();
+            let Some(len_at) = head.first().map(|&n| 1 + 4 * usize::from(n)) else {
+                break;
             };
-            let len_at = 1 + 4 * usize::from(n);
-            let (Some(len), Some(codes)) = (head.get(len_at..len_at + 2), head.get(1..len_at))
+            let Some(len) = head
+                .get(len_at..len_at + 2)
+                .map(|l| usize::from(u16::from_le_bytes([l[0], l[1]])))
             else {
-                scan.entry = self.entries.count;
-                return true;
+                break;
             };
-            let len = usize::from(u16::from_le_bytes([len[0], len[1]]));
-            if len == word.len()
-                && let Some(text) = head.get(len_at + 2..len_at + 2 + len)
-                && text.eq_ignore_ascii_case(word.as_bytes())
-            {
-                strokes.clear();
-                strokes.extend(
-                    codes
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|&c| u32::from_le_bytes(c)),
-                );
-                if strokes.first().is_some_and(|&s| s < META) {
-                    found(&strokes, text == word.as_bytes());
+            // A translation too long to be looked for is stepped over; any other is read whole
+            if len <= WALK_TEXT {
+                let Some(text) = head.get(len_at + 2..len_at + 2 + len) else {
+                    break;
+                };
+                if text.first().map(u8::to_ascii_lowercase) == Some(*first) {
+                    if found.last().is_none_or(|l| l.len() == FOUND) {
+                        found.push(Vec::with_capacity(FOUND));
+                    }
+                    if let Some(list) = found.last_mut() {
+                        list.push((*at as u32) << 8 | u32::from(mark(text)));
+                    }
                 }
             }
-            at += len_at + 2 + len;
-            scan.entry += 1;
-            scan.at = at;
+            *at += len_at + 2 + len;
+            *entry += 1;
         }
-        scan.entry >= self.entries.count
+        // No entry's head and text are longer than a block: nothing read at all is an image cut short
+        if *at == base {
+            *entry = self.entries.count;
+        }
+        *entry >= self.entries.count
+    }
+
+    /// What the pass `walk` (over) has for `word`, as [`Self::outlines_of`].
+    pub fn walked(&self, walk: &Walk, word: &str, mut found: impl FnMut(&[u32], bool)) {
+        let wanted = mark(word.as_bytes());
+        for &entry in walk.found.iter().flatten().filter(|&&e| e as u8 == wanted) {
+            let Some((strokes, n, text)) = self.entry(entry >> 8) else {
+                continue;
+            };
+            if text.len() != word.len() {
+                continue;
+            }
+            let text = self.blob.text(text);
+            if text.eq_ignore_ascii_case(word) {
+                let strokes: Vec<u32> = (0..n).map(|k| self.blob.u32_at(strokes + 4 * k)).collect();
+                if strokes.first().is_some_and(|&s| s < META) {
+                    found(&strokes, *text == *word);
+                }
+            }
+        }
     }
 
     /// The translation of `strokes`.

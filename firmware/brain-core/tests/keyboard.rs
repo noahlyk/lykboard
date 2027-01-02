@@ -88,6 +88,15 @@ const ID: Identity<'static> = Identity {
     have_dict: true,
 };
 
+/// A clock whose every look is a slice of the brain's (`Board::with_long_dict`).
+fn slice_a_look() -> u64 {
+    thread_local!(static US: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+    US.with(|t| {
+        t.set(t.get() + 15_000);
+        t.get()
+    })
+}
+
 struct Board {
     keys: ScanKeys,
     link: HandsLink,
@@ -111,6 +120,10 @@ struct Board {
     plain: NkroReport,
     /// What the plain keys typed into keymux's window (the board's keyboard, read by keymux)
     window: String,
+    /// The typer as the app runs it (`Typer::poll_paced`, the plain keys waiting until it is done), not at once
+    paced: bool,
+    /// Plain keys pressed and not yet shown to the host (`paced`)
+    waiting: Vec<u8>,
 }
 
 /// The steno and the typing profiles' keymaps, as the keys go through them.
@@ -146,6 +159,13 @@ impl Layers for Plain {
     fn enters(&self, key: usize) -> bool {
         TYPING_MAP.layers[0][key] == Action::Key(k::ENTER)
     }
+
+    fn plain(&self, key: usize) -> Option<u8> {
+        match TYPING_MAP.layers[0][key] {
+            Action::Key(u) => Some(u),
+            _ => None,
+        }
+    }
 }
 
 impl Board {
@@ -154,6 +174,10 @@ impl Board {
     }
 
     fn with_dict(dict: &str) -> Self {
+        Self::with_solver(dict, Solver::new(None))
+    }
+
+    fn with_solver(dict: &str, solver: Solver<'static>) -> Self {
         let (entries, bad) = steno_engine::dict::json::read(dict, &Layout::lyk()).unwrap();
         assert_eq!(bad, 0);
         let mut b = Builder::new();
@@ -168,16 +192,14 @@ impl Board {
             typist: Typist::new(),
             tagteam: TagTeam::new(true),
             session: Session::new(),
-            brain: Brain::with_overlay(
-                PackedDict::open(image, true).unwrap(),
-                overlay,
-                Solver::new(None),
-            ),
+            brain: Brain::with_overlay(PackedDict::open(image, true).unwrap(), overlay, solver),
             flash,
             image,
             reports: Vec::new(),
             plain: NkroReport::default(),
             window: String::new(),
+            paced: false,
+            waiting: Vec::new(),
             held: [false; NUM_KEYS],
             ms: 0,
             screen: String::new(),
@@ -197,7 +219,7 @@ impl Board {
             self.tagteam.text_entry(self.ms),
             self.link.brain_text_entry(self.ms),
         );
-        let map = if self.keys.text_mode() {
+        let map = if self.keys.text_mode() || !self.steno {
             &TYPING_MAP
         } else {
             &STENO_MAP
@@ -228,8 +250,8 @@ impl Board {
             Event::Output {
                 backspaces, text, ..
             } => {
-                self.typer.backspaces(usize::from(backspaces)).unwrap();
-                self.typer.text(text).unwrap();
+                let answers = self.link.answered_stroke();
+                self.typer.output(answers, backspaces, text).unwrap();
             }
             Event::Command {
                 kind: CommandKind::KeyCombo,
@@ -253,9 +275,63 @@ impl Board {
             self.steno = false;
         }
         self.typer.env = self.tagteam.unicode_env(false, None, self.ms);
+        if self.paced {
+            // Eight scans a millisecond, each report taken before the next
+            for _ in 0..8 {
+                if let Some((r, _)) = self.typer.poll_paced(true, self.ms) {
+                    self.feed(&r);
+                }
+            }
+            if self.typer.rests() {
+                for u in std::mem::take(&mut self.waiting) {
+                    Self::show(&mut self.screen, u);
+                }
+            }
+            return;
+        }
         while let Some((r, _)) = self.typer.next_report() {
             self.feed(&r);
         }
+    }
+
+    /// A plain key's usage, on a screen.
+    fn show(to: &mut String, u: u8) {
+        if u == k::BACKSPACE {
+            to.pop();
+        } else if let Some(c) = (0u8..128).find(|&c| ascii_key(c) == Some(u)) {
+            to.push(char::from(c));
+        } else if u == k::ESC {
+            to.push('\u{241b}');
+        }
+    }
+
+    /// A board whose dictionary is long ([`DICT`] and entries nothing looks up) and takes time to read: each look at the
+    /// brain's clock is a slice, so a pass over it takes as many steps as it has blocks.
+    fn with_long_dict() -> Self {
+        let mut dict = String::from(DICT.trim_end_matches('}'));
+        for i in 0..30_000u32 {
+            // Two strokes of the left hand and the right, all different
+            let (a, b) = (1 + i % 127, 1 + i / 127);
+            let keys = |n: u32| -> String {
+                "STKPWHR"
+                    .chars()
+                    .enumerate()
+                    .filter(|(bit, _)| n & (1 << bit) != 0)
+                    .map(|(_, c)| c)
+                    .collect()
+            };
+            dict.extend([format!(
+                ",\"{}/{}/{}\": \"filler{i}\"",
+                keys(a),
+                keys(1 + b % 127),
+                keys(1 + b / 127)
+            )]);
+        }
+        dict.push('}');
+        let mut solver = Solver::new(None);
+        solver.clock = Some((slice_a_look, 15_000));
+        solver.slow_budget = Some(15_000);
+        Self::with_solver(&dict, solver)
     }
 
     fn feed(&mut self, r: &NkroReport) {
@@ -300,17 +376,17 @@ impl Board {
                 link.key(c);
             });
         }
+        if self.paced && !elsewhere {
+            self.waiting.extend(pressed);
+            return;
+        }
         let to = if elsewhere {
             &mut self.window
         } else {
             &mut self.screen
         };
         for u in pressed {
-            if u == k::BACKSPACE {
-                to.pop();
-            } else if let Some(c) = (0u8..128).find(|&c| ascii_key(c) == Some(u)) {
-                to.push(char::from(c));
-            }
+            Self::show(to, u);
         }
     }
 
@@ -805,12 +881,12 @@ fn lookup_alone_types_the_outlines_until_the_next_stroke() {
     assert_eq!(b.strike("PHRAOUP"), "doglookup? ");
     assert!(b.link.brain_text_entry(b.ms));
     assert_eq!(b.type_keys("cat"), "doglookup? cat");
-    assert_eq!(b.type_keys("\n"), "dogcat = KAT, STKPW ");
+    assert_eq!(b.type_keys("\n"), "doglookup? cat = KAT, STKPW ");
     assert!(!b.link.brain_text_entry(b.ms), "steno again");
     assert_eq!(b.strike("*"), "dog", "undo only erases the answer");
     b.strike("PHRAOUP");
     b.type_keys("dog\n");
-    assert_eq!(b.screen, "dogdog = TKOG ");
+    assert_eq!(b.screen, "doglookup? dog = TKOG ");
     // Any other stroke erases it and is read as ever
     assert_eq!(b.strike("KAT"), "dog cat");
 }
@@ -827,6 +903,237 @@ fn lookup_alone_is_cancelled_by_esc_and_steno_goes_on_where_it_was() {
     b.strike("PHRAOUP");
     b.esc();
     assert_eq!(b.strike("KAT"), "dogging cat");
+}
+
+/// The key that types `c` in the typing profile.
+fn letter(c: char) -> usize {
+    let usage = if c == '\u{8}' {
+        k::BACKSPACE
+    } else {
+        ascii_key(c as u8).unwrap()
+    };
+    (0..NUM_KEYS)
+        .find(|&i| tapped(TYPING_MAP.layers[0][i]) == Some(usage))
+        .unwrap()
+}
+
+/// The dictionary's pass begins with the word's first letter, so the answer is there with Enter.
+#[test]
+fn the_dictionary_is_read_while_the_word_is_typed() {
+    let mut b = Board::with_long_dict();
+    b.strike("TKOG PHRAOUP");
+    b.type_keys("d");
+    b.wait(200);
+    assert!(!b.brain.reading_slow(), "the pass is over before Enter");
+    b.type_keys("og");
+    b.set(&[letter('\n')], true);
+    assert_eq!(b.screen, "doglookup? dog = TKOG ", "10 ms after Enter");
+    b.set(&[letter('\n')], false);
+    // Another first letter: another pass, whatever was typed before it
+    b.strike("* PHRAOUP");
+    b.type_keys("dog\u{8}\u{8}\u{8}cat\n");
+    b.wait(300);
+    assert_eq!(b.screen, "doglookup? cat = KAT ");
+    // Enter before the pass is over: it goes on
+    b.strike("* PHRAOUP");
+    b.type_keys("f\n");
+    b.wait(300);
+    assert_eq!(b.screen, "doglookup? f = ? ");
+    // Nothing of it stays when the window is gone
+    b.strike("* PHRAOUP");
+    b.type_keys("c");
+    b.esc();
+    assert!(!b.brain.reading_slow());
+    assert_eq!(b.screen, "dog");
+}
+
+/// The answer is taken back when the next chord's first key comes up, not when its last one is.
+#[test]
+fn the_answer_goes_with_the_first_key_up_of_the_next_stroke() {
+    let mut b = Board::new();
+    b.strike("TKOG PHRAOUP");
+    b.type_keys("cat\n");
+    assert_eq!(b.screen, "doglookup? cat = KAT ");
+    let keys = Board::keys_of("KAT");
+    b.set(&keys, true);
+    assert_eq!(b.screen, "doglookup? cat = KAT ");
+    b.set(&keys[..1], false);
+    assert_eq!(b.screen, "dog");
+    b.set(&keys[1..], false);
+    b.wait(40);
+    assert_eq!(b.screen, "dog cat");
+}
+
+/// Esc while the word is searched: the window goes at once, not after the search and its answer.
+#[test]
+fn esc_while_the_word_is_searched_closes_the_window_at_once() {
+    let mut b = Board::with_long_dict();
+    b.strike("TKOG PHRAOUP");
+    b.type_keys("c");
+    b.set(&[letter('\n')], true);
+    b.set(&[letter('\n')], false);
+    assert!(b.brain.busy(), "the search is on");
+    b.set(&[key_index("R4C1").unwrap()], true);
+    assert_eq!(b.screen, "dog", "10 ms after Esc");
+    assert!(!b.brain.reading_slow() && b.brain.prompt().is_none());
+    b.esc();
+    b.wait(300);
+    assert_eq!(b.screen, "dog", "no answer comes after it");
+    assert_eq!(b.strike("-G"), "dogging");
+}
+
+/// A stroke and an Esc after Enter, before the answer: the stroke is typed as ever.
+#[test]
+fn a_stroke_between_enter_and_esc_is_kept() {
+    let mut b = Board::with_long_dict();
+    b.strike("TKOG PHRAOUP");
+    b.type_keys("c");
+    for key in [
+        vec![letter('\n')],
+        Board::keys_of("-G"),
+        vec![key_index("R4C1").unwrap()],
+    ] {
+        for down in [true, false] {
+            for &i in &key {
+                b.held[i] = down;
+            }
+            b.wait(3);
+        }
+    }
+    b.wait(40);
+    assert_eq!(b.screen, "dogging");
+    assert!(b.brain.prompt().is_none());
+}
+
+/// Esc while the board is still typing the prompt, its answer, or the erasing of one: the application's text is what
+/// it was, and Esc twice is no Esc for the application.
+#[test]
+fn esc_while_the_typer_still_types_leaves_the_text_as_it_was() {
+    for after in 0..120 {
+        let mut b = Board::new();
+        b.strike("TKOG");
+        b.paced = true;
+        let keys = Board::keys_of("PHRAOUP");
+        b.set(&keys, true);
+        b.set(&keys, false);
+        if after >= 40 {
+            b.type_keys("cat\n");
+        }
+        b.wait(after % 40);
+        b.esc();
+        b.wait(300);
+        assert_eq!(b.screen, "dog", "{after}");
+        b.esc();
+        assert_eq!(b.strike("-G"), "dogging", "{after}");
+    }
+    // An answer is typed in some tens of milliseconds: Esc meanwhile does not wait for the rest of it
+    let mut b = Board::new();
+    b.strike("TKOG PHRAOUP");
+    b.type_keys("cat");
+    b.paced = true;
+    b.type_keys("\n");
+    let long = "KAT/".repeat(40);
+    b.typer.text(&long).unwrap();
+    b.wait(20);
+    b.typer.take_back(long.len()).unwrap();
+    b.wait(40);
+    assert_eq!(b.screen, "doglookup? cat = KAT ");
+}
+
+/// A letter pressed before Esc is up is a steno key again: nothing reaches the screen, and the window's text goes whole.
+#[test]
+fn letters_right_after_esc_are_strokes() {
+    let esc = key_index("R4C1").unwrap();
+    for gap in 0..12 {
+        let mut b = Board::new();
+        b.paced = true;
+        b.strike("TKOG PHRAOUP");
+        b.type_keys("ca");
+        let keys = Board::keys_of("-G");
+        b.held[esc] = true;
+        b.wait(gap);
+        if gap == 0 {
+            b.step();
+        }
+        for &i in &keys {
+            b.held[i] = true;
+        }
+        b.wait(5);
+        b.held[esc] = false;
+        b.wait(5);
+        for &i in &keys {
+            b.held[i] = false;
+        }
+        b.wait(100);
+        assert_eq!(b.screen, "dogging", "{gap} ms after Esc");
+    }
+}
+
+/// keymux comes while the board's window is up: Esc still closes the board's window, also with keymux's own open.
+#[test]
+fn esc_closes_the_boards_window_when_keymux_has_come_meanwhile() {
+    for capture in [None, Some(1)] {
+        let mut b = Board::new();
+        b.strike("TKOG PHRAOUP");
+        b.type_keys("ca");
+        b.keymux();
+        if let Some(what) = capture {
+            let mut r = [0u8; REPORT_LEN];
+            r[0] = cmd::CAPTURE;
+            r[1] = what;
+            b.request(&r);
+            b.wait(5);
+        }
+        assert_eq!(b.screen, "doglookup? ca");
+        b.esc();
+        assert_eq!(b.screen, "dog", "{capture:?}");
+        assert!(b.brain.prompt().is_none());
+    }
+}
+
+/// With another profile on the board's window still has its Esc and its Enter.
+#[test]
+fn esc_and_enter_are_the_windows_in_another_profile_too() {
+    let mut b = Board::new();
+    b.strike("TKOG PHRAOUP");
+    b.steno = false;
+    b.wait(5);
+    b.type_keys("cat\n");
+    assert_eq!(b.screen, "doglookup? cat = KAT ");
+    b.steno = true;
+    b.wait(5);
+    b.strike("* PHRAOUP");
+    b.steno = false;
+    b.type_keys("ca");
+    b.esc();
+    assert_eq!(b.screen, "dog");
+}
+
+/// A key held in the window is not repeated by the PC (the board counts what is on screen): a letter is let go, a held
+/// Backspace repeats on the board. The window stays up, and Esc finds all of it.
+#[test]
+fn a_key_held_in_the_window_does_not_lose_it() {
+    let mut b = Board::new();
+    b.strike("TKOG PHRAOUP");
+    b.type_keys("c");
+    b.held[letter('t')] = true;
+    b.wait(400);
+    b.held[letter('t')] = false;
+    b.wait(20);
+    assert_eq!(b.screen, "doglookup? ct");
+    assert!(b.link.brain_text_entry(b.ms), "still the window's");
+    b.type_keys("atatatat");
+    b.held[letter('\u{8}')] = true;
+    b.wait(450);
+    b.held[letter('\u{8}')] = false;
+    b.wait(20);
+    assert!(
+        b.screen.len() < "doglookup? ctatat".len() && b.screen.len() >= "doglookup? ".len(),
+        "{}",
+        b.screen
+    );
+    b.esc();
+    assert_eq!(b.screen, "dog");
 }
 
 #[test]

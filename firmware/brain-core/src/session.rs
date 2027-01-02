@@ -254,6 +254,7 @@ impl Session {
                 self.updater.part() == Some(Part::Lexicon) || self.lexicon_rewritten,
             );
             brain.read_ahead(stroke);
+            brain.chord_ends(&mut self.link);
         }
     }
 

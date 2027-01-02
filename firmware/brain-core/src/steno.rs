@@ -40,7 +40,7 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
-use steno_engine::dict::{PackedDict, Scan};
+use steno_engine::dict::{PackedDict, Walk};
 use steno_engine::engine::{Engine, Repeat, Snapshot, cut_at};
 use steno_engine::formatter::Options;
 use steno_engine::layout::{Layout, NUMBER};
@@ -722,18 +722,19 @@ enum Prompted {
     Cut,
 }
 
-/// The lookup window's search of the dictionary for a word ([`Brain::read_slow`], a piece a go).
+/// The lookup window's search of the dictionary for a word, Enter pressed ([`Brain::read_slow`], a piece a go).
 struct Search {
     /// The stroke that asked
     seq: u16,
     word: String,
-    scan: Scan,
-    /// What the packed dictionary has for it so far: (not the word's own case, the outline)
-    found: Vec<(bool, Vec<u32>)>,
+    /// The pass over the packed dictionary, as far as it is: begun at the word's first letter
+    /// ([`Brain::look_ahead`]). `None`: a word no pass can find
+    walk: Option<Walk>,
 }
 
-/// Entries of the packed dictionary a search looks at between two looks at the clock (about 15 KB of the image).
-const SEARCH_PIECE: usize = 512;
+/// How long one go of the pass begun while the word is still typed may take, in microseconds ([`Brain::read_slow`]):
+/// short, since the next key (Enter, Esc) waits for it to end.
+pub const LOOK_AHEAD_US: u64 = 4_000;
 
 /// The clocks when a go began ([`Brain::mark`]).
 #[derive(Clone, Copy)]
@@ -819,6 +820,10 @@ pub struct Brain<'a> {
     save: Option<(Vec<u32>, String)>,
     /// A word the lookup window searches the dictionary for, a piece a go of [`Self::read_slow`]
     search: Option<Search>,
+    /// The pass over the dictionary for the word being typed, before Enter: by then it is mostly over
+    /// ([`Self::look_ahead`]), and whether it is
+    walk: Option<Walk>,
+    walked: bool,
     /// A clock for [`Self::timing`] (microseconds; `None`: nothing is timed). Not the solver's deadline clock: the
     /// host's models charge time for every look at that one.
     pub stopwatch: Option<fn() -> u64>,
@@ -911,6 +916,8 @@ impl<'a> Brain<'a> {
             prompt: None,
             save: None,
             search: None,
+            walk: None,
+            walked: false,
         }
     }
 
@@ -1172,6 +1179,17 @@ impl<'a> Brain<'a> {
 
     /// What reached the PC outside steno (`link::keys`): keymux's journal of hand typing.
     pub fn keys(&mut self, link: &mut BrainLink, text: &str) {
+        // Esc closes the board's window now, not behind what the window still has to read or search
+        let text = match text.strip_prefix(keys::ESCAPE) {
+            Some(rest) if self.waits() && self.prompt.is_some() => {
+                self.escape_owed(link);
+                rest
+            }
+            _ => text,
+        };
+        if text.is_empty() {
+            return;
+        }
         if self.waits() {
             self.held.push_back(Held::Keys(String::from(text)));
             return;
@@ -1179,7 +1197,61 @@ impl<'a> Brain<'a> {
         self.keys_now(link, text);
     }
 
+    /// Esc while the board's window is up and something is owed: a stroke struck in the window is being read, or its
+    /// word searched, and strokes and keys may wait behind that. The window closes now and what it put on screen is
+    /// taken back; the strokes meant for it go with it. A stroke that came after the word's Enter is not the window's
+    /// (it would have ended it): it is read as ever, and the Esc after it.
+    fn escape_owed(&mut self, link: &mut BrainLink) {
+        let searching = self.search.take().is_some();
+        if let Some(slow) = self.slow.take() {
+            self.asked.retain(|a| a.seq != slow.seq);
+        }
+        while let Some(held) = self.held.pop_front() {
+            match held {
+                // What was typed by hand meanwhile is on screen: the window takes it back too
+                Held::Keys(text) => {
+                    let typed: String = text.chars().filter(|&c| c != keys::CONFIRM).collect();
+                    self.keys_read(link, &typed);
+                }
+                stroke @ Held::Stroke(..) if searching => {
+                    self.held.push_front(stroke);
+                    break;
+                }
+                Held::Stroke(..) => {}
+            }
+        }
+        self.keys_read(link, "\u{1b}");
+        if !self.held.is_empty() {
+            self.held.push_back(Held::Keys(String::from(keys::ESCAPE)));
+        }
+        self.look_ahead();
+    }
+
+    /// The lookup window's word has a first letter (or another one, or the window is gone): the pass over the
+    /// dictionary for the words that begin so runs while the rest is typed ([`Self::read_slow`], [`LOOK_AHEAD_US`] a
+    /// go). It reads megabytes of flash, about half a second: begun at Enter, that was the wait for the answer.
+    fn look_ahead(&mut self) {
+        let word = match &self.prompt {
+            Some(p) if p.kind() == Kind::Lookup && p.stage() == Stage::Text => p.word(),
+            _ => {
+                self.walk = None;
+                self.walked = false;
+                return;
+            }
+        };
+        // With the word taken back whole the pass is kept: the same letter may well come again
+        if !word.is_empty() && !self.walk.as_ref().is_some_and(|w| w.finds(word)) {
+            self.walk = Walk::new(word);
+            self.walked = self.walk.is_none();
+        }
+    }
+
     fn keys_now(&mut self, link: &mut BrainLink, text: &str) {
+        self.keys_read(link, text);
+        self.look_ahead();
+    }
+
+    fn keys_read(&mut self, link: &mut BrainLink, text: &str) {
         for c in text.chars() {
             if self.prompt_key(link, c) {
                 continue;
@@ -1234,7 +1306,24 @@ impl<'a> Brain<'a> {
     /// Whether [`Self::read_slow`] has something to do: an answer is owed ([`Self::busy`]), a stroke is being read
     /// ahead, or a keymux reading waits to be read again by the brain.
     pub fn reading_slow(&self) -> bool {
-        self.busy() || self.ahead.is_some() || !self.checks.is_empty()
+        self.busy() || self.ahead.is_some() || self.walking() || !self.checks.is_empty()
+    }
+
+    /// Whether the pass for a word still being typed has more to read ([`Self::look_ahead`]).
+    const fn walking(&self) -> bool {
+        self.walk.is_some() && !self.walked
+    }
+
+    /// The keys of a chord begin to come up while an answer of the lookup window is on screen: whatever the stroke will
+    /// be, it takes the answer back first, so that is typed on the time the keys take.
+    pub fn chord_ends(&mut self, link: &mut BrainLink) {
+        if !self.busy()
+            && let Some(p) = &mut self.prompt
+            && p.stage() == Stage::Result
+        {
+            let ops = p.erase();
+            Self::queue_ops(link, 0, ops);
+        }
     }
 
     /// The keys of a chord are coming up (`bits`: the stroke it is so far, which it nearly always stays): read it
@@ -1445,16 +1534,14 @@ impl<'a> Brain<'a> {
             Next::Search(ops, word) => {
                 self.prompt = Some(p);
                 self.engine_times.searches += 1;
-                self.search = Some(Search {
-                    seq,
-                    word,
-                    scan: Scan::default(),
-                    found: Vec::new(),
-                });
+                let walk = self.walk.take().filter(|w| w.finds(&word));
+                let walk = walk.or_else(|| Walk::new(&word));
+                self.search = Some(Search { seq, word, walk });
                 ops
             }
         };
         Self::queue_ops(link, seq, ops);
+        self.look_ahead();
         Prompted::Taken
     }
 
@@ -1478,41 +1565,35 @@ impl<'a> Brain<'a> {
         ops.extend(shown);
     }
 
-    /// One go at a search: pieces of the packed dictionary until the go's time is up (a slice's,
-    /// [`Solver::slow_budget`]; with no clock the whole pass, which is megabytes of flash read). True when the pass
-    /// is over.
-    fn search_go(&self, search: &mut Search) -> bool {
+    /// One go at a pass over the packed dictionary, until `budget` (in the clock's unit) is up; with no clock the
+    /// whole pass, which is megabytes of flash read. True when the pass is over.
+    fn walk_go(&self, walk: &mut Walk, budget: Option<u64>) -> bool {
         let dict = self.engine.translator.dictionary();
-        let reader = self.engine.translator.reader();
-        let limit = reader
+        let limit = self
+            .engine
+            .translator
+            .reader()
             .clock
-            .zip(reader.slow_budget)
+            .zip(budget)
             .map(|((now, _), budget)| (now, now().saturating_add(budget)));
-        loop {
-            let piece = if limit.is_some() {
-                SEARCH_PIECE
-            } else {
-                usize::MAX
-            };
-            let found = &mut search.found;
-            if dict
-                .main
-                .scan(&mut search.scan, piece, &search.word, |strokes, exact| {
-                    found.push((!exact, strokes.to_vec()));
-                })
-            {
-                return true;
-            }
+        while !dict.main.walk(walk) {
             if limit.is_some_and(|(now, until)| now() >= until) {
                 return false;
             }
         }
+        true
     }
 
-    /// Every outline of `word` the dictionary (`found`: what its pass gave, [`Self::search_go`]) and its overlay
-    /// have, shortest first, written.
-    fn outlines_of(&self, word: &str, mut found: Vec<(bool, Vec<u32>)>) -> Vec<String> {
+    /// Every outline of `word` the dictionary (`walk`: its pass, over, [`Self::walk_go`]) and its overlay have,
+    /// shortest first, written.
+    fn outlines_of(&self, word: &str, walk: Option<&Walk>) -> Vec<String> {
         let dict = self.engine.translator.dictionary();
+        let mut found: Vec<(bool, Vec<u32>)> = Vec::new();
+        if let Some(walk) = walk {
+            dict.main.walked(walk, word, |strokes, exact| {
+                found.push((!exact, strokes.to_vec()));
+            });
+        }
         let overlay = dict.overlay();
         // What the overlay has an entry for is the overlay's to say
         found.retain(|(_, strokes)| overlay.entry(strokes).is_none());
@@ -1542,7 +1623,11 @@ impl<'a> Brain<'a> {
     pub fn read_slow(&mut self, link: &mut BrainLink, now_ms: u32) -> bool {
         if let Some(mut search) = self.search.take() {
             let began = self.stopwatch.map(|now| now());
-            let done = self.search_go(&mut search);
+            let budget = self.engine.translator.reader().slow_budget;
+            let done = search
+                .walk
+                .as_mut()
+                .is_none_or(|walk| self.walk_go(walk, budget));
             self.engine_times.search_goes += 1;
             if let (Some(now), Some(began)) = (self.stopwatch, began) {
                 self.engine_times.search_max_us = self
@@ -1554,7 +1639,7 @@ impl<'a> Brain<'a> {
                 self.search = Some(search);
                 return true;
             }
-            let outlines = self.outlines_of(&search.word, search.found);
+            let outlines = self.outlines_of(&search.word, search.walk.as_ref());
             if let Some(p) = &mut self.prompt {
                 let ops = p.answer(&search.word, &outlines);
                 Self::queue_ops(link, search.seq, ops);
@@ -1572,6 +1657,14 @@ impl<'a> Brain<'a> {
                 if self.takes_back(repeat::NO) {
                     self.go_ahead(link, bits, now_ms);
                 }
+                return true;
+            }
+            // The word being typed: the dictionary's pass for it
+            if self.walking()
+                && let Some(mut walk) = self.walk.take()
+            {
+                self.walked = self.walk_go(&mut walk, Some(LOOK_AHEAD_US));
+                self.walk = Some(walk);
                 return true;
             }
             // Nothing at all: a go at reading a keymux reading again
@@ -2218,6 +2311,8 @@ impl<'a> Brain<'a> {
         self.asked.clear();
         self.slow = None;
         self.search = None;
+        self.walk = None;
+        self.walked = false;
         self.ahead = None;
         self.ahead_done = None;
         // The text it typed is not where the caret is any more
