@@ -71,6 +71,8 @@ enum Item {
         /// brain stalled before it could answer). Only the brain may have it again (it drops a stroke it already read,
         /// `Session::on_frame`); handed to keymux it could be typed twice ([`HandsLink::take_unsent`]).
         sent: bool,
+        /// Esc was pressed since ([`HandsLink::escape`])
+        before_esc: bool,
     },
     /// Typed by hand (`link::keys`), as UTF-8
     Key {
@@ -261,9 +263,15 @@ pub struct HandsLink {
     handed_len: usize,
     /// The strokes last sent, by frame `seq`: which stroke an answer is for
     sent: [(u16, u32); SENT],
+    /// Which of `sent` were struck before the last Esc, a bit each
+    sent_before_esc: u8,
     sent_at: usize,
     /// The stroke the last [`Event::Output`] or command was for (0: not known)
     answered: u32,
+    /// ... and whether Esc was pressed since that stroke
+    answered_before_esc: bool,
+    /// An Esc the brain was told of, for keymux ([`HandsLink::take_escape`])
+    escaped: bool,
     /// The brain has been up before: a Hello now says so (`link::hello::RESUME`)
     resumed: bool,
     /// When the brain was last lost, until it is up again ([`HandsLink::takes_strokes`])
@@ -425,8 +433,11 @@ impl HandsLink {
             handed: [(0, 0, 0); HANDOFF],
             handed_len: 0,
             sent: [(0, 0); SENT],
+            sent_before_esc: 0,
             sent_at: 0,
             answered: 0,
+            answered_before_esc: false,
+            escaped: false,
             resumed: false,
             lost_at: None,
             hold: false,
@@ -486,6 +497,44 @@ impl HandsLink {
     /// The stroke bits the brain's last output or command answered (0: not known).
     pub const fn answered_stroke(&self) -> u32 {
         self.answered
+    }
+
+    /// Whether Esc was pressed after the stroke the brain's last output or command answered.
+    pub const fn answered_before_esc(&self) -> bool {
+        self.answered_before_esc
+    }
+
+    /// The Esc key in steno (or in a window's typed text): it types nothing. The brain's escape, which keymux hears
+    /// of ([`Self::take_escape`]); or, while keymux has the strokes (its window is open, or the brain cannot
+    /// translate), keymux's own: no stroke has no keys, so one without is it. What the brain still answers to
+    /// strokes from before is marked ([`Self::answered_before_esc`]).
+    #[cold]
+    #[inline(never)]
+    pub fn escape(&mut self, time_ms: u32) {
+        self.sent_before_esc = u8::MAX;
+        for item in &mut self.queue {
+            if let Item::Stroke { before_esc, .. } = item {
+                *before_esc = true;
+            }
+        }
+        if let Some(InFlight {
+            what: Carried::Item(Item::Stroke { before_esc, .. }),
+            ..
+        }) = self.in_flight.as_mut()
+        {
+            *before_esc = true;
+        }
+        if self.divert {
+            let _ = self.stroke(0, link::repeat::NO, time_ms);
+        } else {
+            self.escaped = true;
+            let _ = self.key(link::keys::ESCAPE);
+        }
+    }
+
+    /// Whether an Esc went to the brain since the last call.
+    pub const fn take_escape(&mut self) -> bool {
+        core::mem::replace(&mut self.escaped, false)
     }
 
     /// Hand strokes to keymux instead of the brain (or stop): the brain's dictionary is being rewritten.
@@ -624,6 +673,7 @@ impl HandsLink {
             repeat,
             time_ms,
             sent: false,
+            before_esc: false,
         })
     }
 
@@ -757,6 +807,7 @@ impl HandsLink {
                     bits,
                     repeat,
                     time_ms,
+                    before_esc,
                     ..
                 }),
             ..
@@ -767,6 +818,7 @@ impl HandsLink {
                 repeat,
                 time_ms,
                 sent: true,
+                before_esc,
             };
             // The stroke goes back to the front, for when the brain is back (or the caller's fallback)
             self.queue_head = (self.queue_head + STROKES - 1) % STROKES;
@@ -936,8 +988,13 @@ impl HandsLink {
                 });
             if let Some(w) = next {
                 seq = self.seq.next();
-                if let Carried::Item(Item::Stroke { bits, .. }) = w {
+                if let Carried::Item(Item::Stroke {
+                    bits, before_esc, ..
+                }) = w
+                {
                     self.sent[self.sent_at] = (seq, bits);
+                    self.sent_before_esc = self.sent_before_esc & !(1 << self.sent_at)
+                        | u8::from(before_esc) << self.sent_at;
                     self.sent_at = (self.sent_at + 1) % SENT;
                 }
                 if let Carried::Extra(e) = w
@@ -1090,11 +1147,12 @@ impl HandsLink {
             self.heard_seq = Some(header.seq);
         }
         if let Message::Output { stroke_seq, .. } | Message::Command { stroke_seq, .. } = message {
-            self.answered = self
+            let at = self
                 .sent
                 .iter()
-                .find(|(seq, bits)| *seq == stroke_seq && *bits != 0)
-                .map_or(0, |&(_, bits)| bits);
+                .position(|(seq, bits)| *seq == stroke_seq && *bits != 0);
+            self.answered = at.map_or(0, |i| self.sent[i].1);
+            self.answered_before_esc = at.is_some_and(|i| self.sent_before_esc & 1 << i != 0);
         }
         let text = |b: &'a [u8]| core::str::from_utf8(b).unwrap_or("");
         match message {

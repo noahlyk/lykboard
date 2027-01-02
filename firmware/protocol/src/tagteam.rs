@@ -189,6 +189,10 @@ pub mod caps {
     /// keymux's window takes typed text ([`super::cmd::CAPTURE`] `[0x92, 2]`): the board's steno keys type plain QWERTY
     /// keys into it while it is open, and are steno again when it closes.
     pub const TEXT_ENTRY: u32 = 1 << 17;
+    /// The board tells keymux of its Esc in steno, which its brain obeys ([`super::StrokeEcho::ESCAPE`]), and marks
+    /// what strokes from before it still type ([`super::StrokeEcho::before_esc`]): keymux's overlay lets go of the
+    /// keys it shows, as for Esc on its own steno layer.
+    pub const ESC_ECHO: u32 = 1 << 18;
 }
 
 /// What [`cmd::CAPTURE`] asks for (byte 1).
@@ -348,23 +352,35 @@ impl TypeTest {
 pub const ECHO_TEXT: usize = REPORT_LEN - 9;
 
 /// What a stroke typed on the board (0x8F, unasked, only with [`caps::STROKE_ECHO`] agreed; display only):
-/// `[1]` flags (bit 0 more pieces of the same output follow, bit 1 the text is a key combination)
-/// `[2..6]` stroke bits (keymux's; 0: not known) `[6..8]` backspaces `[8]` length `[9..]` UTF-8.
+/// `[1]` flags (bit 0 more pieces of the same output follow, bit 1 the text is a key combination; with
+/// [`caps::ESC_ECHO`] agreed too: bit 2 no stroke but the board's Esc ([`StrokeEcho::ESCAPE`]), bit 3 Esc was pressed
+/// since the stroke) `[2..6]` stroke bits (keymux's; 0: not known) `[6..8]` backspaces `[8]` length `[9..]` UTF-8.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StrokeEcho<'a> {
     pub more: bool,
     pub combo: bool,
+    /// Esc was pressed after the stroke, before this answer came: keymux writes its line and lights nothing.
+    pub before_esc: bool,
     pub bits: u32,
     pub backspaces: u16,
     pub text: &'a [u8],
 }
 
 impl StrokeEcho<'_> {
+    /// The board's Esc in steno: a report of its own, which may come between the pieces of an answer and is none of
+    /// them.
+    pub const ESCAPE: [u8; REPORT_LEN] = {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::STROKE_ECHO;
+        r[1] = 1 << 2;
+        r
+    };
+
     /// Text past [`ECHO_TEXT`] bytes is cut.
     pub fn encode(&self) -> [u8; REPORT_LEN] {
         let mut r = [0u8; REPORT_LEN];
         r[0] = cmd::STROKE_ECHO;
-        r[1] = u8::from(self.more) | u8::from(self.combo) << 1;
+        r[1] = u8::from(self.more) | u8::from(self.combo) << 1 | u8::from(self.before_esc) << 3;
         r[2..6].copy_from_slice(&self.bits.to_le_bytes());
         r[6..8].copy_from_slice(&self.backspaces.to_le_bytes());
         let n = self.text.len().min(ECHO_TEXT);

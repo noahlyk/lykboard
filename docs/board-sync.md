@@ -37,6 +37,7 @@ the board answers with its own. A job runs only when both sides set its bit.
 | 15 | `STROKE_CAPTURE` | the firmware drives a brain: keymux takes the strokes while its lookup or add window is open (`0x92`, below) |
 | 16 | `SOLVER_RACE` | the brain races keymux on solver questions (`0x82`) |
 | 17 | `TEXT_ENTRY` | the firmware drives a brain: while keymux's window takes typed text the steno keys are plain keys (`0x92` `[1] = 2`, below) |
+| 18 | `ESC_ECHO` | the firmware drives a brain: it tells keymux of Esc in steno, for the overlay (`0x8F` bits 2 and 3, below) |
 
 **The caps are not fixed for a connection.** `STENO_ON_BOARD`, `DICT_OVERLAY` and `SOLVER_OFFLOAD` follow the brain,
 which is up seconds after the board and can reset on its own. keymux sends the hello again every second while
@@ -332,13 +333,26 @@ With `STROKE_ECHO` agreed the board sends, after it has queued the typing, what 
 
 | code | name | board to host, unasked, no answer |
 |---|---|---|
-| 0x8F | StrokeEcho | `[1]` bit 0 more pieces follow, bit 1 the text is a key combination `[2..6]` stroke bits (0: not known) `[6..8]` backspaces `[8]` length `[9..]` UTF-8 (55 bytes a report) |
+| 0x8F | StrokeEcho | `[1]` bit 0 more pieces follow, bit 1 the text is a key combination, bit 2 no stroke but the board's Esc, bit 3 Esc was pressed since the stroke (bits 2 and 3 only with `ESC_ECHO`) `[2..6]` stroke bits (0: not known) `[6..8]` backspaces `[8]` length `[9..]` UTF-8 (55 bytes a report) |
 
 keymux only shows it (overlay tape and keyboard); it types nothing from it. Each stroke's answer is one echo: every
 piece but the last has bit 0 set, a key combination's too, and a stroke that types nothing (a mode change, a capital
 for the next word, an engine command) still ends with one empty echo, so keymux's preview translator strikes every
 board stroke exactly once. Engine commands come as `0x86`, and keymux runs the overlay's own (`overlay_control:...`)
 itself. The overlay shows the steno layer while the heartbeat reports the steno profile.
+
+**Esc.** In steno the board's Esc types nothing and is the brain's `{:normal}` (link key `ESCAPE`). With `ESC_ECHO`
+agreed keymux hears of it too: one `0x8F` with bit 2 and nothing else, as the key goes down. Its overlay then does what
+Esc on keymux's own steno layer does: no key lit, no last stroke, no preview; the tape keeps its lines and gets none.
+Keys still down show nothing until every key has been up (the board makes no stroke of them).
+
+- The report may come between the pieces of an answer and is none of them.
+- The brain may still owe answers to strokes from before the Esc (a slow solver reading). They come with bit 3: keymux
+  writes their tape line and lights nothing, so the keyboard stays clear.
+- While keymux has the strokes (`0x92`, or the brain down) Esc is the `0x8E` with stroke bits 0 instead, never both.
+- The top-left key and Esc in the brain's own window count as Esc here, as they do for the brain. Fn+Esc (Caps Lock)
+  and an Esc a keymap or layer binds do not.
+- Without the bit on either side nothing is sent and the overlay keeps the last stroke, as before.
 
 ### What reached the PC besides the board: keymux to the board
 

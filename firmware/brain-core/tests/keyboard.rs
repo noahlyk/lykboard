@@ -344,9 +344,15 @@ impl Board {
 
     /// keymux says hello (and keeps saying it is there).
     fn keymux(&mut self) {
+        self.keymux_with(
+            caps::STENO_ON_BOARD | caps::UNICODE | caps::STROKE_CAPTURE | caps::TEXT_ENTRY,
+        );
+    }
+
+    fn keymux_with(&mut self, host_caps: u32) {
         let hello = Hello {
             version: TAGTEAM_VERSION,
-            caps: caps::STENO_ON_BOARD | caps::UNICODE | caps::STROKE_CAPTURE | caps::TEXT_ENTRY,
+            caps: host_caps,
             blob_id: 0,
             dict_version: 0,
             board_fw: b"t",
@@ -987,6 +993,33 @@ fn the_esc_key_in_steno_is_keymuxs_escape() {
         "and and cat and -PB and `and`",
         "undo goes on: the history is kept"
     );
+}
+
+/// keymux hears of the Esc the brain obeys (`ESC_ECHO`), after what was struck before it: its overlay lets go of the
+/// keys it shows. Nothing is typed, no stroke is made of the keys held, and steno goes on.
+#[test]
+fn keymux_hears_of_esc_in_steno_and_the_board_goes_on_as_ever() {
+    let mut b = Board::new();
+    b.keymux_with(caps::STENO_ON_BOARD | caps::STROKE_ECHO | caps::ESC_ECHO);
+    b.reports.clear();
+    let echoes = |b: &mut Board| {
+        core::mem::take(&mut b.reports)
+            .iter()
+            .filter(|r| r[0] == cmd::STROKE_ECHO)
+            .map(|r| (r[1], u32::from_le_bytes([r[2], r[3], r[4], r[5]])))
+            .collect::<Vec<_>>()
+    };
+    let kat = Layout::lyk().parse_stroke("KAT").unwrap();
+    b.strike("KAT");
+    let held = Board::keys_of("TKOG");
+    b.set(&held, true);
+    b.esc();
+    b.set(&held, false);
+    b.wait(40);
+    assert_eq!(b.screen, "cat");
+    assert_eq!(echoes(&mut b), [(0, kat), (0b100, 0)]);
+    assert_eq!(b.strike("KAT"), "cat cat");
+    assert_eq!(echoes(&mut b), [(0, kat)]);
 }
 
 /// The owner's lookup strokes (PHRUP opens, PHR*UP toggles and PHRUPD closes, the last two sent when their first key

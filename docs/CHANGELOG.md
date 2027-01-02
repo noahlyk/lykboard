@@ -2,6 +2,15 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits, from `private/purchased.md` and from re-running the checks on the dates named; current status and open items are in `STATUS.md`. The keyboard PCB and the FR4 plate are ordered and shipped (12-13, 12-16); nothing has been assembled and no firmware has run on a board. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2027-01-01 (Esc on the board clears keymux's overlay)
+
+- **The bug:** with steno on the board, Esc went to the brain only. keymux never heard of it, and its overlay kept the last stroke's keys lit.
+- **Now** (tag-team cap 18 `ESC_ECHO`, `docs/board-sync.md`): the board sends keymux one `0x8F` with bit 2 as Esc goes down. The overlay lets go of its lit keys, the last stroke, the preview and a stroke in progress; the tape keeps its lines. The brain gets its escape as before, nothing is typed, and while keymux's window is open Esc is still the one stroke with no keys.
+- **A late answer** to a stroke from before the Esc carries bit 3: its tape line is written, its keys are not lit again.
+- **Old with new:** nothing is sent unless both sides have the bit; either one older behaves as before.
+- **Brain unchanged:** only the F723 needs flashing, and keymux its branch `fix/board-esc-clears-overlay`. Not flashed, not tried on the board.
+- **Tests:** `hands/tests/escape.rs`, `brain-core/tests/keyboard.rs` (with the real brain), keymux's `daemon/boards.rs` and `lykboard/end_to_end_tests.rs`.
+
 ## 2026-12-31 (case back to the plate 1.30 above the PCB; upper spacers back)
 
 - **Why:** the 3.60 mm gap the case was raised for on 12-29 was a mounting mistake, not the switch: the plate lay on top of the rims of switches already in the board. The switches clip into the plate from above first (Gateron: rim to case bottom 2.50, plate 1.20, so 1.30). Found and confirmed by the owner, one switch tried.

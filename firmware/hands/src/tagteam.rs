@@ -223,6 +223,9 @@ pub struct TagTeam {
     capture_ms: u32,
 }
 
+/// The board's Esc goes to keymux as an echo of its own.
+const ESC_ECHO: u32 = caps::STROKE_ECHO | caps::ESC_ECHO;
+
 /// Milliseconds from `since` to `now_ms`, 0 when `since` is the later of the two.
 ///
 /// The link task reads its clock before it clocks a frame (about 0.2 ms) and handles the frame with that reading;
@@ -325,7 +328,8 @@ impl TagTeam {
                 | caps::KEYS_MIRROR
                 | caps::HOST_KEYS
                 | caps::STROKE_CAPTURE
-                | caps::TEXT_ENTRY;
+                | caps::TEXT_ENTRY
+                | caps::ESC_ECHO;
         }
         // The brain cannot translate while its dictionary is rewritten: steno is not on the board then
         if alive && self.brain.caps & sl::caps::ENGINE != 0 && !self.dict_updating() {
@@ -390,16 +394,19 @@ impl TagTeam {
     /// reports.
     fn echo(
         &mut self,
-        bits: u32,
+        link: &HandsLink,
         backspaces: u16,
         text: &str,
         more: bool,
         combo: bool,
         now_ms: u32,
     ) {
-        if self.agreed(true, now_ms) & caps::STROKE_ECHO == 0 {
+        let agreed = self.agreed(true, now_ms);
+        if agreed & caps::STROKE_ECHO == 0 {
             return;
         }
+        let bits = link.answered_stroke();
+        let before_esc = agreed & caps::ESC_ECHO != 0 && link.answered_before_esc();
         let count = sl::text_pieces(text, tt::ECHO_TEXT).count().max(1);
         if self.out_len + count > OUTBOX - 2 {
             self.reports_dropped += 1;
@@ -410,6 +417,7 @@ impl TagTeam {
             let report = tt::StrokeEcho {
                 more: more || i + 1 < count,
                 combo,
+                before_esc,
                 bits,
                 backspaces: if i == 0 { backspaces } else { 0 },
                 text: pieces.next().unwrap_or("").as_bytes(),
@@ -1082,19 +1090,12 @@ impl TagTeam {
                 backspaces,
                 text,
                 more,
-            } => self.echo(
-                link.answered_stroke(),
-                backspaces,
-                text,
-                more,
-                false,
-                now_ms,
-            ),
+            } => self.echo(link, backspaces, text, more, false, now_ms),
             Event::Command {
                 kind: sl::CommandKind::KeyCombo,
                 text,
                 more,
-            } => self.echo(link.answered_stroke(), 0, text, more, true, now_ms),
+            } => self.echo(link, 0, text, more, true, now_ms),
             Event::DictReply { report } => {
                 // The answer to the request in flight (a late one, after a timeout, is dropped)
                 if let Some((_, _, since)) = self
@@ -1304,6 +1305,9 @@ impl TagTeam {
         // Stroke handoff: while the brain cannot translate and keymux takes them, or keymux's window is open,
         // strokes go to keymux
         link.set_divert(self.handing_off(alive, now_ms));
+        if link.take_escape() && self.agreed(alive, now_ms) & ESC_ECHO == ESC_ECHO {
+            self.push(tt::StrokeEcho::ESCAPE);
+        }
         let lost = self.brain_lost(alive, now_ms);
         // Strokes queued for a brain that was lost go first: they are older
         while lost && let Some(bits) = link.take_unsent(now_ms) {

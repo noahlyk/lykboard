@@ -578,13 +578,7 @@ impl ScanKeys {
         let pressed_esc = esc && !self.esc_down;
         self.esc_down = esc;
         if pressed_esc {
-            if link.diverting() {
-                // keymux has the strokes (its window is open, or the brain cannot translate): no stroke has no keys,
-                // so this one is its escape
-                let _ = link.stroke(0, repeat::NO, ms);
-            } else {
-                link.key(typed::ESCAPE);
-            }
+            link.escape(ms);
         }
         // Steno was left with keys still down: the stroke is abandoned (keymux `leave_mid_stroke: Discard`), and
         // keys pressed before every key is up make none
@@ -660,11 +654,7 @@ impl ScanKeys {
             if esc {
                 self.text_off = true;
                 self.touched = true;
-                if link.diverting() {
-                    let _ = link.stroke(0, repeat::NO, ms);
-                } else {
-                    let _ = link.key(typed::ESCAPE);
-                }
+                link.escape(ms);
             } else {
                 let _ = link.key(typed::CONFIRM);
             }

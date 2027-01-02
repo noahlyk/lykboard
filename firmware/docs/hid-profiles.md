@@ -607,7 +607,7 @@ fitted), `NoBrain` (15) to updates and the ROM loader. Without keymux nothing wa
 | 0x87 | UnicodeMode | `[1]` 0 ascii, 1 linux, 2 windows, 3 mac, 0xFF only ask (saved on the board; used without keymux) | `[2]` mode |
 | 0x88-0x8C | DictStatus, DictWrite, DictGet, DictList, DictClear | the brain's dictionary overlay: [`docs/board-sync.md`](../../docs/board-sync.md) "Reports" | `[2]` brain code `[3]` request id, then fields |
 | 0x8D | SettingsFingerprint | `[1]` id | `[2]` 0 `[3]` id `[4..8]` FNV-1a hash of the stored settings (calibration excluded) `[8..12]` image sequence `[12]` bit 0 stored |
-| 0x8F | StrokeEcho | (board to host, with `STROKE_ECHO` (cap bit 11) agreed; display only) `[1]` bit 0 more pieces, bit 1 key combination `[2..6]` stroke bits `[6..8]` backspaces `[8]` len `[9..]` UTF-8 the stroke typed | none |
+| 0x8F | StrokeEcho | (board to host, with `STROKE_ECHO` (cap bit 11) agreed; display only) `[1]` bit 0 more pieces, bit 1 key combination, bit 2 the board's Esc, bit 3 Esc came after the stroke (2 and 3 with `ESC_ECHO`, cap bit 18) `[2..6]` stroke bits `[6..8]` backspaces `[8]` len `[9..]` UTF-8 the stroke typed | none |
 | 0x8E | Stroke | (board to host, during a full dictionary push with `STROKE_HANDOFF` agreed) `[2..6]` stroke bits `[6]` repeat `[7..11]` board ms | none |
 | 0x90 | HostKeys | (host to board, with `HOST_KEYS` (cap bit 13) agreed) `[1]` len `[2..]` UTF-8 in the link's `keys` language: `\u{c}` focus moved, `\u{e}` a mouse click, for the brain's history | `[1]` status |
 | 0x91 | HostLevels | (host to board, with `HOST_LEVELS` (cap bit 14) agreed) `[1]` known bits (volume, microphone, display) `[2]` muted bits `[3..9]` three levels, 0-1000 LE, for the knob meters | `[1]` status |
@@ -618,7 +618,7 @@ through), 4 solver offload, 5 brain update, 6 ROM loader; tag-team version 3 add
 keymap (the board's typing is final: keymux backs off), 9 stroke handoff, 10 settings sync, 11 stroke echo, 12 keys mirror
 (the steno keys also on Plover HID while keymux asks, for its overlay; `docs/board-sync.md`), 13 host keys (keymux tells the
 brain when the focus moved or the mouse clicked), 14 host levels, 15 stroke capture, 16 solver race (below; it replaces bit 4,
-which no brain offers now). keymux counts as there for 3 s after any request or
+which no brain offers now), 17 text entry, 18 Esc echo (Esc in steno clears keymux's overlay). keymux counts as there for 3 s after any request or
 heartbeat (0x62); then the agreed set is 0 and the brain is told so.
 
 **Updates** (0x83): begin, then chunks of up to 56 bytes in order (`offset` = bytes sent before), then commit. The

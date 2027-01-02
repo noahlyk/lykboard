@@ -2349,6 +2349,7 @@ mod tests {
         let want = tagteam::StrokeEcho {
             more: false,
             combo: false,
+            before_esc: false,
             bits: lyk("TKOG"),
             backspaces: 0,
             text: b" dog",
