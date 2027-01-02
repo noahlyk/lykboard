@@ -1199,10 +1199,11 @@ impl<'a> Brain<'a> {
 
     /// Esc while the board's window is up and something is owed: a stroke struck in the window is being read, or its
     /// word searched, and strokes and keys may wait behind that. The window closes now and what it put on screen is
-    /// taken back; the strokes meant for it go with it. A stroke that came after the word's Enter is not the window's
-    /// (it would have ended it): it is read as ever, and the Esc after it.
+    /// taken back; the strokes meant for it go with it. A stroke that came after the Enter that ends the
+    /// window is not the window's: it is read as ever, and the Esc after it. (What that Enter was to save is not saved.)
     fn escape_owed(&mut self, link: &mut BrainLink) {
-        let searching = self.search.take().is_some();
+        // Enter ended the window before what came after it
+        let mut ended = self.search.take().is_some();
         if let Some(slow) = self.slow.take() {
             self.asked.retain(|a| a.seq != slow.seq);
         }
@@ -1210,10 +1211,11 @@ impl<'a> Brain<'a> {
             match held {
                 // What was typed by hand meanwhile is on screen: the window takes it back too
                 Held::Keys(text) => {
+                    ended |= text.contains(keys::CONFIRM) && self.text_entry();
                     let typed: String = text.chars().filter(|&c| c != keys::CONFIRM).collect();
                     self.keys_read(link, &typed);
                 }
-                stroke @ Held::Stroke(..) if searching => {
+                stroke @ Held::Stroke(..) if ended => {
                     self.held.push_front(stroke);
                     break;
                 }

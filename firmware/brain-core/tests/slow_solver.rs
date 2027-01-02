@@ -582,6 +582,59 @@ fn esc_does_not_wait_for_a_stroke_the_window_still_reads() {
     }
 }
 
+/// The same with Enter pressed behind the stroke still read, and a stroke after that: Enter was the end of the window, so
+/// the stroke after it is typed as ever (and the Esc after that is not the window's).
+#[test]
+fn a_stroke_after_a_waiting_enter_is_kept() {
+    use steno_brain_core::link::{BrainLink, Out};
+    use steno_protocol::link::keys;
+    let Some((lex, _)) = images() else {
+        eprintln!("skipped: LYK_LEXICON and LYK_DICT not set");
+        return;
+    };
+    let stroke = |s: &str| Layout::lyk().parse_stroke(s).expect("a stroke");
+    let mut dict = steno_engine::dict::Builder::new();
+    dict.add_table([
+        (vec![1], "{:add_translation}".into()),
+        (vec![stroke("KAT")], "cat".into()),
+    ]);
+    let image: &'static [u8] = Box::leak(dict.finish(1).into_boxed_slice());
+    let mut b = brain(lex, image, Clock::Board);
+    let mut link = BrainLink::new();
+    for (seq, bits) in [(1, 1), (2, stroke("KAT")), (3, 1)] {
+        b.stroke(&mut link, seq, bits, 0, 0);
+    }
+    assert!(b.text_entry(), "the translation");
+    let mut seq = 4;
+    while !b.busy() && seq < 40 {
+        b.stroke(&mut link, seq, stroke("STWEU") | 1 << (seq % 22), 0, 0);
+        seq += 1;
+    }
+    assert!(b.busy(), "a stroke the solver needs long for");
+    b.stroke(&mut link, seq, stroke("STWEU"), 0, 0);
+    b.keys(&mut link, &keys::CONFIRM.to_string());
+    b.stroke(&mut link, seq + 1, stroke("KAT"), 0, 0);
+    b.keys(&mut link, &keys::ESCAPE.to_string());
+    assert!(b.prompt().is_none(), "closed at once");
+    while b.reading_slow() {
+        b.read_slow(&mut link, 0);
+    }
+    let mut screen = String::new();
+    for out in link.take_queued() {
+        if let Out::Output {
+            backspaces, text, ..
+        } = out
+        {
+            for _ in 0..backspaces {
+                assert!(screen.pop().is_some(), "the application's text");
+            }
+            screen.push_str(&text);
+        }
+    }
+    assert_eq!(screen.trim(), "cat");
+    assert!(b.take_save().is_none(), "Esc: nothing is saved");
+}
+
 /// lyk's backups (outline -> word, the words its rules make outlines for that no dictionary holds: the solver's), every
 /// `step`th, as lyk's notation reads them.
 fn runs(dict: &'static [u8], step: usize) -> Option<Vec<Vec<u32>>> {
