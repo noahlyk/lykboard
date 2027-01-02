@@ -692,7 +692,11 @@ impl ScanKeys {
             if !keys[i] || self.layered[i] {
                 continue;
             }
-            let esc = i == ESC;
+            // Down in the keymap already: it went down as another layer's key (outside steno nothing is `layered`)
+            if layers.holds(i) {
+                continue;
+            }
+            let esc = i == ESC && !layers.binds(i);
             if !esc && (self.text_host || !layers.enters(i)) {
                 continue;
             }

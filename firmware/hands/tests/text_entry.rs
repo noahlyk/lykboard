@@ -232,6 +232,29 @@ fn fn_esc_is_still_caps_lock() {
     assert_eq!(b.reports, [vec![k::Q], vec![]], "still typed text");
 }
 
+/// The same with the typing profile on while the board's window takes text, whichever of the two keys comes up first.
+#[test]
+fn fn_esc_is_still_caps_lock_in_the_typing_profile() {
+    for fn_first in [false, true] {
+        let mut b = Board::in_slot(TYPING, true);
+        b.keys.set_text_entry(false, true);
+        b.scan();
+        told(&mut b);
+        b.clear();
+        b.set(FN, true);
+        b.set(ESC, true);
+        b.wait(5);
+        b.set(if fn_first { FN } else { ESC }, false);
+        b.wait(5);
+        b.set(if fn_first { ESC } else { FN }, false);
+        b.wait(5);
+        assert!(b.seen.contains(&k::CAPS_LOCK), "{fn_first}");
+        assert!(!key_told(&told(&mut b), typed::ESCAPE), "{fn_first}");
+        b.tap(ESC);
+        assert!(key_told(&told(&mut b), typed::ESCAPE), "Esc alone is");
+    }
+}
+
 /// A letter still held when Enter or Esc is pressed (the next key rolled over it) comes before it for the brain, also
 /// a home-row one, which the keymap types only as it is let go: Enter searched for the word without it, and after Esc
 /// it was on screen once the brain had counted what to take back.
