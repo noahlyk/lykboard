@@ -254,6 +254,8 @@ pub struct HandsLink {
     brain_busy: bool,
     /// The brain's last frame said its own window takes typed text (`flags::TEXT_ENTRY`)
     brain_text: bool,
+    /// It said that window is up at all (`flags::WINDOW`)
+    brain_window: bool,
     /// Characters typed by hand into that window since it began to ([`Self::window_typed`])
     window_typed: u16,
     /// The brain's uptime in its last heartbeat: a smaller one means it restarted
@@ -430,6 +432,7 @@ impl HandsLink {
             patient: false,
             brain_busy: false,
             brain_text: false,
+            brain_window: false,
             window_typed: 0,
             last_uptime: None,
             divert: false,
@@ -584,6 +587,11 @@ impl HandsLink {
     /// (`flags::TEXT_ENTRY`): the steno keys are plain keys meanwhile.
     pub fn brain_text_entry(&self, now_ms: u32) -> bool {
         self.brain_text && self.alive(now_ms)
+    }
+
+    /// The same for that window at any stage (`flags::WINDOW`).
+    pub fn brain_window(&self, now_ms: u32) -> bool {
+        self.brain_window && self.alive(now_ms)
     }
 
     const fn resend_ms(&self) -> u32 {
@@ -803,6 +811,7 @@ impl HandsLink {
         self.engine = false;
         self.brain_busy = false;
         self.brain_text = false;
+        self.brain_window = false;
         self.last_uptime = None;
         self.hello_sent_ms = None;
         // `heard_seq` stays: the Hello's ack tells a brain that did not restart which of its frames arrived, so it
@@ -1126,6 +1135,7 @@ impl HandsLink {
             self.window_typed = 0;
         }
         self.brain_text = text;
+        self.brain_window = header.flags & link::flags::WINDOW != 0;
         // A heartbeat's uptime that went back: the brain restarted (a committed update, a crash) inside the time
         // it takes to be called lost, so it has not heard our Hello: say it again
         if let Message::Heartbeat { uptime_ms } = message {

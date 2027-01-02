@@ -204,6 +204,9 @@ pub struct ScanKeys {
     text_board: bool,
     /// Esc ended the typed text here, until neither window asks for it
     text_off: bool,
+    /// The brain's own window was up at the last scan, and a profile it must not reach has ended it ([`Self::set_window`])
+    window: bool,
+    left: bool,
     /// Esc or Enter for the brain's window (`link::keys`), and when it was pressed: sent once the letters of the keys
     /// still down with it are out ([`Self::text_key`])
     owed: Option<(char, u32)>,
@@ -246,6 +249,8 @@ impl ScanKeys {
             text_host: false,
             text_board: false,
             text_off: false,
+            window: false,
+            left: false,
             owed: None,
             held: HeldKeys::new(),
             holding: false,
@@ -315,6 +320,26 @@ impl ScanKeys {
         if !host && !board {
             self.text_off = false;
         }
+    }
+
+    /// The brain's own window was up at the last scan: [`Self::set_window`] is to be called though it is not now.
+    pub const fn window_up(&self) -> bool {
+        self.window
+    }
+
+    /// The brain's own window is `up`, at any stage, or not. In a profile that does not `host` it (gaming, raw: the keys
+    /// are a game's) it is over, without a key typed to take it back: the brain is told once that the caret is
+    /// elsewhere. True then: what is still being typed of it is to be dropped.
+    #[cold]
+    #[inline(never)]
+    pub fn set_window(&mut self, link: &mut HandsLink, up: bool, host: bool, _ms: u32) -> bool {
+        self.window = up;
+        self.left &= up;
+        if !up || host || self.left {
+            return false;
+        }
+        self.left = link.key(typed::FENCE);
+        self.left
     }
 
     /// A window takes typed text now ([`Mode::Text`]): the keys go through the typing profile's keymap

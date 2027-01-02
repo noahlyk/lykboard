@@ -706,6 +706,8 @@ board always ends it at once and closes the window.
     board (the board must know how many characters are on screen to erase them). With nothing typed Backspace does
     nothing: the prompt and your text before it stay, and the window too.
   - A click or window switch ends either one without erasing what it typed (and the keys are steno again).
+  - So does switching to the gaming or raw profile: nothing is typed into the game to erase it, every key is the game's
+    at once, and what the window had typed stays where it was (delete it yourself).
 
 Only with the PC (they type nothing without it):
 

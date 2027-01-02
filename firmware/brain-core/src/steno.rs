@@ -1179,11 +1179,14 @@ impl<'a> Brain<'a> {
 
     /// What reached the PC outside steno (`link::keys`): keymux's journal of hand typing.
     pub fn keys(&mut self, link: &mut BrainLink, text: &str) {
-        // Esc closes the board's window now, not behind what the window still has to read or search
-        let text = match text.strip_prefix(keys::ESCAPE) {
-            Some(rest) if self.waits() && self.prompt.is_some() => {
-                self.escape_owed(link);
-                rest
+        // Esc closes the board's window now, not behind what the window still has to read or search. So does a caret
+        // gone elsewhere (a game's profile came on), or the answer would be typed there
+        let text = match text.chars().next() {
+            Some(c @ (keys::ESCAPE | keys::FENCE | keys::DISTRUST))
+                if self.waits() && self.prompt.is_some() =>
+            {
+                self.end_owed(link, c);
+                &text[c.len_utf8()..]
             }
             _ => text,
         };
@@ -1197,11 +1200,11 @@ impl<'a> Brain<'a> {
         self.keys_now(link, text);
     }
 
-    /// Esc while the board's window is up and something is owed: a stroke struck in the window is being read, or its
+    /// `end` (Esc; or the caret elsewhere, which takes nothing back) while the board's window is up and something is owed: a stroke struck in the window is being read, or its
     /// word searched, and strokes and keys may wait behind that. The window closes now and what it put on screen is
     /// taken back; the strokes meant for it go with it. A stroke that came after the Enter that ends the
     /// window is not the window's: it is read as ever, and the Esc after it. (What that Enter was to save is not saved.)
-    fn escape_owed(&mut self, link: &mut BrainLink) {
+    fn end_owed(&mut self, link: &mut BrainLink, end: char) {
         // Enter ended the window before what came after it
         let mut ended = self.search.take().is_some();
         if let Some(slow) = self.slow.take() {
@@ -1222,9 +1225,9 @@ impl<'a> Brain<'a> {
                 Held::Stroke(..) => {}
             }
         }
-        self.keys_read(link, "\u{1b}");
+        self.keys_read(link, &String::from(end));
         if !self.held.is_empty() {
-            self.held.push_back(Held::Keys(String::from(keys::ESCAPE)));
+            self.held.push_back(Held::Keys(String::from(end)));
         }
         self.look_ahead();
     }

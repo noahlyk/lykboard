@@ -110,8 +110,9 @@ struct Board {
     /// What a US QWERTY host shows
     screen: String,
     last: NkroReport,
-    /// The steno profile is on
+    /// The steno profile is on; if not, the gaming one, else typing
     steno: bool,
+    gaming: bool,
     flash: Mem,
     image: &'static [u8],
     /// What the board sent keymux
@@ -198,6 +199,7 @@ impl Board {
             screen: String::new(),
             last: NkroReport::default(),
             steno: true,
+            gaming: false,
         };
         board.wait(20);
         assert!(board.link.alive(board.ms));
@@ -208,9 +210,15 @@ impl Board {
     fn step(&mut self) {
         self.ms += 1;
         // As the app: a window that takes typed text (keymux's or the brain's own) makes the steno keys plain keys
+        // (neither in the gaming profile, where the board's own closes)
+        let hosts = self.steno || !self.gaming;
+        let up = self.link.brain_window(self.ms);
+        if self.keys.set_window(&mut self.link, up, hosts, self.ms) {
+            self.typer.interrupt();
+        }
         self.keys.set_text_entry(
             self.tagteam.text_entry(self.ms),
-            self.link.brain_text_entry(self.ms),
+            self.link.brain_text_entry(self.ms) && hosts,
         );
         let map = if self.keys.text_mode() || !self.steno {
             &TYPING_MAP
@@ -367,7 +375,7 @@ impl Board {
             .collect();
         self.plain = report;
         let elsewhere = self.keys.typing_elsewhere();
-        if !elsewhere {
+        if !elsewhere && (self.steno || !self.gaming) {
             let link = &mut self.link;
             self.typist.observe(&report, 0, None, self.ms, |c| {
                 link.key(c);
@@ -1178,6 +1186,54 @@ fn a_backspace_into_the_prompt_is_mended() {
     b.esc();
     assert_eq!(b.screen, "dog");
     assert_eq!(b.strike("-G"), "dogging");
+}
+
+/// The gaming profile comes on with the board's window up, at any stage: the window is over, nothing is typed into the
+/// game to take it back, and Esc, Enter and held keys are the game's. What it had on screen stays there.
+#[test]
+fn a_game_ends_the_boards_window_and_gets_every_key() {
+    for (open, typed, left) in [
+        ("TKOG PHRAOUP", "", "doglookup? "),
+        ("TKOG PHRAOUP", "ca", "doglookup? ca"),
+        ("TKOG PHRAOUP", "cat\n", "doglookup? cat = KAT "),
+        ("TKOG PHRO*D STKPW", "", "dogoutline? STKPW"),
+    ] {
+        let mut b = Board::new();
+        b.strike(open);
+        b.type_keys(typed);
+        (b.steno, b.gaming) = (false, true);
+        b.wait(20);
+        assert_eq!(b.screen, left);
+        assert!(b.brain.prompt().is_none(), "{left}");
+        assert!(b.keys.passes_keys() && !b.keys.follows_held(), "{left}");
+        b.held[letter('w')] = true;
+        b.wait(500);
+        assert!(b.plain.contains(k::W), "held for the game");
+        b.held[letter('w')] = false;
+        b.type_keys("\n");
+        b.esc();
+        assert_eq!(b.screen, format!("{left}w\n\u{241b}"));
+        // Steno after the game: nothing is taken back where the caret is now
+        (b.steno, b.gaming) = (true, false);
+        b.wait(5);
+        b.strike("KAT");
+        assert!(
+            b.screen.starts_with(&format!("{left}w\n\u{241b}")),
+            "{}",
+            b.screen
+        );
+    }
+    // While the word is searched: no answer comes into the game
+    let mut b = Board::with_long_dict();
+    b.strike("TKOG PHRAOUP");
+    b.type_keys("c");
+    b.set(&[letter('\n')], true);
+    b.set(&[letter('\n')], false);
+    assert!(b.brain.busy(), "the search is on");
+    (b.steno, b.gaming) = (false, true);
+    b.wait(300);
+    assert_eq!(b.screen, "doglookup? c");
+    assert!(b.brain.prompt().is_none());
 }
 
 #[test]

@@ -235,6 +235,7 @@ impl Session {
         brain.read_slow(&mut self.link, now);
         self.link.set_busy(brain.busy());
         self.link.set_text_entry(brain.text_entry());
+        self.link.set_window(brain.prompt().is_some());
     }
 
     /// A first-up question: the answer (and the entry's rule, for an F723 that reads it), and the chord is read ahead
@@ -439,6 +440,7 @@ impl Session {
         }
         self.link.set_busy(brain.busy());
         self.link.set_text_entry(brain.text_entry());
+        self.link.set_window(brain.prompt().is_some());
     }
 }
 

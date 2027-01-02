@@ -79,6 +79,9 @@ pub mod flags {
     /// QWERTY keys until a frame comes without it, keeps Esc and Enter (`keys::ESCAPE`, `keys::CONFIRM`) and tells
     /// the brain. An older F723 ignores it.
     pub const TEXT_ENTRY: u8 = 1 << 3;
+    /// (brain) Its own add or lookup window is up, whatever it waits for: the F723 tells the brain when a profile comes
+    /// on that the window must not reach (`keys::FENCE`). An older F723 ignores it.
+    pub const WINDOW: u8 = 1 << 4;
 }
 
 /// Capability bits of the brain, sent in [`Message::HelloReply`].

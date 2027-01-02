@@ -148,8 +148,11 @@ pub fn before_scan(
         // keymux's overlay asks for the steno keys as they change: Plover HID mirrors them
         s.keys.set_keys_mirror(s.tagteam.keys_mirror(ms));
         // A lookup or add window takes typed text (keymux's, or the brain's own): the steno keys are plain keys
-        s.keys
-            .set_text_entry(s.tagteam.text_entry(ms), s.link.brain_text_entry(ms));
+        if s.link.brain_window(ms) || s.keys.window_up() {
+            board_window(s, slot, ms);
+        }
+        let board = s.link.brain_text_entry(ms) && hosts_window(slot);
+        s.keys.set_text_entry(s.tagteam.text_entry(ms), board);
         Before {
             brain: s.link.takes_strokes(ms) || s.link.diverting(),
             leave: s.tagteam.leave_pending(),
@@ -158,6 +161,23 @@ pub fn before_scan(
             first: s.keys.passes_keys() && s.typer.rests() && !s.tagteam.leave_pending(),
         }
     })
+}
+
+/// The brain's own window (add, lookup) is for the steno and typing profiles: in gaming and raw the keys are a game's.
+const fn hosts_window(slot: usize) -> bool {
+    slot == STENO_SLOT || slot == TYPING_SLOT as usize
+}
+
+/// The brain's own window is up (or was at the last scan): one a game's profile came on over is over, and what is still
+/// being typed of it is dropped, so nothing of it goes into the game.
+#[cold]
+#[inline(never)]
+fn board_window(s: &mut Steno, slot: usize, ms: u32) {
+    let up = s.link.brain_window(ms);
+    if s.keys.set_window(&mut s.link, up, hosts_window(slot), ms) && !s.typer.rests() {
+        s.typer.interrupt();
+        fence_if_dropped(s);
+    }
 }
 
 /// The keyboard report is the keymap's own as far as the steno side goes: the keys pass through, the typer has nothing to

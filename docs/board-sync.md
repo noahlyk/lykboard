@@ -412,7 +412,8 @@ from the board when the focus moves to another window (the `0x90` fence).
 
 ### Without keymux: add and lookup on the board
 
-While the brain's window takes typed text (the lookup's word, the add window's translation) every frame it sends has
+While the brain's window is up at all every frame has link flag `WINDOW` (bit 4): the F723 ends it with link key `FENCE`
+when the gaming or raw profile comes on (nothing is erased). While the brain's window takes typed text (the lookup's word, the add window's translation) every frame it sends has
 link flag `TEXT_ENTRY` (bit 3): the F723 makes the steno keys plain keys through the typing profile's keymap, as for
 keymux's window, and keeps Esc (link key `ESCAPE`: the prompt is erased) and Enter (link key `CONFIRM`, `U+0010`: the
 prompt is confirmed) from the PC, in any profile. Either goes out after the letters of the keys still down with it, which
