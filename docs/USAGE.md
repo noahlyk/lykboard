@@ -695,8 +695,15 @@ board always ends it at once and closes the window.
     stroke again, `text? ` then type the translation (QWERTY, Backspace takes a letter back), Enter saves it (the board
     keeps the Enter: nothing reaches the application). Saved on the board (kept over power-off, copied to
     `00-user.json` when keymux next connects). Esc, or `*` with no stroke left, cancels.
-  - lookup: `lookup? ` then type the word (QWERTY), Enter: `word = OUTLINE, OUTLINE ` (four at most), erased by the
-    next stroke (steno again by then). Esc cancels.
+  - lookup: `lookup? ` then type the word (QWERTY), Enter: `lookup? word = OUTLINE, OUTLINE ` (four at most), erased
+    by the next stroke, as its first key comes up (steno again by then). The dictionary is searched while you type the
+    word. Esc cancels.
+  - Esc in the steno profile closes either window at once: while the outline is struck, the word or translation typed,
+    the word searched, the answer shown, or the board still typing any of it. What the window typed is erased, no Esc
+    reaches the application, and the next key is a steno key, also one pressed before Esc is up. In another profile Esc
+    and Enter are the window's while it takes typed text (not with the answer on screen).
+  - A key held in the window does not repeat on the PC: a letter is let go after 0.16 s, a held Backspace repeats on the
+    board (the board must know how many characters are on screen to erase them).
   - A click or window switch ends either one without erasing what it typed (and the keys are steno again).
 
 Only with the PC (they type nothing without it):

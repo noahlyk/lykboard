@@ -415,7 +415,10 @@ from the board when the focus moves to another window (the `0x90` fence).
 While the brain's window takes typed text (the lookup's word, the add window's translation) every frame it sends has
 link flag `TEXT_ENTRY` (bit 3): the F723 makes the steno keys plain keys through the typing profile's keymap, as for
 keymux's window, and keeps Esc (link key `ESCAPE`: the prompt is erased) and Enter (link key `CONFIRM`, `U+0010`: the
-prompt is confirmed) from the PC. What the keys type reaches the screen and the prompt as hand typing. A frame without
+prompt is confirmed) from the PC, in any profile. Either goes out after the letters of the keys still down with it, which
+are let go for it; after Esc the keys are strokes again at once. What the keys type reaches the screen and the prompt as
+hand typing; a key is never held long enough for the PC to repeat it (a held Backspace repeats on the board). Output for
+no stroke (`stroke_seq` unknown or 0) that only erases first drops what the typer has not typed yet. A frame without
 the flag, or the brain lost, is steno again. An older F723 ignores the flag (the window then takes strokes).
 
 With no keymux (`STENO_ON_BOARD` not agreed) `{:add_translation}` and `{:lookup}` open the brain's own windows: a short
