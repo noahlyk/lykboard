@@ -159,13 +159,6 @@ impl Layers for Plain {
     fn enters(&self, key: usize) -> bool {
         TYPING_MAP.layers[0][key] == Action::Key(k::ENTER)
     }
-
-    fn plain(&self, key: usize) -> Option<u8> {
-        match TYPING_MAP.layers[0][key] {
-            Action::Key(u) => Some(u),
-            _ => None,
-        }
-    }
 }
 
 impl Board {
@@ -360,6 +353,10 @@ impl Board {
             if let Some(u) = tapped(map.layers[0][key]) {
                 report.set(u);
             }
+        }
+        if self.keys.follows_held() {
+            let typed = self.link.window_typed();
+            self.keys.window_report(&mut report, typed, self.ms);
         }
         if report == self.plain {
             return;
@@ -1134,6 +1131,53 @@ fn a_key_held_in_the_window_does_not_lose_it() {
     );
     b.esc();
     assert_eq!(b.screen, "dog");
+}
+
+/// Backspace with no word left: the prompt and the application's text before it stay, a tap as a held key, and the
+/// brain's record of that text too.
+#[test]
+fn backspace_stops_at_the_prompt() {
+    let bs = letter('\u{8}');
+    let mut b = Board::new();
+    b.strike("TKOG PHRAOUP");
+    assert_eq!(b.type_keys("\u{8}\u{8}\u{8}"), "doglookup? ");
+    b.held[bs] = true;
+    b.wait(1500);
+    b.held[bs] = false;
+    b.wait(20);
+    assert_eq!(b.screen, "doglookup? ", "held");
+    // Held over a word: it goes, and no more
+    b.type_keys("cat");
+    b.held[bs] = true;
+    b.wait(1500);
+    b.held[bs] = false;
+    b.wait(20);
+    assert_eq!(b.screen, "doglookup? ", "held over a word");
+    assert!(b.link.brain_text_entry(b.ms), "the window stays");
+    assert_eq!(b.type_keys("dog\n"), "doglookup? dog = TKOG ");
+    assert_eq!(b.strike("* *"), "", "the answer, then the word before it");
+    // The add window's translation the same
+    b.strike("TKOG PHRO*D STKPW PHRO*D");
+    b.held[bs] = true;
+    b.wait(800);
+    b.held[bs] = false;
+    b.wait(20);
+    assert_eq!(b.screen, "dogtext? ");
+}
+
+/// A Backspace the F723 let through (an older one): the brain writes the prompt again.
+#[test]
+fn a_backspace_into_the_prompt_is_mended() {
+    let mut b = Board::new();
+    b.strike("TKOG PHRAOUP");
+    for _ in 0..12 {
+        b.tap_plain(k::BACKSPACE);
+    }
+    b.wait(20);
+    assert_eq!(b.screen, "doglookup? ");
+    b.esc();
+    assert_eq!(b.screen, "dog");
+    assert_eq!(b.strike("-G"), "dogging");
 }
 
 #[test]

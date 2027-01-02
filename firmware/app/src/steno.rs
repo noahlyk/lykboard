@@ -326,11 +326,15 @@ fn leds() -> Option<u8> {
 /// What this scan sends the PC from the keys themselves (before the typer's text), for the brain's record of what
 /// was typed by hand. `gaming`: the gaming profile, whose keys are not text (keymux's game mode). Neither are keys
 /// typed into keymux's lookup or add window (`ScanKeys::typing_elsewhere`): they never reach the screen.
-pub fn observe(report: &NkroReport, buttons: u8, gaming: bool, ms: u32) {
+/// While the brain's own window takes them the report itself changes (`ScanKeys::window_report`).
+pub fn observe(report: &mut NkroReport, buttons: u8, gaming: bool, ms: u32) {
     STENO.lock(|s| {
         let Steno {
             link, typist, keys, ..
         } = &mut **s.borrow_mut();
+        if keys.follows_held() {
+            keys.window_report(report, link.window_typed(), ms);
+        }
         let gaming = gaming || keys.typing_elsewhere();
         let caps = leds().map(|l| l & LED_CAPS != 0);
         let report = if gaming {

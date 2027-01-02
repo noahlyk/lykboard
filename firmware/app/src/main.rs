@@ -2461,7 +2461,7 @@ fn scan_pass(
         }
         m.wheel = m.wheel.saturating_add(knob.wheel);
         m.pan = m.pan.saturating_add(knob.pan);
-        steno::observe(&r.keyboard, m.buttons, gaming, ms);
+        steno::observe(&mut r.keyboard, m.buttons, gaming, ms);
         // A knob step takes the consumer report while it is down.
         let mut consumer = if knob.consumer == 0 {
             r.consumer.usage()

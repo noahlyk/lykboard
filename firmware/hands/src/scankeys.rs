@@ -27,8 +27,9 @@ use crate::crack::Crack;
 use crate::depthstroke::DepthStroke;
 use crate::link::HandsLink;
 use crate::mode::{Mode, ModeSwitch};
+use crate::window::HeldKeys;
 use steno_common::crack::is_off;
-use steno_common::hid::key as k;
+use steno_common::hid::NkroReport;
 use steno_common::keymap::Action;
 use steno_common::keymap::Keyboard;
 use steno_common::keymaps::Keymap;
@@ -55,12 +56,6 @@ const TOP_LEFT: usize = at("R1C1");
 const ESC: usize = at("R4C1");
 const FN: usize = at("R6C11");
 
-/// How long a letter is held down for the PC in the brain's own window: less than the shortest repeat delay in use
-/// (200 ms, `crate::typist`).
-const TEXT_HOLD_MS: u32 = 160;
-/// A held Backspace there: let go after [`TEXT_HOLD_MS`], pressed again after so many steps, then every other step.
-const ERASE_STEP_MS: u32 = 24;
-const ERASE_AFTER: u32 = 6;
 /// The longest Esc or Enter waits for the letters before it.
 const OWED_MS: u32 = 50;
 
@@ -77,10 +72,6 @@ pub trait Layers {
     /// The key is Enter on the base layer and no layer above binds it.
     fn enters(&self, _key: usize) -> bool {
         false
-    }
-    /// The usage the key is, a plain key on the base layer with no layer above that binds it (a modifier is none).
-    fn plain(&self, _key: usize) -> Option<u8> {
-        None
     }
     /// A tap the keymap decided on is still on its way out.
     fn tapping(&self) -> bool {
@@ -134,15 +125,6 @@ impl Layers for KeymapLayers<'_> {
     fn enters(&self, key: usize) -> bool {
         !self.binds(key)
             && self.map.layers[0].get(key) == Some(&Action::Key(steno_common::hid::key::ENTER))
-    }
-
-    fn plain(&self, key: usize) -> Option<u8> {
-        match self.map.layers[0].get(key) {
-            Some(&Action::Key(u)) if !steno_common::hid::key::is_modifier(u) => {
-                (!self.binds(key)).then_some(u)
-            }
-            _ => None,
-        }
     }
 
     fn tapping(&self) -> bool {
@@ -225,10 +207,10 @@ pub struct ScanKeys {
     /// Esc or Enter for the brain's window (`link::keys`), and when it was pressed: sent once the letters of the keys
     /// still down with it are out ([`Self::text_key`])
     owed: Option<(char, u32)>,
-    /// Since when each plain key of the brain's window is down (in steps of 8 ms, 0: up), and its
-    /// Backspace (ms): [`Self::text_held`]
-    text_since: [u8; NUM_KEYS],
-    erasing: Option<u32>,
+    /// The keys held in the brain's window ([`Self::window_report`])
+    held: HeldKeys,
+    /// ... and whether there are any
+    holding: bool,
     /// Something outside a scan changed what the next one works with (a setter with a new value, `clear`,
     /// `reset_engine`, `send_early`): [`Self::calm`] is false until a scan has run on it ...
     touched: bool,
@@ -265,8 +247,8 @@ impl ScanKeys {
             text_board: false,
             text_off: false,
             owed: None,
-            text_since: [0; NUM_KEYS],
-            erasing: None,
+            held: HeldKeys::new(),
+            holding: false,
             touched: true,
             settling: true,
         }
@@ -339,6 +321,22 @@ impl ScanKeys {
     /// (`ProfileService::set_text_keys`) from the next scan on.
     pub fn text_mode(&self) -> bool {
         self.mode.mode() == Mode::Text
+    }
+
+    /// Whether the plain keys' report is [`Self::window_report`]'s to change.
+    pub const fn follows_held(&self) -> bool {
+        self.text_board || self.holding
+    }
+
+    /// The plain keys' `report` as the PC gets it while the brain's own window takes text (`crate::window`): before the
+    /// brain's record of hand typing is made from it. `typed`: [`HandsLink::window_typed`].
+    #[cold]
+    #[inline(never)]
+    pub fn window_report(&mut self, report: &mut NkroReport, typed: u16, ms: u32) {
+        let open = self.text_board && !self.text_host && !self.text_off;
+        self.held.report(report, open, typed, ms);
+        self.holding = self.held.busy();
+        self.touched |= self.holding;
     }
 
     /// The plain keys of this scan type into keymux's window ([`Mode::Text`] for it), not onto the screen: the
@@ -701,9 +699,6 @@ impl ScanKeys {
             self.text_key(link, keys, layers.tapping(), esc, ms);
             return;
         }
-        if self.text_board && !self.text_host {
-            self.text_held(keys, layers, ms);
-        }
     }
 
     /// Esc (`esc`) or Enter for the window. Every key down with it is let go here and stays out until it is up, and
@@ -724,8 +719,6 @@ impl ScanKeys {
             *m |= *k;
             *k = false;
         }
-        self.text_since = [0; NUM_KEYS];
-        self.erasing = None;
         self.touched = true;
         if esc {
             self.text_off = true;
@@ -759,42 +752,6 @@ impl ScanKeys {
                 }
             }
         }
-    }
-
-    /// The keys held in the brain's window. It takes its line back by counting, so the PC must not repeat a key the
-    /// board does not see repeated: a letter is let go after [`TEXT_HOLD_MS`], and a held Backspace repeats here, each
-    /// one counted. (A key held until the PC may repeat it made the brain give the window up, its text left behind.)
-    fn text_held(&mut self, keys: &mut [bool; NUM_KEYS], layers: &impl Layers, ms: u32) {
-        let now = ((ms >> 3) as u8).max(1);
-        let mut erasing = None;
-        for i in 0..NUM_KEYS {
-            if !keys[i] || self.layered[i] {
-                self.text_since[i] = 0;
-                continue;
-            }
-            match layers.plain(i) {
-                None => {}
-                Some(k::BACKSPACE) => {
-                    self.touched = true;
-                    let since = *erasing.insert(self.erasing.unwrap_or(ms));
-                    let held = ms.wrapping_sub(since);
-                    if held >= TEXT_HOLD_MS {
-                        let phase = (held - TEXT_HOLD_MS) / ERASE_STEP_MS;
-                        keys[i] = phase >= ERASE_AFTER && phase.is_multiple_of(2);
-                    }
-                }
-                Some(_) => {
-                    self.touched = true;
-                    if self.text_since[i] == 0 {
-                        self.text_since[i] = now;
-                    } else if u32::from(now.wrapping_sub(self.text_since[i])) >= TEXT_HOLD_MS >> 3 {
-                        keys[i] = false;
-                        self.muted[i] = true;
-                    }
-                }
-            }
-        }
-        self.erasing = erasing;
     }
 
     /// `down` with the keys crack assist adds (nothing without depths or with every level off). Whatever calibration

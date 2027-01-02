@@ -1431,10 +1431,20 @@ impl<'a> Brain<'a> {
                 false
             }
             c => {
-                if !p.by_hand(c) {
-                    self.prompt = None;
+                if p.by_hand(c) {
+                    let ops = p.mend();
+                    if !ops.is_empty() {
+                        Self::queue_ops(link, 0, ops);
+                    }
+                    return true;
                 }
-                true
+                // With none of the prompt left on screen the key was the application's text's, as ever. Else the
+                // prompt's line stays before the caret: the text before it is not known any more
+                if !p.is_blank() {
+                    self.engine.translator.start_fresh();
+                }
+                self.prompt = None;
+                false
             }
         }
     }

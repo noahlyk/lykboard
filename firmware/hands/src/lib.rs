@@ -43,3 +43,4 @@ pub mod typing;
 pub mod typist;
 pub mod unicode;
 pub mod watch;
+pub mod window;

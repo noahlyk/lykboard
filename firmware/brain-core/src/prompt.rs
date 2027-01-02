@@ -124,6 +124,11 @@ impl Prompt {
         !self.text.is_empty()
     }
 
+    /// Nothing of it is on screen.
+    pub const fn is_blank(&self) -> bool {
+        self.shown.is_empty()
+    }
+
     /// The word (or translation) so far, as it will be confirmed.
     pub fn word(&self) -> &str {
         self.text.trim()
@@ -284,17 +289,28 @@ impl Prompt {
         self.show(line)
     }
 
+    /// A Backspace by hand went into the prompt itself, no word being left (a board that lets it through): written again.
+    pub fn mend(&mut self) -> Vec<OutputOp> {
+        if self.stage == Stage::Text && self.text.is_empty() {
+            self.draw()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Text typed by hand reached the screen (a Backspace takes one off). The text stage takes it. A letter that comes
     /// while the word is searched (the next key, pressed before Enter was up) is no part of the word, but it is on
     /// screen after it: the answer or the erasing takes it back. Elsewhere the caret's text is no longer the prompt's,
-    /// so it ends without erasing (`false`).
+    /// so it ends without erasing (`false`). So does a Backspace with nothing of the prompt left: it was the application's.
     pub fn by_hand(&mut self, c: char) -> bool {
         let text = self.stage == Stage::Text;
         if !text && self.stage != Stage::Searching {
             return false;
         }
         if c == steno_protocol::link::keys::BACKSPACE {
-            self.shown.pop();
+            if self.shown.pop().is_none() {
+                return false;
+            }
             if text {
                 self.text.pop();
             }

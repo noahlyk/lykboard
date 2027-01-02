@@ -703,7 +703,8 @@ board always ends it at once and closes the window.
     reaches the application, and the next key is a steno key, also one pressed before Esc is up. In another profile Esc
     and Enter are the window's while it takes typed text (not with the answer on screen).
   - A key held in the window does not repeat on the PC: a letter is let go after 0.16 s, a held Backspace repeats on the
-    board (the board must know how many characters are on screen to erase them).
+    board (the board must know how many characters are on screen to erase them). With nothing typed Backspace does
+    nothing: the prompt and your text before it stay, and the window too.
   - A click or window switch ends either one without erasing what it typed (and the keys are steno again).
 
 Only with the PC (they type nothing without it):

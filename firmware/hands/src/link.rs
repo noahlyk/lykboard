@@ -254,6 +254,8 @@ pub struct HandsLink {
     brain_busy: bool,
     /// The brain's last frame said its own window takes typed text (`flags::TEXT_ENTRY`)
     brain_text: bool,
+    /// Characters typed by hand into that window since it began to ([`Self::window_typed`])
+    window_typed: u16,
     /// The brain's uptime in its last heartbeat: a smaller one means it restarted
     last_uptime: Option<u32>,
     /// Strokes go to keymux instead of the brain (stroke handoff during a dictionary push, `tagteam`)
@@ -428,6 +430,7 @@ impl HandsLink {
             patient: false,
             brain_busy: false,
             brain_text: false,
+            window_typed: 0,
             last_uptime: None,
             divert: false,
             handed: [(0, 0, 0); HANDOFF],
@@ -683,9 +686,22 @@ impl HandsLink {
         if !self.up {
             return false;
         }
+        if self.brain_text {
+            self.window_typed = match c {
+                link::keys::BACKSPACE => self.window_typed.saturating_sub(1),
+                c if c.is_control() => self.window_typed,
+                _ => self.window_typed.saturating_add(1),
+            };
+        }
         let mut text = [0u8; 4];
         let len = c.encode_utf8(&mut text).len() as u8;
         self.push(Item::Key { len, text })
+    }
+
+    /// Characters typed by hand into the brain's own window and not taken back: what Backspace may still take. Counted
+    /// here, not by the brain, whose answer is some milliseconds late.
+    pub const fn window_typed(&self) -> u16 {
+        self.window_typed
     }
 
     /// Ask whether the chord held is sent now (`{:firstup}`): `released` are the keys that just came up. False
@@ -1105,7 +1121,11 @@ impl HandsLink {
             f.tries = 1;
         }
         self.brain_busy = busy;
-        self.brain_text = header.flags & link::flags::TEXT_ENTRY != 0;
+        let text = header.flags & link::flags::TEXT_ENTRY != 0;
+        if text && !self.brain_text {
+            self.window_typed = 0;
+        }
+        self.brain_text = text;
         // A heartbeat's uptime that went back: the brain restarted (a committed update, a crash) inside the time
         // it takes to be called lost, so it has not heard our Hello: say it again
         if let Message::Heartbeat { uptime_ms } = message {
